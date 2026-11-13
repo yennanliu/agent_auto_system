@@ -27,6 +27,7 @@ dependencies = [
     "tldextract>=5.3.1",
     "beautifulsoup4>=4.12",
     "pypdf>=6.0",
+    "alembic>=1.13.0",
 ]
 
 [dependency-groups]
