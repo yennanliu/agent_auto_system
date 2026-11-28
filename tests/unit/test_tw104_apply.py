@@ -6,6 +6,13 @@ from sqlmodel import SQLModel, create_engine
 
 from src import settings_store
 
+
+@pytest.fixture(autouse=True)
+def _isolated_pacing(tmp_path, monkeypatch):
+    """The shared 104 request budget lives in a per-test file and never sleeps."""
+    monkeypatch.setenv("TW104_PACING_STATE", str(tmp_path / "pacing.json"))
+    monkeypatch.setenv("TW104_MIN_INTERVAL_SECS", "0")
+
 # ── area resolution (tw104_area) ──────────────────────────────────────────────
 
 def test_area_static_chinese_and_english():
@@ -498,7 +505,7 @@ def test_bot_challenged_reads_the_interstitial():
 def _run_with_pages(mocker, tmp_path, pages, challenged):
     """run_tw104_apply over a scripted sequence of result pages (None = failed to
     load); `challenged` scripts _bot_challenged for each empty read. Returns
-    (result, log lines, the waits asked of the page in ms)."""
+    (result, log lines, the shared cooldowns started in seconds)."""
     import src.automation.tools.tw104_apply_tool as T
 
     state = tmp_path / "state.json"
@@ -510,12 +517,16 @@ def _run_with_pages(mocker, tmp_path, pages, challenged):
     feed, flags = iter(pages), iter(challenged)
     mocker.patch.object(T, "_collect_page_jobs", side_effect=lambda *a, **k: next(feed))
     mocker.patch.object(T, "_bot_challenged", side_effect=lambda _p: next(flags))
+    waits = []
+    mocker.patch.object(T.pacing, "cooldown", side_effect=lambda: waits.append(90 * 2 ** len(waits))
+                        or waits[-1])
     mocker.patch.object(T, "_apply_to_job", side_effect=lambda _c, _p, job, *_a: {
         **job, "status": "prepared", "submitted": False})
     logs = []
     out = T.run_tw104_apply(keyword="後端", max_applications=500, dry_run=True, log=logs.append,
                             state_path=str(state), ledger_path=str(tmp_path / "l.json"))
-    waits = [c.args[0] for c in page.wait_for_timeout.call_args_list if c.args[0] >= 20_000]
+    assert not [c for c in page.wait_for_timeout.call_args_list if c.args[0] >= 20_000], \
+        "a challenge must back off through the shared cooldown, not a private sleep"
     assert next(flags, None) is None, "unused _bot_challenged answers"
     return out, logs, waits
 
@@ -527,14 +538,14 @@ def _full_page(prefix):
 def test_tw104_challenged_first_page_is_retried_then_read(mocker, tmp_path):
     out, logs, waits = _run_with_pages(mocker, tmp_path, [[], [], [_job104("a1")], []],
                                        [True, True, False])
-    assert waits == [20_000, 60_000]
+    assert waits == [90, 180]
     assert out["jobs_found"] == 1 and out["incomplete"] is False and out["warnings"] == []
-    assert sum("bot check, not the listing; retrying" in m for m in logs) == 2
+    assert sum("bot check, not the listing; all 104 runs pause, retrying" in m for m in logs) == 2
 
 
 def test_tw104_first_page_still_challenged_is_flagged_not_a_clean_zero(mocker, tmp_path):
     out, _logs, waits = _run_with_pages(mocker, tmp_path, [[], [], []], [True, True, True])
-    assert waits == [20_000, 60_000]
+    assert waits == [90, 180]
     assert out["jobs_found"] == 0 and out["incomplete"] is True
     assert "bot check" in out["summary"] and "No open jobs found" not in out["summary"]
     assert "page 1: 104 answered with its bot check 3 times" in out["warnings"][0]
@@ -550,7 +561,7 @@ def test_tw104_challenge_mid_listing_is_retried_and_the_run_carries_on(mocker, t
     out, _logs, waits = _run_with_pages(
         mocker, tmp_path, [_full_page("a"), [], _full_page("b"), [_job104("c1")], []],
         [True, False])
-    assert waits == [20_000]                       # recovered on the first re-read
+    assert waits == [90]                       # recovered on the first re-read
     assert out["jobs_found"] == 45 and out["pages_scanned"] == 3 and out["incomplete"] is False
 
 
@@ -574,7 +585,7 @@ def test_tw104_listing_that_ends_on_a_full_page_is_the_real_end(mocker, tmp_path
 def test_tw104_challenge_that_clears_onto_an_empty_listing_ends_normally(mocker, tmp_path):
     out, logs, waits = _run_with_pages(mocker, tmp_path, [_full_page("a"), [], []],
                                        [True, False])
-    assert waits == [20_000] and out["incomplete"] is False
+    assert waits == [90] and out["incomplete"] is False
     assert out["jobs_found"] == 22 and any("reached the end" in m for m in logs)
 
 
@@ -584,7 +595,7 @@ def test_tw104_reread_that_fails_to_load_moves_on_to_the_next_page(mocker, tmp_p
     out, _logs, waits = _run_with_pages(
         mocker, tmp_path, [_full_page("a"), [], None, None, [_job104("c1")], []],
         [True, False])
-    assert waits == [20_000, 60_000]
+    assert waits == [90, 180]
     assert out["jobs_found"] == 23 and out["incomplete"] is False
 
 
@@ -602,3 +613,101 @@ def test_relevance_prompt_interpolates_and_judges_the_core_work():
     for rule in ("核心工作", "嚴格條件", "符合任一項即可", "永遠優先"):
         assert rule in text, rule
     assert "核心工作" in _AGENTS["relevance_judge"]["backstory"]
+
+
+# ── shared request budget across runs (tw104_pacing) ─────────────────────────
+
+def test_pacing_serialises_concurrent_runs_onto_one_rate(tmp_path):
+    """N runs asking at once get N distinct slots one interval apart — the rate
+    104 sees does not grow with concurrency."""
+    from src.automation.tools import tw104_pacing as P
+
+    path = str(tmp_path / "p.json")
+    waits = [P.pace(sleep=lambda _s: None, interval=10, path=path) for _ in range(4)]
+    assert waits[0] == pytest.approx(0, abs=0.5)
+    assert all(b - a >= 10 - 0.5 for a, b in zip(waits, waits[1:], strict=False))
+    assert all(b - a <= 10 * (1 + P.JITTER) + 0.5 for a, b in zip(waits, waits[1:], strict=False))
+
+
+def test_pacing_cooldown_pauses_every_run_and_escalates_until_cleared(tmp_path):
+    from src.automation.tools import tw104_pacing as P
+
+    path = str(tmp_path / "p.json")
+    assert P.cooldown(path) == P.COOLDOWN_BASE_SECS
+    assert P.cooldown(path) == P.COOLDOWN_BASE_SECS * 2
+    # another run's next request waits out the cooldown, and says why
+    logs = []
+    waited = P.pace(log=logs.append, sleep=lambda _s: None, interval=0, path=path)
+    assert waited == pytest.approx(P.COOLDOWN_BASE_SECS * 2, abs=1)
+    assert "bot-check cooldown" in logs[0]
+    P.clear(path)
+    assert P.cooldown(path) == P.COOLDOWN_BASE_SECS   # strikes reset by a clean read
+    for _ in range(10):
+        secs = P.cooldown(path)
+    assert secs == P.COOLDOWN_MAX_SECS
+
+
+def test_pacing_survives_an_unreadable_state_file(tmp_path):
+    from src.automation.tools import tw104_pacing as P
+
+    bad = tmp_path / "p.json"
+    bad.write_text("{not json")
+    assert P.pace(sleep=lambda _s: None, interval=1, path=str(bad)) == 0
+    assert P.cooldown(str(bad)) == P.COOLDOWN_BASE_SECS
+
+
+def test_tw104_first_listing_read_reuses_the_login_check_page(mocker, tmp_path):
+    """Page 1 is loaded once (the login check), not twice."""
+    import src.automation.tools.tw104_apply_tool as T
+
+    state = tmp_path / "state.json"
+    state.write_text("{}")
+    mocker.patch("playwright.sync_api.sync_playwright")
+    mocker.patch.object(T, "_looks_logged_out", return_value=False)
+    calls = []
+    feed = iter([[_job104("a1")], []])
+
+    def collect(*a, **k):
+        calls.append(k.get("navigate", True))
+        return next(feed)
+
+    mocker.patch.object(T, "_collect_page_jobs", side_effect=collect)
+    mocker.patch.object(T, "_apply_to_job", side_effect=lambda _c, _p, job, *_a: {
+        **job, "status": "prepared", "submitted": False})
+    T.run_tw104_apply(keyword="後端", dry_run=True, state_path=str(state),
+                      ledger_path=str(tmp_path / "l.json"))
+    assert calls == [False, True]
+
+
+def _job_page(mocker, challenged_reads):
+    """A job page whose first ``challenged_reads`` loads are 104's bot check."""
+    import src.automation.tools.tw104_apply_tool as T
+
+    page = mocker.MagicMock()
+    loads = {"n": 0}
+    page.goto.side_effect = lambda *_a, **_k: loads.__setitem__("n", loads["n"] + 1)
+    mocker.patch.object(T, "_first_visible",
+                        side_effect=lambda _s, sels: None if loads["n"] <= challenged_reads
+                        or sels is not T._APPLY_BTN_SELECTORS else mocker.MagicMock(
+                            inner_text=mocker.MagicMock(return_value="已應徵")))
+    mocker.patch.object(T, "_bot_challenged", side_effect=lambda _p: loads["n"] <= challenged_reads)
+    cool = mocker.patch.object(T.pacing, "cooldown", return_value=90.0)
+    return T, page, loads, cool
+
+
+def test_tw104_job_page_bot_check_is_cooled_down_and_retried(mocker):
+    T, page, loads, cool = _job_page(mocker, challenged_reads=1)
+    entry = T._apply_to_job(mocker.MagicMock(), page, _job104("j1"), "", True, lambda _m: None, [])
+    assert loads["n"] == 2 and cool.call_count == 1
+    assert entry["reason"] == "already applied (已應徵)"   # the real page was read
+
+
+def test_tw104_job_page_still_blocked_is_flagged_not_called_closed(mocker):
+    T, page, loads, cool = _job_page(mocker, challenged_reads=99)
+    warnings = []
+    entry = T._apply_to_job(mocker.MagicMock(), page, _job104("j1"), "", False,
+                            lambda _m: None, warnings)
+    assert loads["n"] == 1 + T._CHALLENGE_REREADS and cool.call_count == T._CHALLENGE_REREADS
+    assert entry["status"] == "skipped" and entry["bot_check"] is True
+    assert "bot check" in entry["reason"] and "job closed" not in entry["reason"]
+    assert warnings == ["j1: job page blocked by 104's bot check"]
