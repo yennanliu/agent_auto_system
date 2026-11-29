@@ -255,6 +255,7 @@ class GreenhouseApplyState(BaseModel):
     school: str = ""                # Education block (boards that require it)
     degree: str = ""                # e.g. "Master's Degree"
     discipline: str = ""
+    school_years: str = ""          # e.g. "2011-2013" — Education start / end date year
     current_company: str = ""       # Employment block (boards that require it)
     current_title: str = ""
     current_start: str = ""         # e.g. "2025-06"
@@ -320,6 +321,7 @@ class GreenhouseApplyFlow(FlowMixin, Flow[GreenhouseApplyState]):
             needs_sponsorship=self.state.needs_sponsorship,
             authorized_countries=self.state.authorized_countries,
             school=self.state.school, degree=self.state.degree, discipline=self.state.discipline,
+            school_years=self.state.school_years,
             current_company=self.state.current_company, current_title=self.state.current_title,
             current_start=self.state.current_start,
             extra_answers=self.state.extra_answers,
