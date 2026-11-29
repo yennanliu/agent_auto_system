@@ -256,8 +256,11 @@ def test_full_funnel_submits_confirms_and_records(site, resume, tmp_path):
     assert rec.on_loop and not any(rec.on_loop)
     assert "Why do you want to join Acme?" in rec.asked
 
-    # Only the confirmed submission is in the ledger.
-    assert set(gh.load_ledger(str(tmp_path / "ledger.json"))) == {"acme/1"}
+    # The confirmed submission is ledgered "applied". Job 2's Submit was clicked
+    # but never confirmed, so it is ledgered "pending": not counted as applied,
+    # but never sent again automatically.
+    ledger = gh.load_ledger(str(tmp_path / "ledger.json"))
+    assert {k: v["status"] for k, v in ledger.items()} == {"acme/1": "applied", "acme/2": "pending"}
 
 
 def test_rerun_skips_ledgered_job_without_resubmitting(site, resume, tmp_path):

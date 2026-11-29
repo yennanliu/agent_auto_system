@@ -17,9 +17,16 @@ def test_playwright_tool_submits_form():
     assert result["confirmation_text"]
 
 
+def _default_provider_has_key() -> bool:
+    from src.automation.harness.provider import has_api_key, normalize
+    return has_api_key(normalize(None, None)[0])
+
+
 @pytest.mark.e2e
 def test_full_flow_runs_successfully():
-    """Requires OPENAI_API_KEY and live Google Form."""
+    """Requires the default LLM provider's API key and the live Google Form."""
+    if not _default_provider_has_key():
+        pytest.skip("no API key for the default LLM provider (admin-set or env)")
     from src.automation.flows.form_fill_flow import FormFillFlow
 
     flow = FormFillFlow()
