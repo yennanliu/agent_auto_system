@@ -1015,3 +1015,51 @@ def test_localized_submit_button_is_found(mocker, label):
            "location": "Taipei", "url": "https://job-boards.greenhouse.io/aift/jobs/1"}
     entry = gh._apply_to_job(page, job, [], True, lambda _m: None)
     assert entry["status"] == "prepared", (label, entry.get("reason"))
+
+
+# ── a browser that dies mid-run is relaunched, not reused for every later job ──
+
+class _FakeBrowser:
+    def __init__(self):
+        self.connected, self.closed_pages = True, False
+        self.page = type("Page", (), {
+            "is_closed": lambda _s: self.closed_pages,
+            "wait_for_timeout": lambda _s, _ms: None})()
+
+    def is_connected(self):
+        return self.connected
+
+    def new_context(self, **_kw):
+        return type("Ctx", (), {"new_page": lambda _s: self.page})()
+
+    def close(self):
+        self.connected = False
+
+
+def test_closed_browser_is_relaunched_for_the_next_job(tmp_path, mocker):
+    resume = tmp_path / "cv.pdf"
+    resume.write_bytes(b"%PDF")
+    routes = {"/a/jobs": {"jobs": [_job("Backend A", jid=1), _job("Backend B", jid=2)]}}
+    for jid in (1, 2):
+        routes[f"/jobs/{jid}"] = {"questions": []}
+    browsers = []
+
+    def launch(_pw, _headless):
+        browsers.append(_FakeBrowser())
+        return browsers[-1]
+
+    def apply(page, job, *_a):
+        assert not page.is_closed()                     # never handed a dead page
+        if job["job_id"] == "1":
+            browsers[-1].closed_pages = True            # window closed / browser crashed
+        return {**job, "status": "prepared"}
+
+    mocker.patch.object(gh, "_launch_browser", side_effect=launch)
+    mocker.patch.object(gh, "_apply_to_job", side_effect=apply)
+    logs = []
+    out = gh.run_greenhouse_apply(boards="a", resume_path=str(resume), client=FakeClient(routes),
+                                  ledger_path=str(tmp_path / "l.json"), max_applications=10,
+                                  log=logs.append, **_ARGS)
+    assert [e["job_id"] for e in out["applied"]] == ["1", "2"]
+    assert len(browsers) == 2 and not browsers[0].connected   # the dead one was closed
+    assert any("relaunching" in m for m in logs)

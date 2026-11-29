@@ -670,6 +670,21 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
 
 # ── orchestration ────────────────────────────────────────────────────────────
 
+def _page_alive(browser, page) -> bool:
+    """False once the browser crashed or the page / its window was closed."""
+    try:
+        return browser.is_connected() is True and page.is_closed() is False
+    except Exception:  # noqa: BLE001 — a dead driver can raise here too
+        return False
+
+
+def _close_quietly(browser) -> None:
+    try:
+        browser.close()
+    except Exception:  # noqa: BLE001 — already gone
+        pass
+
+
 def run_greenhouse_apply(
     *,
     boards: str,
@@ -857,7 +872,12 @@ def run_greenhouse_apply(
                             skipped.append(job)
                             continue
 
-                        if browser is None:
+                        if browser is None or not _page_alive(browser, page):
+                            # First browser job — or the last one crashed / its window
+                            # was closed: relaunch, else every later job fails on a dead page.
+                            if browser is not None:
+                                log("⚠ browser was closed — relaunching")
+                                _close_quietly(browser)
                             browser = _launch_browser(pw, headless)
                             page = browser.new_context(
                                 locale="en-US", viewport={"width": 1366, "height": 900},
@@ -892,14 +912,15 @@ def run_greenhouse_apply(
                                     claim.submitting()
                                     ledger[_ledger_key(job)] = {"status": "pending"}
                                 skipped.append(entry)
-                        page.wait_for_timeout(2000)  # human-like pause between jobs
+                        if _page_alive(browser, page):
+                            page.wait_for_timeout(2000)  # human-like pause between jobs
                     except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
                         job.update(status="failed", reason=f"{type(exc).__name__}: {exc}")
                         log(f"✗ {jid}: {type(exc).__name__}: {exc}")
                         skipped.append(job)
             finally:
                 if browser is not None:
-                    browser.close()
+                    _close_quietly(browser)
 
         submitted_n = sum(1 for e in applied if e.get("submitted"))
         verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
