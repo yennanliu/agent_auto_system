@@ -121,6 +121,13 @@ def test_accept_ignores_digit_separators():
     assert "200000" in rt.accept(TAILORED.replace("20000", "200,000"), RESUME)[1]
 
 
+def test_accept_compares_whole_decimals():
+    original = RESUME + "\n- Python for 3.5 years"
+    assert rt.accept(TAILORED + "\n- Python for 3.5 years", original)[1] == ""
+    assert "5.3" in rt.accept(TAILORED + "\n- Python for 5.3 years", original)[1]
+    assert rt.accept(TAILORED + "\n- Python for 3.5 years.", original)[1] == ""   # full stop
+
+
 # ── did the LLM really produce an updated résumé? ────────────────────────────
 
 _IDENTITY = {"first_name": "Ada", "last_name": "Lovelace", "email": "ada@example.com"}
@@ -242,8 +249,49 @@ def test_scanned_pdf_falls_back_to_file_upload(scanned, read_pdf):
     rewrites = []
     fn, warnings, _l = _bind(rt.Tailor(rewrite=lambda r, j: rewrites.append(r) or "x",
                                        read_pdf=read_pdf), scanned)
-    assert fn is None and rewrites == []
-    assert "uploading the file" in warnings[0]
+    # No reader: off at bind time. A reader that fails: found out on first use.
+    assert fn is None or (fn({}) == "" and fn({}) == "")
+    assert rewrites == [] and len(warnings) == 1 and "uploading the file" in warnings[0]
+
+
+def test_scanned_pdf_is_not_transcribed_until_a_job_pastes(scanned):
+    reads = []
+    fn, warnings, _l = _bind(rt.Tailor(rewrite=lambda r, j: r,
+                                       read_pdf=lambda p: reads.append(p) or RESUME), scanned)
+    assert fn is not None and reads == [] and warnings == []
+    assert fn({}) == RESUME and reads == [str(scanned)]
+
+
+def test_failed_transcription_is_cached(scanned):
+    reads = []
+    fn, warnings, _l = _bind(rt.Tailor(rewrite=lambda r, j: "x",
+                                       read_pdf=lambda p: reads.append(p) or ""), scanned)
+    assert [fn({}), fn({}), fn({})] == ["", "", ""] and len(reads) == 1 and len(warnings) == 1
+
+
+def test_resume_over_the_limit_keeps_the_file(tmp_path):
+    p = tmp_path / "cv.txt"
+    p.write_text("Ada Lovelace\n" + "x" * rt.MAX_RESUME_CHARS, encoding="utf-8")
+    fn, warnings, _l = _bind(rt.Tailor(rewrite=lambda r, j: "x"), p)
+    assert fn is None and "limit" in warnings[0] and "uploading the file" in warnings[0]
+
+
+def test_scanned_transcript_over_the_limit_keeps_the_file(scanned):
+    long = RESUME + "\n" + "x" * rt.MAX_RESUME_CHARS
+    fn, warnings, _l = _bind(rt.Tailor(rewrite=lambda r, j: "x", read_pdf=lambda p: long), scanned)
+    assert fn({}) == "" and "limit" in warnings[0]
+
+
+def test_scanned_transcript_name_must_be_whole_words(scanned):
+    profile = {"first_name": "Ann", "last_name": "Li", "email": "ann@example.com"}
+    fn, warnings, _l = _bind(rt.Tailor(rewrite=lambda r, j: r,
+                                       read_pdf=lambda p: "Planning reliable services"),
+                             scanned, profile)
+    assert fn({}) == "" and warnings
+    fn, _w, _l = _bind(rt.Tailor(rewrite=lambda r, j: r,
+                                 read_pdf=lambda p: "ANN LI\nPlanning reliable services"),
+                       scanned, profile)
+    assert fn({}).startswith("ANN LI")
 
 
 def test_non_pdf_is_never_sent_to_the_llm(tmp_path):

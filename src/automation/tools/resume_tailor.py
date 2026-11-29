@@ -15,6 +15,7 @@ readable résumé text, no job description, an LLM error, or an answer that fail
 import html
 import os
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -31,7 +32,8 @@ def _normalize(text: str) -> str:
 
 
 def load_resume_text(path: str) -> str:
-    """Plain text of a .txt / .md / .pdf résumé; "" when it can't be read."""
+    """Plain text of a .txt / .md / .pdf résumé; "" when it can't be read.
+    Not truncated — a résumé over ``MAX_RESUME_CHARS`` is the caller's call."""
     ext = os.path.splitext(path or "")[1].lower()
     try:
         if ext in (".txt", ".md"):
@@ -44,7 +46,7 @@ def load_resume_text(path: str) -> str:
             return ""
     except Exception:  # noqa: BLE001 — unreadable → caller uploads the file instead
         return ""
-    return _normalize(text)[:MAX_RESUME_CHARS]
+    return _normalize(text)
 
 
 def job_description(job_data: dict) -> str:
@@ -57,7 +59,7 @@ def job_description(job_data: dict) -> str:
 
 
 _FENCE = re.compile(r"^```[a-z]*\n|\n?```$", re.I)
-_NUMBER = re.compile(r"\d+")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")  # 3.5 is one number (not 3 and 5)
 _SEPARATOR = re.compile(r"(?<=\d)[,\u00a0 ](?=\d{3}(?!\d))")  # 20,000 / 20 000 → 20000
 _YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
 _UNCHANGED = 0.97  # line-level similarity at/above which the "rewrite" is the original
@@ -71,16 +73,28 @@ def _lines(text: str) -> list[str]:
     return [ln for ln in text.splitlines() if ln.strip()]
 
 
+def _has_name(text: str, name: str) -> bool:
+    """Every token of ``name`` appears in ``text`` as a whole word — "Ann Li"
+    is not in "Planning reliable services". Case-insensitive. A token with
+    non-ASCII letters (e.g. CJK, written without spaces) matches as a substring."""
+    words = name.lower().split()
+    if not words:
+        return False
+    t = text.lower()
+    return all(
+        re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", t) if w.isascii() else w in t
+        for w in words)
+
+
 def _lost_identity(text: str, original: str, identity: dict | None) -> str:
     """The candidate's e-mail / name that the original states but the rewrite
     dropped — the sign of a model that wrote someone else's résumé (or none)."""
     t, o = text.lower(), original.lower()
     email = ((identity or {}).get("email") or "").strip().lower()
-    name = " ".join((identity or {}).get(k, "").strip() for k in ("first_name", "last_name")).strip()
+    name = " ".join(((identity or {}).get(k) or "").strip() for k in ("first_name", "last_name")).strip()
     if email and email in o and email not in t:
         return email
-    if name and all(w.lower() in o for w in name.split()) and \
-            not all(w.lower() in t for w in name.split()):
+    if name and _has_name(original, name) and not _has_name(text, name):
         return name
     return ""
 
@@ -145,21 +159,19 @@ def _is_candidates(text: str, profile: dict) -> bool:
     """The transcript names the candidate (e-mail, or first + last name). A
     model that never received the PDF (some clients drop attachments silently)
     can only invent a résumé — and it won't contain these."""
-    t = text.lower()
     email = (profile.get("email") or "").strip().lower()
-    first, last = ((profile.get(k) or "").strip().lower() for k in ("first_name", "last_name"))
-    return bool(email and email in t) or bool(first and last and first in t and last in t)
+    first, last = ((profile.get(k) or "").strip() for k in ("first_name", "last_name"))
+    return bool(email and email in text.lower()) or \
+        bool(first and last and _has_name(text, f"{first} {last}"))
 
 
 def _read_pdf_with_llm(tailor: Tailor, path: str, profile: dict,
                        log: Callable[[str], None]) -> str:
-    """The résumé PDF transcribed by the run's LLM, once per run; "" on any
-    failure or when the transcript isn't recognisably the candidate's."""
-    if tailor.read_pdf is None or os.path.splitext(path or "")[1].lower() != ".pdf":
-        return ""
+    """The résumé PDF transcribed by the run's LLM; "" on any failure or when
+    the transcript isn't recognisably the candidate's."""
     log("Résumé PDF has no text layer — asking the LLM to read it (once per run)...")
     try:
-        text = _normalize(off_loop(tailor.read_pdf, path) or "")[:MAX_RESUME_CHARS]
+        text = _normalize(off_loop(tailor.read_pdf, path) or "")
     except Exception as exc:  # noqa: BLE001
         log(f"⚠ LLM could not read the résumé PDF ({type(exc).__name__}: {exc})")
         return ""
@@ -169,25 +181,58 @@ def _read_pdf_with_llm(tailor: Tailor, path: str, profile: dict,
     return text
 
 
+def _can_read_pdf(tailor: Tailor, path: str) -> bool:
+    return tailor.read_pdf is not None and os.path.splitext(path or "")[1].lower() == ".pdf"
+
+
+def _usable(text: str, resume_path: str, log: Callable[[str], None],
+            warnings: list[str]) -> bool:
+    """The résumé text can stand in for the file: some text, and all of it —
+    a rewrite of a truncated résumé could drop a later role unnoticed."""
+    name = os.path.basename(resume_path or "")
+    if not text:
+        msg = (f"tailor_resume: no text could be read from '{name}' "
+               "(use a .pdf, .txt or .md; a scanned PDF needs a model that reads PDFs) "
+               "— uploading the file as is")
+    elif len(text) > MAX_RESUME_CHARS:
+        msg = (f"tailor_resume: '{name}' is {len(text)} chars of text, over the "
+               f"{MAX_RESUME_CHARS}-char limit — uploading the file as is")
+    else:
+        log(f"tailor_resume on: forms with a paste-résumé option get a JD-tailored version "
+            f"({len(text)} chars of résumé text)")
+        return True
+    warnings.append(msg)
+    log(f"⚠ {msg}")
+    return False
+
+
 def bind_tailor(tailor: Tailor | None, resume_path: str, profile: dict,
                 log: Callable[[str], None], warnings: list[str]) -> Callable[[dict], str] | None:
     """``tailor.rewrite`` bound to the résumé's text, ready for
     ``profile["tailor_resume"]``; None (file upload only) when tailoring is off
-    or no text can be had from the résumé — by pypdf, or else the LLM."""
+    or no usable text can be had from the résumé.
+
+    pypdf / .txt is read now. A scanned PDF is transcribed by the LLM only when
+    the first job that would paste it asks — a run that pastes nothing pays
+    for no transcription — and the result (or the failure) is cached for the
+    rest of the run; a failed read then returns "" (keep the file)."""
     if tailor is None:
         return None
-    resume_text = (load_resume_text(resume_path)
-                   or _read_pdf_with_llm(tailor, resume_path, profile, log))
-    if not resume_text:
-        msg = (f"tailor_resume: no text could be read from '{os.path.basename(resume_path or '')}' "
-               "(use a .pdf, .txt or .md; a scanned PDF needs a model that reads PDFs) "
-               "— uploading the file as is")
-        warnings.append(msg)
-        log(f"⚠ {msg}")
-        return None
-    log(f"tailor_resume on: forms with a paste-résumé option get a JD-tailored version "
-        f"({len(resume_text)} chars of résumé text)")
-    return lambda job_data: tailor.rewrite(resume_text, job_data)
+    resume_text = load_resume_text(resume_path)
+    if resume_text or not _can_read_pdf(tailor, resume_path):
+        if not _usable(resume_text, resume_path, log, warnings):
+            return None
+        return lambda job_data: tailor.rewrite(resume_text, job_data)
+
+    lock, cache = threading.Lock(), {}
+
+    def rewrite(job_data: dict) -> str:
+        with lock:
+            if "text" not in cache:
+                text = _read_pdf_with_llm(tailor, resume_path, profile, log)
+                cache["text"] = text if _usable(text, resume_path, log, warnings) else ""
+        return tailor.rewrite(cache["text"], job_data) if cache["text"] else ""
+    return rewrite
 
 
 def tailored_text(profile: dict, job_data: dict) -> str:
