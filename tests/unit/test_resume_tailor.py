@@ -544,3 +544,47 @@ def test_runner_tailor_crash_still_applies_with_file(gh_run):
     out, sent = gh_run(resume_tailor=rt.Tailor(rewrite=tailor))
     assert [a["kind"] for a in sent[0]] == ["file"]
     assert len(out["applied"]) == 1
+
+
+# ── hardening from the first live runs ───────────────────────────────────────
+
+def test_pdf_ligatures_are_folded():
+    assert rt._normalize("Airﬂow workﬂows, oﬀering ﬁnance") == \
+        "Airflow workflows, offering finance"
+
+
+_JD = "We want MLOps experience, PyTorch, C++ and Kubernetes. Go is a plus."
+
+
+@pytest.mark.parametrize("extra, borrowed", [
+    ("- Optimized MLOps pipelines", "MLOps"),
+    ("- Trained models in PyTorch", "PyTorch"),
+    ("- Wrote C++ services", "C++"),
+])
+def test_accept_rejects_skills_borrowed_from_the_jd(extra, borrowed):
+    text, why = rt.accept(TAILORED + "\n" + extra, RESUME, _IDENTITY, _JD)
+    assert text == "" and borrowed in why
+
+
+def test_accept_allows_jd_terms_the_original_states_and_new_headings():
+    ok = TAILORED.replace("SKILLS", "PROFESSIONAL SKILLS FOR MLOPS ROLES")  # heading line
+    assert rt.accept(ok, RESUME, _IDENTITY, _JD)[1] == ""           # Kubernetes / Go: in original
+    assert rt.accept(TAILORED + "\n- MLOps", RESUME, _IDENTITY)[1] == ""  # no JD → not checked
+
+
+def test_dropped_numbers_lists_lost_metrics():
+    assert rt.dropped_numbers(TAILORED.replace("20000", "many"), RESUME) == ["20000"]
+    assert rt.dropped_numbers(TAILORED, RESUME) == []
+
+
+def test_save_copy_writes_the_resume(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path / "out"))
+    path = rt.save_copy("CV", {"company_name": "Acme Inc.", "id": 42})
+    assert path.endswith("acme-inc_42.txt") and open(path).read() == "CV"
+
+
+def test_save_copy_never_raises(monkeypatch, tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(blocker / "sub"))
+    assert rt.save_copy("CV", {}) == ""

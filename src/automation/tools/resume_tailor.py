@@ -16,6 +16,7 @@ import html
 import os
 import re
 import threading
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -27,6 +28,9 @@ MAX_RESUME_CHARS = 12000
 
 
 def _normalize(text: str) -> str:
+    # NFKC folds the ligature glyphs PDFs often extract (ﬂ ﬁ ﬀ → fl fi ff):
+    # left in, "airﬂow" misses an ATS keyword search for "airflow".
+    text = unicodedata.normalize("NFKC", text or "")
     lines = (re.sub(r"[ \t ]+", " ", ln).strip() for ln in (text or "").splitlines())
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
@@ -69,6 +73,38 @@ def _numbers(text: str) -> set[str]:
     return set(_NUMBER.findall(_SEPARATOR.sub("", text)))
 
 
+# A technology / skill name as résumés and JDs write it: an inner capital or
+# digit, or a +/# suffix — MLOps, PyTorch, gRPC, LLMs, K8s, C++, C#.
+_TERM = re.compile(r"(?<![\w+#])[A-Za-z][A-Za-z0-9]*(?:[+#]+|[A-Z0-9][A-Za-z0-9]*)(?![\w+#])")
+
+
+def _has_word(text: str, word: str) -> bool:
+    return re.search(rf"(?<![\w+#]){re.escape(word.lower())}(?![\w+#])", text.lower()) is not None
+
+
+def _injected_terms(text: str, original: str, jd: str) -> list[str]:
+    """Skill / tech names the rewrite took from the job description that the
+    original résumé never states — the model claiming what the job asks for.
+    UPPERCASE heading lines are skipped (a new "PROFESSIONAL SUMMARY" is fine)."""
+    if not jd:
+        return []
+    found = set()
+    for ln in text.splitlines():
+        if ln.strip() and ln.upper() == ln and not re.search(r"\d", ln):
+            continue
+        for m in _TERM.finditer(ln):
+            w = m.group(0)
+            if _has_word(jd, w) and not _has_word(original, w):
+                found.add(w)
+    return sorted(found)
+
+
+def dropped_numbers(text: str, original: str) -> list[str]:
+    """Numbers (metrics, counts) the original states that the rewrite lost —
+    allowed when a whole unrelated bullet goes, so evidence for the log only."""
+    return sorted(_numbers(original) - _numbers(text), key=lambda n: (len(n), n))
+
+
 def _lines(text: str) -> list[str]:
     return [ln for ln in text.splitlines() if ln.strip()]
 
@@ -99,7 +135,8 @@ def _lost_identity(text: str, original: str, identity: dict | None) -> str:
     return ""
 
 
-def accept(tailored: str, original: str, identity: dict | None = None) -> tuple[str, str]:
+def accept(tailored: str, original: str, identity: dict | None = None,
+           jd: str = "") -> tuple[str, str]:
     """``(text, "")`` when the LLM really produced a tailored version of THIS
     résumé that is safe to send, else ``("", why)``:
 
@@ -109,7 +146,9 @@ def accept(tailored: str, original: str, identity: dict | None = None) -> tuple[
       (``identity``: first_name / last_name / email);
     - every role kept — every year the original states is still there;
     - no invented facts — numbers are cheap to check: a year, a percentage or a
-      "5+ years" the original doesn't contain (digit separators ignored)."""
+      "5+ years" the original doesn't contain (digit separators ignored);
+    - no borrowed skills — a tech name (MLOps, PyTorch, C++) the job
+      description (``jd``) asks for but the original never states."""
     text = _normalize(_FENCE.sub("", (tailored or "").strip()))
     if not text:
         return "", "empty answer"
@@ -126,6 +165,10 @@ def accept(tailored: str, original: str, identity: dict | None = None) -> tuple[
     invented = sorted(_numbers(text) - _numbers(original))
     if invented:
         return "", "numbers not in the original résumé: " + ", ".join(invented[:5])
+    borrowed = _injected_terms(text, original, jd)
+    if borrowed:
+        return "", "skills from the job description the original never states: " + \
+            ", ".join(borrowed[:5])
     return text, ""
 
 
@@ -233,6 +276,26 @@ def bind_tailor(tailor: Tailor | None, resume_path: str, profile: dict,
                 cache["text"] = text if _usable(text, resume_path, log, warnings) else ""
         return tailor.rewrite(cache["text"], job_data) if cache["text"] else ""
     return rewrite
+
+
+DEFAULT_COPY_DIR = "data/tailored_resumes"
+
+
+def save_copy(text: str, job_data: dict) -> str:
+    """Keep the tailored résumé on disk (``TAILORED_RESUME_DIR``, default
+    data/tailored_resumes — git-ignored) so you can read exactly what was sent
+    under your name; the run result doesn't carry it. Returns the path, "" on
+    any failure (never raises)."""
+    try:
+        folder = os.getenv("TAILORED_RESUME_DIR", DEFAULT_COPY_DIR)
+        company = re.sub(r"[^a-z0-9]+", "-", (job_data.get("company_name") or "job").lower()).strip("-")
+        path = os.path.join(folder, f"{company or 'job'}_{job_data.get('id') or 'unknown'}.txt")
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+    except Exception:  # noqa: BLE001 — an audit copy must never cost the application
+        return ""
 
 
 def tailored_text(profile: dict, job_data: dict) -> str:
