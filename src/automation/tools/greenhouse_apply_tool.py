@@ -99,6 +99,9 @@ _SUBMIT_SELECTORS = [
     "button[type='submit']:has-text('Submit')",
     "button:has-text('Submit application')",
     "input[type='submit']",
+    # Boards set to another language label it 提交申請 / 応募する / …: the
+    # form's one submit button, whatever its text.
+    "form button[type='submit']",
 ]
 _SUCCESS_TEXTS = ("Thank you for applying", "application has been submitted",
                   "Application submitted", "received your application")

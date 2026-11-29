@@ -932,3 +932,27 @@ def test_exception_after_submit_click_is_ledgered_pending(tmp_path, mocker):
     reasons = {s["job_id"]: s.get("reason", "") for s in again["skipped"]}
     assert reasons["1"].startswith("submitted on an earlier run but never confirmed")
     assert [c.args[1]["job_id"] for c in retry.call_args_list] == ["2"]   # only job 2 retried
+
+
+# ── a board set to another language: the Submit button has no "Submit" text ──
+
+class _OnlySelector:
+    """A fake page on which only ``selector`` matches a visible element."""
+    def __init__(self, selector):
+        self.selector = selector
+
+    def locator(self, sel):
+        hit = sel == self.selector
+        el = type("El", (), {"count": lambda _s: int(hit), "is_visible": lambda _s: hit})()
+        return type("Loc", (), {"first": el})()
+
+
+@pytest.mark.parametrize("label", ["提交申請", "応募する"])
+def test_localized_submit_button_is_found(mocker, label):
+    mocker.patch.object(gh, "_open_form", return_value=True)
+    mocker.patch.object(gh, "_fill_form", return_value=[])
+    page = _OnlySelector("form button[type='submit']")   # <button type=submit>{label}</button>
+    job = {"token": "aift", "job_id": "1", "title": "AI Engineer", "company": "AIFT",
+           "location": "Taipei", "url": "https://job-boards.greenhouse.io/aift/jobs/1"}
+    entry = gh._apply_to_job(page, job, [], True, lambda _m: None)
+    assert entry["status"] == "prepared", (label, entry.get("reason"))
