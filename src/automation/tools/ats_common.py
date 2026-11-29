@@ -983,6 +983,15 @@ def default_answers(path: str | None = None) -> list[tuple[str, str]]:
     return parse_extra_answers("\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#")))
 
 
+def parse_years(text: str) -> dict:
+    """"2011-2013" / "2011 – 2013" → {"start_year": "2011", "end_year": "2013"};
+    one year is the end (graduation) year; nothing usable → {}."""
+    years = re.findall(r"\b(?:19|20)\d{2}\b", text or "")
+    if len(years) >= 2:
+        return {"start_year": years[0], "end_year": years[1]}
+    return {"end_year": years[0]} if years else {}
+
+
 def build_profile(*, first_name: str, last_name: str, email: str, phone: str = "",
                   current_location: str = "", linkedin_url: str = "", github_url: str = "",
                   website_url: str = "", years_experience=3, salary_expectation: str = "",
@@ -993,6 +1002,7 @@ def build_profile(*, first_name: str, last_name: str, email: str, phone: str = "
                   languages: str = "", programming_languages: str = "", ai_experience: str = "",
                   reason_for_leaving: str = "", has_criminal_record: bool = False,
                   school: str = "", degree: str = "", discipline: str = "",
+                  school_years: str = "",
                   current_company: str = "", current_title: str = "",
                   current_start: str = "") -> dict:
     """The candidate profile every planner reads, from the run-form inputs."""
@@ -1023,7 +1033,7 @@ def build_profile(*, first_name: str, last_name: str, email: str, phone: str = "
         "reason_for_leaving": (reason_for_leaving or "").strip(),
         "has_criminal_record": bool(has_criminal_record),
         "education": {"school": (school or "").strip(), "degree": (degree or "").strip(),
-                      "discipline": (discipline or "").strip()},
+                      "discipline": (discipline or "").strip(), **parse_years(school_years)},
         "employment": {"company": (current_company or "").strip(),
                        "title": (current_title or "").strip(), **parse_start(current_start)},
     }
