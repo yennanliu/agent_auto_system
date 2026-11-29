@@ -951,7 +951,7 @@ class _OnlySelector:
 def test_localized_submit_button_is_found(mocker, label):
     mocker.patch.object(gh, "_open_form", return_value=True)
     mocker.patch.object(gh, "_fill_form", return_value=[])
-    page = _OnlySelector("form button[type='submit']")   # <button type=submit>{label}</button>
+    page = _OnlySelector("form:has([id='first_name']) button[type='submit']")   # <button type=submit>{label}</button>
     job = {"token": "aift", "job_id": "1", "title": "AI Engineer", "company": "AIFT",
            "location": "Taipei", "url": "https://job-boards.greenhouse.io/aift/jobs/1"}
     entry = gh._apply_to_job(page, job, [], True, lambda _m: None)
