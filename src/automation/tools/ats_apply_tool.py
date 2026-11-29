@@ -52,6 +52,11 @@ DEFAULT_LEDGER_PATH = "data/ats_applied.json"
 USER_AGENT = "agent-auto-system/ats-apply"
 
 
+def job_ref(job: dict) -> str:
+    """``platform:token/job_id`` — the ledger key and the id used in run logs."""
+    return f"{job['platform']}:{job['token']}/{job['job_id']}"
+
+
 class Adapter:
     """One ATS. Subclasses set ``platform`` / ``label`` and implement the four
     steps. ``can_apply = False`` makes the runner list the platform's jobs under
@@ -99,8 +104,12 @@ class Adapter:
         ``status="skipped"`` with ``unanswered``."""
         raise NotImplementedError
 
+    def configure(self, **options) -> None:
+        """Per-run options from ``run_ats_apply`` (e.g. ``create_accounts``).
+        No-op by default; an adapter overrides it for the options it honours."""
+
     def ledger_key(self, job: dict) -> str:
-        return f"{job['platform']}:{job['token']}/{job['job_id']}"
+        return job_ref(job)
 
     def ledger_status(self, job: dict, ledger: dict) -> str | None:
         """"applied", "pending" (submitted, never confirmed) or None."""
@@ -187,7 +196,7 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                        error_selector: str = "", log: Callable = noop) -> dict:
     """Click Submit (unless dry-run) and wait for proof. Success is ONLY the
     platform's confirmation — a Submit click alone is never trusted."""
-    jid = f"{job['platform']}:{job['token']}/{job['job_id']}"
+    jid = job_ref(job)
     submit = first_visible(page, submit_selectors)
     if submit is None:
         entry.update(status="failed", submitted=False, reason="no Submit button on the form")
@@ -404,8 +413,7 @@ def run_ats_apply(
     max_applications = max(1, min(int(max_applications), 200))
     adapters = adapters or _adapters()
     for adapter in adapters.values():
-        if hasattr(adapter, "create_accounts"):  # Workday: opt-in account creation
-            adapter.create_accounts = bool(create_workday_accounts)
+        adapter.configure(create_accounts=bool(create_workday_accounts))
 
     board_list = split_list(boards)
     refs: list[BoardRef] = []

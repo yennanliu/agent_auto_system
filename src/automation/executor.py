@@ -90,7 +90,6 @@ async def _run_flow(run_id: int, job_type: str, payload: dict, effective_provide
     # the same provider, up to MAX_LLM_ATTEMPTS total. The requested model is
     # tried twice before advancing, so a brief spike doesn't lose your choice.
     candidates = fallback_sequence(effective_provider, effective_model)
-    last_exc: Exception | None = None
 
     last_model: str | None = None
     tried: list[str] = []
@@ -117,7 +116,6 @@ async def _run_flow(run_id: int, job_type: str, payload: dict, effective_provide
         except Exception as exc:  # noqa: BLE001
             if not _is_retriable(exc):
                 raise
-            last_exc = exc
             logger.warning("run_id=%d model=%s unavailable (attempt %d/%d): %s",
                            run_id, model, attempt, MAX_LLM_ATTEMPTS, str(exc)[:160])
             if attempt < MAX_LLM_ATTEMPTS:
@@ -136,7 +134,7 @@ async def _run_flow(run_id: int, job_type: str, payload: dict, effective_provide
         }
         return result, usage, serve
 
-    raise last_exc  # exhausted retries + fallbacks (unreachable: loop raises first)
+    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
 async def _run_custom(run_id: int, job_type: str, payload: dict,
@@ -270,18 +268,13 @@ async def _execute_run(run_id: int, job_type: str, payload: dict):
                            eval_score=ev.score, eval_confidence=ev.confidence,
                            eval_notes=ev.notes, eval_method=ev.method)
 
-            if not vr.valid:
-                append_log(run_id, f"Automation reported failure: {result.get('error', vr.reason)}")
-                _record_run(job_type=job_type, status="failed", duration_secs=time.monotonic() - _t0,
-                            provider=effective_provider, tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
-                _update_run(run_id, "failed", result, **metrics)
-                await _trace_run("failed", result)
-            else:
-                append_log(run_id, "Automation completed successfully!")
-                _record_run(job_type=job_type, status="success", duration_secs=time.monotonic() - _t0,
-                            provider=effective_provider, tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
-                _update_run(run_id, "success", result, **metrics)
-                await _trace_run("success", result)
+            status = "success" if vr.valid else "failed"
+            append_log(run_id, "Automation completed successfully!" if vr.valid
+                       else f"Automation reported failure: {result.get('error', vr.reason)}")
+            _record_run(job_type=job_type, status=status, duration_secs=time.monotonic() - _t0,
+                        provider=effective_provider, tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
+            _update_run(run_id, status, result, **metrics)
+            await _trace_run(status, result)
             return
 
         except asyncio.CancelledError:

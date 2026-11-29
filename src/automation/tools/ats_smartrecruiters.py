@@ -120,7 +120,7 @@ class SmartRecruitersAdapter(Adapter):
 
     def apply_live(self, page, job: dict, profile: dict, answer_fn, dry_run: bool,
                    log: Callable = noop) -> dict:
-        jid = f"{job['platform']}:{job['token']}/{job['job_id']}"
+        jid = self.ledger_key(job)
         entry = entry_for(job, [])
         profile = with_job_location(profile, job.get("location"), job.get("company"))
         form = OneClick(page, log)

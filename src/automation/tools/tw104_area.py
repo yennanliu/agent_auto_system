@@ -22,6 +22,8 @@ never an error — mirrors the scraper-tools degrade-gracefully policy.
 import re
 from collections.abc import Callable
 
+from src.automation.tools.ats_common import noop as _noop
+
 # (code, canonical 中文, English, [extra aliases]). 104 merges 新竹縣市 and
 # 嘉義縣市 under one code each, matching the site's own filter.
 _CITIES: list[tuple[str, str, str, list[str]]] = [
@@ -83,10 +85,6 @@ def _build_aliases() -> dict[str, str]:
 
 
 AREA_CODES: dict[str, str] = _build_aliases()
-
-
-def _noop(_msg: str) -> None:
-    pass
 
 
 def resolve_area(

@@ -6,55 +6,27 @@ from pydantic import BaseModel
 from src.automation.crews.tw104_area_crew.crew import TW104AreaCrew
 from src.automation.crews.tw104_relevance_crew.crew import TW104RelevanceCrew
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, parse_json_obj, parse_verdict
 from src.automation.progress import append_log
 from src.automation.tools.tw104_apply_tool import run_tw104_apply
 from src.automation.tools.tw104_area import CANONICAL_NAMES, resolve_area
 
+_TRUTHY = ("true", "yes", "y", "1", "相關", "符合", "是", "對")
+
 
 def _parse_verdict(text: str) -> dict | None:
-    """Best-effort extract a {"relevant": bool, "reason": str} object from LLM
-    text. Tolerates ```json fences and surrounding prose; returns None if no
-    usable object with a boolean-ish ``relevant`` can be found (caller fails
-    open). Mirrors the tasker_apply flow's parser."""
-    if not text:
-        return None
-    candidates = [text]
-    start, end = text.find("{"), text.rfind("}")
-    if 0 <= start < end:
-        candidates.append(text[start:end + 1])
-    for cand in candidates:
-        try:
-            obj = json.loads(cand)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(obj, dict) and "relevant" in obj:
-            val = obj["relevant"]
-            if isinstance(val, str):
-                obj["relevant"] = val.strip().lower() in (
-                    "true", "yes", "y", "1", "相關", "符合", "是", "對")
-            return obj
-    return None
+    """{"relevant": bool, "reason": str} from LLM text; None → caller fails open."""
+    return parse_verdict(text, _TRUTHY)
 
 
 def _parse_areas(text: str) -> list[str]:
     """Extract the ``areas`` list from a TW104AreaCrew JSON reply. Tolerates
     ```json fences / prose; returns [] if none found (caller then leaves the
     input unresolved)."""
-    if not text:
+    obj = parse_json_obj(text, "areas")
+    if obj is None or not isinstance(obj["areas"], list):
         return []
-    candidates = [text]
-    start, end = text.find("{"), text.rfind("}")
-    if 0 <= start < end:
-        candidates.append(text[start:end + 1])
-    for cand in candidates:
-        try:
-            obj = json.loads(cand)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(obj, dict) and isinstance(obj.get("areas"), list):
-            return [str(a) for a in obj["areas"] if a]
-    return []
+    return [str(a) for a in obj["areas"] if a]
 
 
 class TW104ApplyState(BaseModel):

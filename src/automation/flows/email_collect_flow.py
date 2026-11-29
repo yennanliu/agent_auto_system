@@ -30,8 +30,9 @@ from src.automation.tools.moea_gcis_tool import lookup_company, search_companies
 from src.automation.tools.tw_association_tool import search_association
 from src.automation.tools.x_profile_contact_tool import fetch_x_profile_contact
 
-# Social "websites" we can mine for a contact instead of scraping HTML.
-_SOCIAL_SOURCES = ("facebook", "x", "instagram")
+# Social "website" sources → the label used in run logs.
+_SOCIAL_LABELS = {"facebook": "Facebook Page", "x": "X profile",
+                  "instagram": "Instagram profile"}
 
 # Discovery sources the funnel can draw businesses from. `maps` is the default
 # and the only one that works outside Taiwan; `association` (公會/工會 member
@@ -231,7 +232,7 @@ class EmailCollectFlow(FlowMixin, Flow[EmailCollectState]):
         # scraper (login-walled, JS-rendered) — route it to a dedicated
         # extractor and chase through to any real site it links out to.
         platform = social_platform(website) if self.state.include_social else None
-        if platform in _SOCIAL_SOURCES:
+        if platform in _SOCIAL_LABELS:
             self._mine_social(platform, prefix, biz, rid, website,
                               leads, seen_emails)
             return True
@@ -381,9 +382,9 @@ class EmailCollectFlow(FlowMixin, Flow[EmailCollectState]):
     def _mine_social(self, platform, prefix, biz, region, website,
                      leads, seen_emails) -> None:
         """Mine a social 'website' for contacts, then chase through to any real
-        site it links. Shared by the X and Facebook sources."""
-        label = {"x": "X profile", "facebook": "Facebook Page",
-                 "instagram": "Instagram profile"}[platform]
+        site it links. Shared by every ``_SOCIAL_LABELS`` source."""
+        label = _SOCIAL_LABELS[platform]
+        # Looked up per call (not at import) so tests can patch the fetchers.
         fetch = {"x": fetch_x_profile_contact,
                  "facebook": fetch_facebook_contact,
                  "instagram": fetch_instagram_contact}[platform]

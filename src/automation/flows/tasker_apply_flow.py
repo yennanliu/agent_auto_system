@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from src.automation.crews.tasker_apply_crew.crew import TaskerProposalCrew
 from src.automation.crews.tasker_relevance_crew.crew import TaskerRelevanceCrew
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, parse_verdict
 from src.automation.progress import append_log
 from src.automation.tools.tasker_apply_tool import (
     _DEFAULT_TEMPLATE,
@@ -14,30 +14,12 @@ from src.automation.tools.tasker_apply_tool import (
     run_tasker_apply,
 )
 
+_TRUTHY = ("true", "yes", "y", "1", "相關", "符合", "是", "對")
+
 
 def _parse_verdict(text: str) -> dict | None:
-    """Best-effort extract a {"relevant": bool, "reason": str} object from LLM text.
-
-    Tolerates ```json fences and surrounding prose; returns None if no usable
-    object with a boolean-ish ``relevant`` can be found (caller fails open)."""
-    if not text:
-        return None
-    candidates = [text]
-    start, end = text.find("{"), text.rfind("}")
-    if 0 <= start < end:
-        candidates.append(text[start:end + 1])
-    for cand in candidates:
-        try:
-            obj = json.loads(cand)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(obj, dict) and "relevant" in obj:
-            val = obj["relevant"]
-            if isinstance(val, str):
-                obj["relevant"] = val.strip().lower() in (
-                    "true", "yes", "y", "1", "相關", "符合", "是", "對")
-            return obj
-    return None
+    """{"relevant": bool, "reason": str} from LLM text; None → caller fails open."""
+    return parse_verdict(text, _TRUTHY)
 
 
 class TaskerApplyState(BaseModel):

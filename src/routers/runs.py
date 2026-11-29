@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from sqlalchemy import func, text
+from sqlalchemy import delete, func, text
 from sqlmodel import Session, select
 
 from src.auth import assert_can_run, require_user
@@ -267,24 +267,33 @@ async def stream_run(
     _assert_run_visible(run, user)
     _engine = get_engine()
 
+    def _load() -> Run | None:
+        with Session(_engine) as s:
+            return s.get(Run, run_id)
+
     async def event_generator():
         last_status = None
         last_log_count = 0
+        last_log_raw: str | None = None
+        current_log: list = []
         try:
             while True:
-                with Session(_engine) as s:
-                    run = s.get(Run, run_id)
+                # Off the event loop, so one slow read can't stall other requests.
+                run = await asyncio.to_thread(_load)
 
                 if run is None:
                     yield f"data: {json.dumps({'error': 'run not found'})}\n\n"
                     break
 
-                current_log: list = []
-                if run.log:
-                    try:
-                        current_log = json.loads(run.log)
-                    except json.JSONDecodeError:
-                        pass
+                # Re-parse the (growing) log only when it actually changed.
+                if run.log != last_log_raw:
+                    last_log_raw = run.log
+                    current_log = []
+                    if run.log:
+                        try:
+                            current_log = json.loads(run.log)
+                        except json.JSONDecodeError:
+                            pass
 
                 status_changed = run.status != last_status
                 new_entries = current_log[last_log_count:]
@@ -330,24 +339,23 @@ def bulk_delete_runs(
     user: User = Depends(require_user),
 ):
     if delete_all:
-        stmt = select(Run).where(Run.status.not_in(ACTIVE_STATUSES))
+        stmt = delete(Run).where(Run.status.not_in(ACTIVE_STATUSES))
     elif ids:
         id_list = [int(i) for i in ids.split(",") if i.strip().isdigit()]
         if not id_list:
             return {"deleted": 0}
-        stmt = select(Run).where(Run.id.in_(id_list)).where(
+        stmt = delete(Run).where(Run.id.in_(id_list)).where(
             Run.status.not_in(ACTIVE_STATUSES)
         )
     else:
         return {"deleted": 0}
     if not user.is_admin:
         stmt = stmt.where(Run.user_id == user.id)  # users only delete their own
-    runs = session.exec(stmt).all()
-
-    for run in runs:
-        session.delete(run)
+    # Set-based delete: no ORM cascades on Run, so this avoids loading every
+    # row's log/result/checkpoint blobs just to delete them one by one.
+    deleted = session.exec(stmt.execution_options(synchronize_session=False)).rowcount
     session.commit()
-    return {"deleted": len(runs)}
+    return {"deleted": deleted}
 
 
 @router.get("/stats")
@@ -365,15 +373,14 @@ def get_stats(days: int = 7, user: User = Depends(require_user)):
         days = 7
 
     with engine.connect() as conn:
-        total_runs = conn.execute(
-            text(f"SELECT COUNT(*) FROM run WHERE 1=1{own}"), uid
-        ).scalar() or 0
-        if not total_runs:
-            return _empty_stats(days)
-
-        # Overall counts, token totals, and average duration
+        # One scan of `run` for the overall counts, token/cost totals, average
+        # duration, eval trust (how scores were produced), retry reliability and
+        # the cross-model fallback + validation gate (Tier 2 columns).
+        # A trustworthy quality number is one graded by an independent LLM judge;
+        # heuristic fallbacks and self-graded runs (flagged in eval_notes) do not count.
         row = conn.execute(text(f"""
             SELECT
+                COUNT(*),
                 SUM(CASE WHEN status='success' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN status='failed'  THEN 1 ELSE 0 END),
                 SUM(CASE WHEN status IN ('pending','queued','running') THEN 1 ELSE 0 END),
@@ -383,54 +390,43 @@ def get_stats(days: int = 7, user: User = Depends(require_user)):
                 AVG(CASE WHEN finished_at IS NOT NULL AND status IN ('success','failed')
                     THEN (julianday(finished_at) - julianday(started_at)) * 86400 END),
                 AVG(eval_score),
-                AVG(eval_confidence)
-            FROM run
-            WHERE 1=1{own}
-        """), uid).fetchone()
-
-        n_success, n_failed, n_active = row[0] or 0, row[1] or 0, row[2] or 0
-        total_tokens_in  = row[3] or 0
-        total_tokens_out = row[4] or 0
-        total_cost       = row[5] or 0.0
-        avg_dur          = round(row[6], 1) if row[6] is not None else 0
-        avg_eval_score   = round(row[7], 1) if row[7] is not None else None
-        avg_eval_conf    = round(row[8], 2) if row[8] is not None else None
-
-        # Eval trust (how the scores were produced) + retry reliability.
-        # A trustworthy quality number is one graded by an independent LLM judge;
-        # heuristic fallbacks and self-graded runs (flagged in eval_notes) do not count.
-        trust = conn.execute(text(f"""
-            SELECT
+                AVG(eval_confidence),
                 SUM(CASE WHEN eval_score IS NOT NULL THEN 1 ELSE 0 END),
                 SUM(CASE WHEN eval_score IS NOT NULL AND eval_method='llm' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN eval_score IS NOT NULL AND COALESCE(eval_method,'heuristic')!='llm' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN eval_score IS NOT NULL AND eval_method='llm'
                     AND (eval_notes IS NULL OR eval_notes NOT LIKE '%self-graded%') THEN 1 ELSE 0 END),
                 SUM(CASE WHEN COALESCE(retry_count, 0) > 0 THEN 1 ELSE 0 END),
-                AVG(COALESCE(retry_count, 0))
-            FROM run
-            WHERE 1=1{own}
-        """), uid).fetchone()
-
-        eval_scored      = trust[0] or 0
-        eval_llm         = trust[1] or 0
-        eval_heuristic   = trust[2] or 0
-        eval_independent = trust[3] or 0
-        retried_runs     = trust[4] or 0
-        avg_retries      = round(trust[5], 2) if trust[5] is not None else 0
-
-        # Cross-model fallback + validation gate reliability (Tier 2 columns).
-        rel = conn.execute(text(f"""
-            SELECT
+                AVG(COALESCE(retry_count, 0)),
                 SUM(CASE WHEN fallback_used=1 THEN 1 ELSE 0 END),
                 SUM(CASE WHEN validation_passed IS NOT NULL THEN 1 ELSE 0 END),
                 SUM(CASE WHEN validation_passed=0 THEN 1 ELSE 0 END)
             FROM run
             WHERE 1=1{own}
         """), uid).fetchone()
-        fallback_runs    = rel[0] or 0
-        validated_runs   = rel[1] or 0
-        validation_fails = rel[2] or 0
+
+        total_runs = row[0] or 0
+        if not total_runs:
+            return _empty_stats(days)
+
+        n_success, n_failed, n_active = row[1] or 0, row[2] or 0, row[3] or 0
+        total_tokens_in  = row[4] or 0
+        total_tokens_out = row[5] or 0
+        total_cost       = row[6] or 0.0
+        avg_dur          = round(row[7], 1) if row[7] is not None else 0
+        avg_eval_score   = round(row[8], 1) if row[8] is not None else None
+        avg_eval_conf    = round(row[9], 2) if row[9] is not None else None
+
+        eval_scored      = row[10] or 0
+        eval_llm         = row[11] or 0
+        eval_heuristic   = row[12] or 0
+        eval_independent = row[13] or 0
+        retried_runs     = row[14] or 0
+        avg_retries      = round(row[15], 2) if row[15] is not None else 0
+
+        fallback_runs    = row[16] or 0
+        validated_runs   = row[17] or 0
+        validation_fails = row[18] or 0
 
         # Duration percentiles from the stored/backfilled column. SQLite has no
         # PERCENTILE(); fetch the durations once and compute nth-of-count in
@@ -504,16 +500,6 @@ def get_stats(days: int = 7, user: User = Depends(require_user)):
                 "cost_usd": round(cost or 0.0, 6), "models": [],
             }
 
-        model_rows = conn.execute(text(f"""
-            SELECT DISTINCT COALESCE(llm_provider, 'unknown'), llm_model
-            FROM run WHERE llm_model IS NOT NULL{own}
-        """), uid).fetchall()
-        for provider, model in model_rows:
-            if provider in by_provider:
-                by_provider[provider]["models"].append(model)
-        for bp in by_provider.values():
-            bp["models"].sort()
-
         # Per-model detailed breakdown
         model_detail_rows = conn.execute(text(f"""
             SELECT
@@ -538,16 +524,24 @@ def get_stats(days: int = 7, user: User = Depends(require_user)):
             ORDER BY cost DESC
         """), uid).fetchall()
 
+        # Each provider's model list comes from the same GROUP BY (no extra scan).
+        for prov, model, *_ in model_detail_rows:
+            if prov in by_provider:
+                by_provider[prov]["models"].append(model)
+        for bp in by_provider.values():
+            bp["models"].sort()
+
         by_model: dict = {}
-        for (prov, model, runs, n_success, ti, tot, cost, avg_dur, avg_score,
+        for (prov, model, runs, m_success, ti, tot, cost, avg_dur, avg_score,
              avg_conf, n_scored, n_llm, n_retried, n_fallback) in model_detail_rows:
-            n_success = n_success or 0
+            # m_success, not n_success: the overall count is still read below.
+            m_success = m_success or 0
             cost = round(cost or 0.0, 6)
             avg_score_r = round(avg_score, 1) if avg_score is not None else None
             by_model.setdefault(prov, []).append({
                 "model": model,
                 "runs": runs,
-                "success": n_success,
+                "success": m_success,
                 "tokens_in": ti or 0,
                 "tokens_out": tot or 0,
                 "cost_usd": cost,
@@ -559,9 +553,9 @@ def get_stats(days: int = 7, user: User = Depends(require_user)):
                 "retried": n_retried or 0,
                 "fallback": n_fallback or 0,
                 # Cost efficiency: $/successful run and $ per quality point (Tier 3)
-                "cost_per_success": round(cost / n_success, 6) if n_success else None,
-                "cost_per_quality": round(cost / (n_success * avg_score_r), 8)
-                    if n_success and avg_score_r else None,
+                "cost_per_success": round(cost / m_success, 6) if m_success else None,
+                "cost_per_quality": round(cost / (m_success * avg_score_r), 8)
+                    if m_success and avg_score_r else None,
             })
 
         # N-day trend with cost / tokens / quality per day (only days with runs;

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
 from src import settings_store
-from src.auth import hash_password, require_admin
+from src.auth import hash_password, require_admin, user_allowed_automations
 from src.database import get_session
 from src.models import User
 
@@ -53,13 +53,7 @@ class EvalJudgeUpdate(BaseModel):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _public(user: User) -> dict:
-    raw = (user.allowed_automations or "").strip()
-    allowed: str | list = "*" if raw == "*" else []
-    if raw != "*":
-        try:
-            allowed = json.loads(raw)
-        except (ValueError, TypeError):
-            allowed = []
+    allowed = user_allowed_automations(user)
     return {
         "id": user.id,
         "username": user.username,

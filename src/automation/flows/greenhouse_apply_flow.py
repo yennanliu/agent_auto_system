@@ -8,6 +8,7 @@ from src.automation.crews.greenhouse_relevance_crew.crew import GreenhouseReleva
 from src.automation.crews.resume_tailor_crew.crew import ResumeTailorCrew
 from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
 from src.automation.tools.greenhouse_apply_tool import run_greenhouse_apply
 from src.automation.tools.resume_tailor import (
@@ -27,25 +28,6 @@ _READ_PDF_PROMPT = (
     "summarise or correct nothing. Output only the transcript. If no document is "
     "attached, reply exactly NO_DOCUMENT."
 )
-
-
-def _parse_json_obj(text: str, key: str) -> dict | None:
-    """Best-effort extract a JSON object containing ``key`` from LLM text.
-    Tolerates ```json fences and surrounding prose; None if nothing usable."""
-    if not text:
-        return None
-    candidates = [text]
-    start, end = text.find("{"), text.rfind("}")
-    if 0 <= start < end:
-        candidates.append(text[start:end + 1])
-    for cand in candidates:
-        try:
-            obj = json.loads(cand)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(obj, dict) and key in obj:
-            return obj
-    return None
 
 
 def _truthy(val) -> bool:
