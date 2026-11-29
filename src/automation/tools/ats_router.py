@@ -22,7 +22,6 @@ from urllib.parse import parse_qs, urlparse
 
 SUPPORTED = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "workday", "recruitee",
              "personio", "bamboohr", "teamtailor")
-KNOWN = SUPPORTED
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -201,7 +200,7 @@ def parse_board_ref(ref: str, default_platform: str = "") -> BoardRef | None:
         m = _WD_TOKEN.match(f"{token}/{site}")
         return BoardRef("workday", f"{m.group(1)}.{m.group(2)}/{m.group(3)}", job) if m else None
     m = re.match(r"^([a-z]+):([A-Za-z0-9_.-]+)(?:/([A-Za-z0-9-]+))?$", ref)
-    if m and m.group(1) in KNOWN:
+    if m and m.group(1) in SUPPORTED:
         platform, token, job = m.group(1), m.group(2), m.group(3) or ""
         if platform == "greenhouse":
             return BoardRef(platform, token.lower(), job if job.isdigit() else "")

@@ -11,10 +11,9 @@ from src.auth import assert_job_visible as _assert_job_visible
 from src.auth import assert_run_visible as _assert_run_visible
 from src.automation.cron_utils import is_valid_cron, next_fire, normalize_cron
 from src.automation.flow_steps import (
-    infer_step_states,
-    pipeline_step_states,
     run_step_logs,
     step_labels,
+    step_states,
 )
 from src.database import get_session
 from src.models import Job, Run, User
@@ -193,9 +192,7 @@ def _run_step_states(job_type: str, run: Run) -> list[dict]:
         logs = json.loads(run.log) if run.log else []
     except (json.JSONDecodeError, TypeError):
         logs = []
-    if job_type == "pipeline":
-        return pipeline_step_states(logs, run.status)
-    return infer_step_states(job_type, logs, run.status)
+    return step_states(job_type, logs, run.status)
 
 
 def _build_grid(job_type: str, runs_desc: list[Run], job_names: dict[int, str]) -> dict:

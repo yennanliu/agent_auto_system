@@ -190,29 +190,22 @@ def _semaphore(key: tuple[str, str], limit: int) -> asyncio.Semaphore:
     return sem
 
 
-def semaphore_for(run_class: str) -> asyncio.Semaphore:
-    """The current event loop's global semaphore for ``run_class`` (created on demand)."""
-    return _semaphore(("class", run_class), limit_for(run_class))
-
-
-def type_semaphore_for(job_type: str, run_class: str) -> asyncio.Semaphore:
-    """The current event loop's semaphore for ``job_type``'s own queue."""
-    return _semaphore(("type", queue_key(job_type)), type_limit_for(job_type, run_class))
-
-
 def gates_for(job_type: str, payload: dict | None = None) -> list[tuple[asyncio.Semaphore, str]]:
     """The semaphores a run must hold, in acquisition order, each with a
     human-readable reason shown in the run log while it waits on it."""
     rc = run_class(job_type, payload)
     key = queue_key(job_type)
+    cfg = load_config()  # one read for both gates
+    type_limit = _type_limit(job_type, rc, cfg)[0]
+    class_limit = _global_limit(rc, cfg)[0]
     return [
         (
-            type_semaphore_for(job_type, rc),
-            f"waiting for a free slot in the {key} queue (limit {type_limit_for(job_type, rc)})",
+            _semaphore(("type", key), type_limit),
+            f"waiting for a free slot in the {key} queue (limit {type_limit})",
         ),
         (
-            semaphore_for(rc),
-            f"waiting for a free {rc} slot (global limit {limit_for(rc)})",
+            _semaphore(("class", rc), class_limit),
+            f"waiting for a free {rc} slot (global limit {class_limit})",
         ),
     ]
 

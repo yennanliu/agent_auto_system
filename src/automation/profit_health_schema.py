@@ -1,9 +1,7 @@
 """Frozen contracts for the 利潤健檢 (profit_health_check) automation.
 
 Single source of truth shared across phases:
-  - the job-type string             → executor _FLOW_MAP, validator, system catalog
-  - strict CSV column expectations  → profit_calc tool (Phase 3)
-  - the profit_calc tool I/O shape  → tool + analyzer agent (Phase 3/4)
+  - the profit_calc tool output shape → tool + analyzer agent (Phase 3/4)
   - the report JSON shape           → crew final task + validator (Phase 4)
 
 Importing from here keeps field names consistent so later phases don't churn.
@@ -12,21 +10,7 @@ See doc/profit-health-check-design.md.
 
 from pydantic import BaseModel, Field
 
-# --- job type ---------------------------------------------------------------
-
-JOB_TYPE = "profit_health_check"
-
-# --- strict CSV schemas (sample_data) --------------------------------------
-# Key columns each uploaded file must contain. The MVP is strict to the sample
-# headers; semantic adaptation is a v2 (see design doc).
-
-SALES_COLUMNS = [
-    "訂單編號", "訂單狀態", "商品SKU", "數量",
-    "商品原價(NTD)", "蝦皮手續費(NTD)", "賣家實際入帳(NTD)",
-]
-COST_COLUMNS = ["商品SKU", "單位總成本(NTD)"]
-ADS_COLUMNS = ["商品SKU", "廣告花費(NTD)", "廣告銷售額(NTD)", "ROAS"]
-RETURNS_COLUMNS = ["訂單編號", "商品SKU", "退款金額(NTD)", "退貨/退款狀態"]
+# --- CSV parsing ------------------------------------------------------------
 
 # The ads_discount.csv sample begins with a "## ..." comment row that must be
 # skipped before the header row is read.
@@ -74,16 +58,7 @@ class ProfitFlags(BaseModel):
     high_return_rate: list[str] = Field(default_factory=list)
 
 
-# --- profit_calc tool I/O (Phase 3) ----------------------------------------
-
-
-class ProfitCalcInput(BaseModel):
-    """Raw CSV text for each uploaded file. sales + cost required."""
-
-    sales_csv: str
-    cost_csv: str
-    ads_csv: str = ""
-    returns_csv: str = ""
+# --- profit_calc tool output (Phase 3) --------------------------------------
 
 
 class ProfitCalcResult(BaseModel):

@@ -46,12 +46,14 @@ from collections.abc import Callable
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
+from src.automation.browser_session import session_state_path
 from src.automation.tools import tw104_pacing as pacing
+from src.automation.tools.ats_common import first_visible as _first_visible
 from src.automation.tools.ats_common import ledger_claim, ledger_entry_blocks, load_ledger
+from src.automation.tools.ats_common import noop as _noop
 
 _BASE = "https://www.104.com.tw"
 _SEARCH = _BASE + "/jobs/search/"
-DEFAULT_STATE_PATH = "data/tw104_state.json"
 # Local apply ledger shared by every tw104_apply run (several may run at once —
 # per_type.tw104_apply in src/config/concurrency.yaml). 104's own 已應徵 flag is
 # read from a listing snapshot, so two concurrent runs with overlapping keywords
@@ -91,10 +93,6 @@ _COVER_LETTER_SELECTORS = [
 ]
 _COVER_LETTER_MAX = 2000  # site's own limit (the counter reads "n/2000")
 _DONE_URL_FRAGMENT = "/job/apply/done"
-
-
-def _noop(_msg: str) -> None:
-    pass
 
 
 # ── session / auth ───────────────────────────────────────────────────────────
@@ -307,18 +305,6 @@ def _reread_challenged_page(page, keyword: str, area: str, order: str, page_num:
 
 # ── apply funnel (DOM) ────────────────────────────────────────────────────────
 
-def _first_visible(scope, selectors: list[str]):
-    """First matching, visible locator from a fallback list, or None."""
-    for sel in selectors:
-        try:
-            loc = scope.locator(sel).first
-            if loc.count() > 0 and loc.is_visible():
-                return loc
-        except Exception:  # noqa: BLE001
-            continue
-    return None
-
-
 def _fill_cover_letter(popup, cover_letter: str, log: Callable,
                        warnings: list, job_id: str) -> None:
     """Type a custom 自我推薦信 into the free-text textarea, overriding the site's
@@ -481,7 +467,7 @@ def run_tw104_apply(
 
     log = log or _noop
     relevance_fn = relevance_fn or (lambda _t, _m: (True, ""))
-    state_path = state_path or os.getenv("TW104_STORAGE_STATE", DEFAULT_STATE_PATH)
+    state_path = state_path or session_state_path("tw104")
     ledger_path = ledger_path or os.getenv("TW104_LEDGER", DEFAULT_LEDGER_PATH)
     max_applications = max(1, min(int(max_applications), 1000))
     max_pages = max(1, min(int(max_pages), 500))

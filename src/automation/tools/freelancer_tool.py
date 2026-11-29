@@ -27,7 +27,8 @@ import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from src.automation.tools.ats_common import expand_keywords, phrase_in
+from src.automation.tools.ats_common import expand_keywords, load_ledger, phrase_in
+from src.automation.tools.ats_common import noop as _noop
 
 API = "https://www.freelancer.com/api/projects/0.1/projects/active/"
 PROJECT_URL = "https://www.freelancer.com/projects/{seo_url}"
@@ -35,10 +36,6 @@ DEFAULT_LEDGER_PATH = "data/freelancer_drafted.json"
 USER_AGENT = "agent-auto-system/freelancer-bids"
 PAGE = 50
 MAX_SEARCHES = 5
-
-
-def _noop(_m: str) -> None:
-    pass
 
 
 def to_usd(amount, exchange_rate) -> float | None:
@@ -119,15 +116,6 @@ def suggested_bid(project: dict) -> float | None:
 
 
 # ── drafted-projects ledger (don't redraft the same project every run) ──────
-
-def load_ledger(path: str) -> dict:
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
 
 def record_drafted(path: str, project: dict, status: str = "drafted") -> None:
     """``status`` "drafted" (proposal written) or "bid_placed"."""

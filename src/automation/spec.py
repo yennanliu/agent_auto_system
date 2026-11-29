@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 logger = logging.getLogger(__name__)
 
 # Quality-assurance + terminal steps run centrally in the executor after every
-# job, so every flow's step graph ends with these. Mirrors flow_steps._QA/_DONE.
+# job, so every flow's step graph ends with these. The UI mirrors these markers in ui/js/catalog.js.
 _QA: tuple[tuple[str, str], ...] = (("Verify", "Validating result"), ("Evaluate", "Evaluation complete"))
 _DONE: tuple[str, str] = ("Done", "completed successfully")
 
