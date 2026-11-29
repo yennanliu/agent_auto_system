@@ -46,6 +46,7 @@ from collections.abc import Callable
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
+from src.automation.tools import tw104_pacing as pacing
 from src.automation.tools.ats_common import ledger_claim, ledger_entry_blocks, load_ledger
 
 _BASE = "https://www.104.com.tw"
@@ -139,7 +140,8 @@ def _search_url(keyword: str, area: str, order: str, page_num: int,
 
 def _collect_page_jobs(page, keyword: str, area: str, order: str, page_num: int,
                        log: Callable, warnings: list,
-                       remote: bool = False, part_time: bool = False) -> list[dict] | None:
+                       remote: bool = False, part_time: bool = False,
+                       navigate: bool = True) -> list[dict] | None:
     """Job cards on a single listing page. Scrolls to trigger 104's lazy load,
     then reads each card's job id / title / company / already-applied flag.
 
@@ -148,11 +150,16 @@ def _collect_page_jobs(page, keyword: str, area: str, order: str, page_num: int,
     distinct from []: [] means the page loaded but had no jobs (end of results),
     so the caller stops; None means "try the next page" — a transient blip must
     not look like the end of the listing and abort the whole run.
-    The goto is the one unguarded external call; retry a few times first."""
+    The goto is the one unguarded external call; retry a few times first.
+    Every goto waits for its slot in the request budget shared by all runs
+    (tw104_pacing). ``navigate=False`` reads the page already open (the run's
+    login check just loaded page 1 — loading it twice is a wasted request)."""
     url = _search_url(keyword, area, order, page_num, remote, part_time)
     for attempt in range(3):
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            if navigate or attempt:
+                pacing.pace(log)
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
             # 104's listing is a Vue SPA: the job cards are rendered client-side
             # *after* domcontentloaded, so a fixed short wait races the render and
             # reads zero anchors. Wait for the first job link to actually appear.
@@ -260,8 +267,10 @@ def _collect_page_jobs(page, keyword: str, area: str, order: str, page_num: int,
 # interstitial is the one positive signal that tells the two apart, so an empty
 # page *without* it is still trusted as the real end (or a keyword with no
 # results) and costs no extra wait.
-_BOT_CHALLENGE_MARKERS = ("抵禦惡意機器人", "確認您不是機器人")
-_CHALLENGE_WAITS_MS = (20_000, 60_000)
+# "載入頁面失敗" is the listing SPA's own error page when its data call is refused
+# under the same block — the page shell loads, the job list never does.
+_BOT_CHALLENGE_MARKERS = ("抵禦惡意機器人", "確認您不是機器人", "載入頁面失敗")
+_CHALLENGE_REREADS = 2  # re-reads of a challenged page, each after a shared cooldown
 
 
 def _bot_challenged(page) -> bool:
@@ -276,14 +285,17 @@ def _bot_challenged(page) -> bool:
 def _reread_challenged_page(page, keyword: str, area: str, order: str, page_num: int,
                             log: Callable, warnings: list, remote: bool = False,
                             part_time: bool = False) -> tuple[list[dict] | None, bool]:
-    """Re-read a result page that came back as the bot challenge, with a growing
-    wait. Returns (jobs, still_challenged): jobs is the last read — None when it
+    """Re-read a result page that came back as the bot challenge. Each hit starts
+    a cooldown shared by EVERY tw104 run (tw104_pacing.cooldown, doubling per
+    consecutive hit) — a lone run backing off while the others keep requesting
+    only deepens the block. The re-read's pace() waits that cooldown out.
+    Returns (jobs, still_challenged): jobs is the last read — None when it
     failed to load — and still_challenged says the interstitial never cleared."""
     jobs: list[dict] | None = []
-    for wait_ms in _CHALLENGE_WAITS_MS:
+    for _ in range(_CHALLENGE_REREADS):
+        secs = pacing.cooldown()
         log(f"⚠ Page {page_num}: 104 answered with its bot check, not the listing; "
-            f"retrying in {wait_ms // 1000}s")
-        page.wait_for_timeout(wait_ms)
+            f"all 104 runs pause, retrying in {secs:.0f}s")
         jobs = _collect_page_jobs(page, keyword, area, order, page_num, log, warnings,
                                   remote, part_time)
         if jobs:
@@ -347,12 +359,25 @@ def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
     # client-side (Vue) after domcontentloaded, so wait for one of the selectors
     # to appear rather than racing it with a fixed sleep — otherwise a slow render
     # spuriously reports "no 應徵 button" on a perfectly applicable job.
-    page.goto(job["url"], wait_until="domcontentloaded", timeout=30000)
-    try:
-        page.wait_for_selector(", ".join(_APPLY_BTN_SELECTORS), timeout=12000)
-    except Exception:  # noqa: BLE001 — genuinely-closed jobs never render one;
-        pass          # after a 12s wait an extra sleep would not change the outcome
-    apply_btn = _first_visible(page, _APPLY_BTN_SELECTORS)
+    apply_btn = None
+    for attempt in range(1 + _CHALLENGE_REREADS):
+        pacing.pace(log)
+        page.goto(job["url"], wait_until="domcontentloaded", timeout=30000)
+        try:
+            page.wait_for_selector(", ".join(_APPLY_BTN_SELECTORS), timeout=12000)
+        except Exception:  # noqa: BLE001 — genuinely-closed jobs never render one;
+            pass          # after a 12s wait an extra sleep would not change the outcome
+        apply_btn = _first_visible(page, _APPLY_BTN_SELECTORS)
+        if apply_btn is not None or not _bot_challenged(page):
+            break
+        if attempt == _CHALLENGE_REREADS:
+            entry.update(status="skipped", submitted=False, bot_check=True,
+                         reason="104 answered the job page with its bot check — re-run later")
+            warnings.append(f"{job['job_id']}: job page blocked by 104's bot check")
+            return entry
+        secs = pacing.cooldown()
+        log(f"⚠ {job['job_id']}: 104 answered the job page with its bot check; "
+            f"all 104 runs pause, retrying in {secs:.0f}s")
     if apply_btn is None:
         entry.update(status="skipped", submitted=False,
                      reason="no 應徵 button found (job closed or layout changed)")
@@ -369,6 +394,7 @@ def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
     # Clicking 應徵 usually opens the application in a new tab; handle both a
     # popup and same-tab navigation.
     popup = None
+    pacing.pace(log)  # the click opens the application form: another request
     try:
         with context.expect_page(timeout=6000) as pop_info:
             apply_btn.click(timeout=6000)
@@ -490,6 +516,7 @@ def run_tw104_apply(
             # Warm the session on the search page and confirm we're logged in.
             first_url = _search_url(keyword, area, order, 1, remote, part_time)
             log(f"Opening {first_url}")
+            pacing.pace(log)
             page.goto(first_url, wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(1500)
             if _looks_logged_out(page):
@@ -513,7 +540,8 @@ def run_tw104_apply(
 
             while len(applied) < max_applications and page_num <= max_pages:
                 jobs = _collect_page_jobs(page, keyword, area, order, page_num,
-                                          log, warnings, remote, part_time)
+                                          log, warnings, remote, part_time,
+                                          navigate=pages_scanned > 0 or page_num > 1)
                 if jobs is None:
                     # Transient load/parse failure — skip to the next page rather
                     # than treating it as end-of-results and aborting the run.
@@ -525,7 +553,7 @@ def run_tw104_apply(
                     jobs, challenged = _reread_challenged_page(
                         page, keyword, area, order, page_num, log, warnings, remote, part_time)
                     if challenged:
-                        tries = len(_CHALLENGE_WAITS_MS) + 1
+                        tries = _CHALLENGE_REREADS + 1
                         incomplete = (
                             f"page {page_num}: 104 answered with its bot check {tries} times "
                             f"— the listing was not read to its end; re-run later, with "
@@ -536,6 +564,8 @@ def run_tw104_apply(
                     if jobs is None:      # the re-read failed to load: same as above
                         page_num += 1
                         continue
+                if jobs:
+                    pacing.clear()        # a clean read resets the cooldown strikes
                 new_jobs = [j for j in jobs if j["job_id"] and j["job_id"] not in seen]
                 if not new_jobs:
                     log(f"No new jobs on page {page_num}; reached the end.")
