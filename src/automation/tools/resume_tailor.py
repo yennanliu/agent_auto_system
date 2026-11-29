@@ -73,9 +73,16 @@ def _numbers(text: str) -> set[str]:
     return set(_NUMBER.findall(_SEPARATOR.sub("", text)))
 
 
-# A technology / skill name as résumés and JDs write it: an inner capital or
-# digit, or a +/# suffix — MLOps, PyTorch, gRPC, LLMs, K8s, C++, C#.
-_TERM = re.compile(r"(?<![\w+#])[A-Za-z][A-Za-z0-9]*(?:[+#]+|[A-Z0-9][A-Za-z0-9]*)(?![\w+#])")
+_TOKEN = re.compile(r"(?<![\w+#])[A-Za-z][A-Za-z0-9]*[+#]*(?![\w+#])")
+
+
+def _is_term(w: str) -> bool:
+    """A technology / skill name as résumés and JDs write it: mixed case with an
+    inner capital (MLOps, PyTorch, gRPC, LLMs), a digit (K8s), or a +/# suffix
+    (C++, C#). Plain or all-caps words (Rust, US, IT, a "SKILLS" heading) are not."""
+    if w[-1] in "+#" or any(c.isdigit() for c in w):
+        return True
+    return any(c.isupper() for c in w[1:]) and any(c.islower() for c in w)
 
 
 def _has_word(text: str, word: str) -> bool:
@@ -85,18 +92,11 @@ def _has_word(text: str, word: str) -> bool:
 def _injected_terms(text: str, original: str, jd: str) -> list[str]:
     """Skill / tech names the rewrite took from the job description that the
     original résumé never states — the model claiming what the job asks for.
-    UPPERCASE heading lines are skipped (a new "PROFESSIONAL SUMMARY" is fine)."""
+    Every line is scanned, all-caps bullets included."""
     if not jd:
         return []
-    found = set()
-    for ln in text.splitlines():
-        if ln.strip() and ln.upper() == ln and not re.search(r"\d", ln):
-            continue
-        for m in _TERM.finditer(ln):
-            w = m.group(0)
-            if _has_word(jd, w) and not _has_word(original, w):
-                found.add(w)
-    return sorted(found)
+    return sorted({w for w in _TOKEN.findall(text)
+                   if _is_term(w) and _has_word(jd, w) and not _has_word(original, w)})
 
 
 def dropped_numbers(text: str, original: str) -> list[str]:
@@ -289,7 +289,8 @@ def save_copy(text: str, job_data: dict) -> str:
     try:
         folder = os.getenv("TAILORED_RESUME_DIR", DEFAULT_COPY_DIR)
         company = re.sub(r"[^a-z0-9]+", "-", (job_data.get("company_name") or "job").lower()).strip("-")
-        path = os.path.join(folder, f"{company or 'job'}_{job_data.get('id') or 'unknown'}.txt")
+        job_id = re.sub(r"[^A-Za-z0-9_-]+", "-", str(job_data.get("id") or "")).strip("-")
+        path = os.path.join(folder, f"{company or 'job'}_{job_id or 'unknown'}.txt")
         os.makedirs(folder, exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)

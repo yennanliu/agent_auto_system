@@ -1,6 +1,8 @@
 """Tailored plain-text résumé (tailor_resume): text extraction, the safety
 check on the LLM's rewrite, planner integration and — above all — that every
 failure falls back to uploading the résumé file. No network, no browser."""
+import os
+
 import pytest
 
 from src.automation.tools import greenhouse_apply_tool as gh
@@ -560,6 +562,7 @@ _JD = "We want MLOps experience, PyTorch, C++ and Kubernetes. Go is a plus."
     ("- Optimized MLOps pipelines", "MLOps"),
     ("- Trained models in PyTorch", "PyTorch"),
     ("- Wrote C++ services", "C++"),
+    ("- WROTE C++ SERVICES", "C++"),          # an all-caps bullet is scanned too
 ])
 def test_accept_rejects_skills_borrowed_from_the_jd(extra, borrowed):
     text, why = rt.accept(TAILORED + "\n" + extra, RESUME, _IDENTITY, _JD)
@@ -572,6 +575,12 @@ def test_accept_allows_jd_terms_the_original_states_and_new_headings():
     assert rt.accept(TAILORED + "\n- MLOps", RESUME, _IDENTITY)[1] == ""  # no JD → not checked
 
 
+def test_accept_ignores_plain_and_all_caps_words():
+    jd = _JD + " US-based team, IT and AI exposure, Rust nice to have."
+    extra = "\n- Worked with US and IT teams on AI and Rust tooling"
+    assert rt.accept(TAILORED + extra, RESUME, _IDENTITY, jd)[1] == ""
+
+
 def test_dropped_numbers_lists_lost_metrics():
     assert rt.dropped_numbers(TAILORED.replace("20000", "many"), RESUME) == ["20000"]
     assert rt.dropped_numbers(TAILORED, RESUME) == []
@@ -581,6 +590,13 @@ def test_save_copy_writes_the_resume(tmp_path, monkeypatch):
     monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path / "out"))
     path = rt.save_copy("CV", {"company_name": "Acme Inc.", "id": 42})
     assert path.endswith("acme-inc_42.txt") and open(path).read() == "CV"
+
+
+def test_save_copy_keeps_odd_ids_inside_the_folder(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(out))
+    path = rt.save_copy("CV", {"company_name": "../x", "id": "../../etc/passwd"})
+    assert os.path.dirname(path) == str(out) and path.endswith("x_etc-passwd.txt")
 
 
 def test_save_copy_never_raises(monkeypatch, tmp_path):
