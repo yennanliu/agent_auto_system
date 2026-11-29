@@ -156,11 +156,17 @@ def cooldown(path: str | None = None) -> float:
     out: dict = {}
 
     def strike(data: dict, now: float) -> dict:
+        until = float(data.get("cooldown_until", 0) or 0)
+        if until > now:
+            # Already cooling down: several runs saw the SAME block (they were
+            # mid-request when it began). One block is one strike — escalating
+            # per observer took the first cooldown from 90s to 15min in seconds.
+            out["secs"] = until - now
+            return data
         strikes = int(data.get("strikes", 0) or 0) + 1
         secs = min(COOLDOWN_BASE_SECS * 2 ** (strikes - 1), COOLDOWN_MAX_SECS)
         out["secs"] = secs
-        until = max(float(data.get("cooldown_until", 0) or 0), now + secs)
-        return {**data, "strikes": strikes, "cooldown_until": until}
+        return {**data, "strikes": strikes, "cooldown_until": now + secs}
 
     _update(strike, path)
     return out.get("secs", COOLDOWN_BASE_SECS)

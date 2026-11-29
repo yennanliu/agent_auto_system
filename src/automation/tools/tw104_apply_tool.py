@@ -267,7 +267,9 @@ def _collect_page_jobs(page, keyword: str, area: str, order: str, page_num: int,
 # interstitial is the one positive signal that tells the two apart, so an empty
 # page *without* it is still trusted as the real end (or a keyword with no
 # results) and costs no extra wait.
-_BOT_CHALLENGE_MARKERS = ("抵禦惡意機器人", "確認您不是機器人")
+# "載入頁面失敗" is the listing SPA's own error page when its data call is refused
+# under the same block — the page shell loads, the job list never does.
+_BOT_CHALLENGE_MARKERS = ("抵禦惡意機器人", "確認您不是機器人", "載入頁面失敗")
 _CHALLENGE_REREADS = 2  # re-reads of a challenged page, each after a shared cooldown
 
 

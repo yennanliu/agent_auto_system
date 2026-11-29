@@ -497,6 +497,7 @@ def test_bot_challenged_reads_the_interstitial():
     import src.automation.tools.tw104_apply_tool as T
 
     assert T._bot_challenged(_BodyPage("此網站使用安全服務抵禦惡意機器人。當網站驗證並確認您不是機器人時，便會顯示此頁面。"))
+    assert T._bot_challenged(_BodyPage("載入頁面失敗 系統目前發生了小狀況，無法正常提供資訊，請重新整理頁面或稍後再試！"))
     assert not T._bot_challenged(_BodyPage("共 1000+ 筆 第 1 頁"))
     assert not T._bot_challenged(_BodyPage(""))
     assert not T._bot_challenged(_BodyPage(RuntimeError("page closed")))
@@ -630,19 +631,34 @@ def test_pacing_serialises_concurrent_runs_onto_one_rate(tmp_path):
 
 
 def test_pacing_cooldown_pauses_every_run_and_escalates_until_cleared(tmp_path):
+    import json
+    import time
+
     from src.automation.tools import tw104_pacing as P
 
     path = str(tmp_path / "p.json")
+
+    def expire():  # fast-forward past the running cooldown
+        data = json.load(open(path))
+        data["cooldown_until"] = time.time() - 1
+        json.dump(data, open(path, "w"))
+
     assert P.cooldown(path) == P.COOLDOWN_BASE_SECS
-    assert P.cooldown(path) == P.COOLDOWN_BASE_SECS * 2
+    # five runs seeing the same block while it cools down are ONE strike
+    for _ in range(4):
+        assert P.cooldown(path) == pytest.approx(P.COOLDOWN_BASE_SECS, abs=1)
     # another run's next request waits out the cooldown, and says why
     logs = []
     waited = P.pace(log=logs.append, sleep=lambda _s: None, interval=0, path=path)
-    assert waited == pytest.approx(P.COOLDOWN_BASE_SECS * 2, abs=1)
+    assert waited == pytest.approx(P.COOLDOWN_BASE_SECS, abs=1)
     assert "bot-check cooldown" in logs[0]
+    expire()
+    assert P.cooldown(path) == P.COOLDOWN_BASE_SECS * 2   # blocked again after it: escalate
+    expire()
     P.clear(path)
-    assert P.cooldown(path) == P.COOLDOWN_BASE_SECS   # strikes reset by a clean read
+    assert P.cooldown(path) == P.COOLDOWN_BASE_SECS       # strikes reset by a clean read
     for _ in range(10):
+        expire()
         secs = P.cooldown(path)
     assert secs == P.COOLDOWN_MAX_SECS
 
