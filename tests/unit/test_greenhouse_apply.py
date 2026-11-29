@@ -934,6 +934,27 @@ def test_exception_after_submit_click_is_ledgered_pending(tmp_path, mocker):
     assert [c.args[1]["job_id"] for c in retry.call_args_list] == ["2"]   # only job 2 retried
 
 
+# ── every failure is logged as it happens, not only in the final result ─────
+
+_JOB = {"token": "acme", "job_id": "42", "title": "SRE", "company": "Acme",
+        "location": "Taipei", "url": "https://job-boards.greenhouse.io/acme/jobs/42"}
+
+
+@pytest.mark.parametrize("opened, failed, submit, reason", [
+    (False, [], object(), "application form did not load"),
+    (True, ["School"], object(), "could not fill: School"),
+    (True, [], None, "no Submit button on the form"),
+])
+def test_apply_to_job_logs_each_failure(mocker, opened, failed, submit, reason):
+    mocker.patch.object(gh, "_open_form", return_value=opened)
+    mocker.patch.object(gh, "_fill_form", return_value=failed)
+    mocker.patch.object(gh, "first_visible", return_value=submit)
+    logs = []
+    entry = gh._apply_to_job(mocker.Mock(), dict(_JOB), [], False, logs.append)
+    assert entry["status"] == "failed" and reason in entry["reason"]
+    assert any(m.startswith("✗ acme/42:") and reason in m for m in logs)
+
+
 # ── Education start / end date year (towerresearchcapital, amperesand, …) ────
 
 @pytest.mark.parametrize("text, expected", [

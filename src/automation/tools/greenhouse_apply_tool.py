@@ -611,6 +611,12 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
     called immediately before the Submit click (the ledger marks the job
     "pending" there, so nothing after the click can lead to a resend)."""
     entry = {k: job[k] for k in ("token", "job_id", "title", "company", "location", "url")}
+    jid = f"{job['token']}/{job['job_id']}"
+
+    def _fail(reason: str) -> dict:  # every failure is logged as it happens, not only in the result
+        entry.update(status="failed", submitted=False, reason=reason)
+        log(f"✗ {jid}: {reason}")
+        return entry
 
     def _record_answers() -> None:  # after filling: a paste may have fallen back to the file
         entry["answers"] = [{"label": a["label"][:80],
@@ -620,21 +626,16 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
 
     _record_answers()
     if not _open_form(page, job):
-        entry.update(status="failed", submitted=False,
-                     reason="application form did not load (job closed or not a Greenhouse form)")
-        return entry
+        return _fail("application form did not load (job closed or not a Greenhouse form)")
 
     failed = _fill_form(page, answers, log)
     _record_answers()
     if failed:
-        entry.update(status="failed", submitted=False,
-                     reason="could not fill: " + "; ".join(f[:60] for f in failed[:3]))
-        return entry
+        return _fail("could not fill: " + "; ".join(f[:60] for f in failed[:3]))
 
     submit = first_visible(page, _SUBMIT_SELECTORS)
     if submit is None:
-        entry.update(status="failed", submitted=False, reason="no Submit button on the form")
-        return entry
+        return _fail("no Submit button on the form")
     if dry_run:
         entry.update(status="prepared", submitted=False, reason="dry_run")
         log(f"✓ {job['token']}/{job['job_id']}: application prepared (dry-run, NOT sent)")
@@ -663,7 +664,7 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
     entry.update(status="unconfirmed", submitted=False,
                  reason=("form rejected: " + " | ".join(errors)) if errors
                  else "clicked Submit but no confirmation page")
-    log(f"⚠ {job['job_id']}: submit unconfirmed — NOT counting as applied")
+    log(f"⚠ {jid}: submit unconfirmed ({entry['reason']}) — NOT counting as applied")
     return entry
 
 
@@ -837,6 +838,7 @@ def run_greenhouse_apply(
                             job_data = fetch_questions(client, job["token"], job["job_id"])
                         except Exception as exc:  # noqa: BLE001
                             job.update(status="failed", reason=f"could not load form questions ({exc})")
+                            log(f"✗ {jid}: {job['reason']}")
                             skipped.append(job)
                             continue
 
