@@ -970,3 +970,27 @@ def test_build_profile_carries_school_years():
     prof = build_profile(first_name="A", last_name="B", email="a@b.c", school="NTU",
                          degree="MSc", school_years="2011-2013")
     assert prof["education"]["start_year"] == "2011" and prof["education"]["end_year"] == "2013"
+
+
+# ── a board set to another language: the Submit button has no "Submit" text ──
+
+class _OnlySelector:
+    """A fake page on which only ``selector`` matches a visible element."""
+    def __init__(self, selector):
+        self.selector = selector
+
+    def locator(self, sel):
+        hit = sel == self.selector
+        el = type("El", (), {"count": lambda _s: int(hit), "is_visible": lambda _s: hit})()
+        return type("Loc", (), {"first": el})()
+
+
+@pytest.mark.parametrize("label", ["提交申請", "応募する"])
+def test_localized_submit_button_is_found(mocker, label):
+    mocker.patch.object(gh, "_open_form", return_value=True)
+    mocker.patch.object(gh, "_fill_form", return_value=[])
+    page = _OnlySelector("form:has([id='first_name']) button[type='submit']")   # <button type=submit>{label}</button>
+    job = {"token": "aift", "job_id": "1", "title": "AI Engineer", "company": "AIFT",
+           "location": "Taipei", "url": "https://job-boards.greenhouse.io/aift/jobs/1"}
+    entry = gh._apply_to_job(page, job, [], True, lambda _m: None)
+    assert entry["status"] == "prepared", (label, entry.get("reason"))
