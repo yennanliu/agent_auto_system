@@ -22,6 +22,9 @@ tailor_resume_task:
     - Put the experience and skills most relevant to this job first; reword
       bullets to use the job's terminology only where the original supports it.
     - Shorten or drop bullets unrelated to the job, but keep every role.
+    - In every bullet you keep, keep its numbers exactly ("$5K+/month",
+      "20+ microservices", "1TB/day"). Never swap a metric for a vague phrase
+      such as "significant", "multiple" or "high-volume".
     - Plain text only: no Markdown (#, **, tables), no code fences. Use
       UPPERCASE section headings and "- " bullets.
     - Output only the résumé — no preface, notes or explanation.

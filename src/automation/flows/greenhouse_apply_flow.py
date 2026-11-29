@@ -10,7 +10,14 @@ from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage
 from src.automation.progress import append_log
 from src.automation.tools.greenhouse_apply_tool import run_greenhouse_apply
-from src.automation.tools.resume_tailor import Tailor, accept, jd_focus, job_description
+from src.automation.tools.resume_tailor import (
+    Tailor,
+    accept,
+    dropped_numbers,
+    jd_focus,
+    job_description,
+    save_copy,
+)
 
 # A résumé PDF without a text layer (scanned), transcribed once per run.
 _READ_PDF_PROMPT = (
@@ -209,17 +216,21 @@ def build_llm_callbacks(state) -> tuple:
                     _acc_usage(result)
                     text, why = accept(
                         (result.raw if hasattr(result, "raw") else str(result)) or "",
-                        resume_text, identity)
+                        resume_text, identity, jd)
                 except Exception as exc:  # noqa: BLE001
                     text, why = "", f"{type(exc).__name__}: {exc}"
                 if why:
                     append_log(state.run_id, f"Tailored résumé rejected for '{title[:60]}' "
                                              f"({why[:120]}); uploading the file instead.")
                 else:
+                    dropped = dropped_numbers(text, resume_text)
+                    copy = save_copy(text, job_data)
                     append_log(state.run_id, (
                         f"Résumé tailored to '{title[:60]}' ({len(text)} chars, pasted) — "
                         f"JD terms in its top section: {jd_focus(resume_text, jd):.0%} → "
-                        f"{jd_focus(text, jd):.0%}."))
+                        f"{jd_focus(text, jd):.0%}"
+                        + (f"; numbers dropped: {', '.join(dropped[:8])}" if dropped else "")
+                        + (f"; copy: {copy}" if copy else "") + "."))
                 return text
 
             def read_pdf(path: str) -> str:
@@ -255,6 +266,7 @@ class GreenhouseApplyState(BaseModel):
     school: str = ""                # Education block (boards that require it)
     degree: str = ""                # e.g. "Master's Degree"
     discipline: str = ""
+    school_years: str = ""          # e.g. "2011-2013" — Education start / end date year
     current_company: str = ""       # Employment block (boards that require it)
     current_title: str = ""
     current_start: str = ""         # e.g. "2025-06"
@@ -320,6 +332,7 @@ class GreenhouseApplyFlow(FlowMixin, Flow[GreenhouseApplyState]):
             needs_sponsorship=self.state.needs_sponsorship,
             authorized_countries=self.state.authorized_countries,
             school=self.state.school, degree=self.state.degree, discipline=self.state.discipline,
+            school_years=self.state.school_years,
             current_company=self.state.current_company, current_title=self.state.current_title,
             current_start=self.state.current_start,
             extra_answers=self.state.extra_answers,

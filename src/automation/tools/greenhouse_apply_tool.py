@@ -99,6 +99,10 @@ _SUBMIT_SELECTORS = [
     "button[type='submit']:has-text('Submit')",
     "button:has-text('Submit application')",
     "input[type='submit']",
+    # Boards set to another language label it 提交申請 / 応募する / …: the
+    # application form's (the one holding #first_name) submit button, whatever
+    # its text — never another form's on the page.
+    "form:has([id='first_name']) button[type='submit']",
 ]
 _SUCCESS_TEXTS = ("Thank you for applying", "application has been submitted",
                   "Application submitted", "received your application")
@@ -289,6 +293,14 @@ def plan_answers(job_data: dict, profile: dict,
             if edu.get("discipline"):
                 answers.append({"field": "discipline--0", "kind": "combo", "value": edu["discipline"],
                                 "label": "Discipline", "optional": True})
+            # Some boards add start / end date year inputs to the block (not in
+            # the API; required on e.g. towerresearchcapital). "optional": filled
+            # only where the form has them.
+            for fld, key, lab in (("start-year--0", "start_year", "Start date year"),
+                                  ("end-year--0", "end_year", "End date year")):
+                if edu.get(key):
+                    answers.append({"field": fld, "kind": "text", "value": edu[key],
+                                    "label": lab, "optional": True})
         elif edu_mode.endswith("_required"):
             unanswered.append("Education (school / degree)")
     emp = profile.get("employment") or {}
@@ -681,6 +693,7 @@ def run_greenhouse_apply(
     school: str = "",
     degree: str = "",
     discipline: str = "",
+    school_years: str = "",
     current_company: str = "",
     current_title: str = "",
     current_start: str = "",
@@ -759,6 +772,7 @@ def run_greenhouse_apply(
             programming_languages=programming_languages, ai_experience=ai_experience,
             reason_for_leaving=reason_for_leaving, has_criminal_record=has_criminal_record,
             school=school, degree=degree, discipline=discipline,
+            school_years=school_years,
             current_company=current_company, current_title=current_title,
             current_start=current_start,
         )

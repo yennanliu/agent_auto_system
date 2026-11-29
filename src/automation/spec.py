@@ -612,6 +612,9 @@ register(AutomationSpec(
               help="Used by boards that require an Education section."),
         Field("degree", "text", "Degree", placeholder="Master's Degree"),
         Field("discipline", "text", "Discipline", placeholder="Physics"),
+        Field("school_years", "text", "Studied (YYYY-YYYY)", placeholder="2011-2013",
+              help="Start and end year of that degree, for boards whose Education block "
+                   "requires a start / end date year. One year = the graduation year."),
         Field("current_company", "text", "Current / Last Employer",
               help="Used by boards that require an Employment section."),
         Field("current_title", "text", "Current / Last Title"),

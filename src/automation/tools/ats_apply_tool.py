@@ -366,6 +366,7 @@ def run_ats_apply(
     school: str = "",
     degree: str = "",
     discipline: str = "",
+    school_years: str = "",
     current_company: str = "",
     current_title: str = "",
     current_start: str = "",
@@ -482,6 +483,7 @@ def run_ats_apply(
             programming_languages=programming_languages, ai_experience=ai_experience,
             reason_for_leaving=reason_for_leaving, has_criminal_record=has_criminal_record,
             school=school, degree=degree, discipline=discipline,
+            school_years=school_years,
             current_company=current_company, current_title=current_title,
             current_start=current_start,
         )
