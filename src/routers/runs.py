@@ -532,15 +532,16 @@ def get_stats(days: int = 7, user: User = Depends(require_user)):
             bp["models"].sort()
 
         by_model: dict = {}
-        for (prov, model, runs, n_success, ti, tot, cost, avg_dur, avg_score,
+        for (prov, model, runs, m_success, ti, tot, cost, avg_dur, avg_score,
              avg_conf, n_scored, n_llm, n_retried, n_fallback) in model_detail_rows:
-            n_success = n_success or 0
+            # m_success, not n_success: the overall count is still read below.
+            m_success = m_success or 0
             cost = round(cost or 0.0, 6)
             avg_score_r = round(avg_score, 1) if avg_score is not None else None
             by_model.setdefault(prov, []).append({
                 "model": model,
                 "runs": runs,
-                "success": n_success,
+                "success": m_success,
                 "tokens_in": ti or 0,
                 "tokens_out": tot or 0,
                 "cost_usd": cost,
@@ -552,9 +553,9 @@ def get_stats(days: int = 7, user: User = Depends(require_user)):
                 "retried": n_retried or 0,
                 "fallback": n_fallback or 0,
                 # Cost efficiency: $/successful run and $ per quality point (Tier 3)
-                "cost_per_success": round(cost / n_success, 6) if n_success else None,
-                "cost_per_quality": round(cost / (n_success * avg_score_r), 8)
-                    if n_success and avg_score_r else None,
+                "cost_per_success": round(cost / m_success, 6) if m_success else None,
+                "cost_per_quality": round(cost / (m_success * avg_score_r), 8)
+                    if m_success and avg_score_r else None,
             })
 
         # N-day trend with cost / tokens / quality per day (only days with runs;

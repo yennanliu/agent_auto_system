@@ -30,7 +30,6 @@ from src.automation.tools.moea_gcis_tool import lookup_company, search_companies
 from src.automation.tools.tw_association_tool import search_association
 from src.automation.tools.x_profile_contact_tool import fetch_x_profile_contact
 
-# Social "websites" we can mine for a contact instead of scraping HTML.
 # Social "website" sources → the label used in run logs.
 _SOCIAL_LABELS = {"facebook": "Facebook Page", "x": "X profile",
                   "instagram": "Instagram profile"}
