@@ -214,6 +214,40 @@ def test_schema_drift_reports_missing_pieces(engine):
     ]
 
 
+def test_schema_drift_reports_wrong_primary_key(engine):
+    build_metadata().create_all(engine)
+    _exec(
+        engine,
+        "DROP TABLE setting",
+        "CREATE TABLE setting (key VARCHAR, value VARCHAR NOT NULL, updated_at DATETIME NOT NULL)",
+    )
+
+    assert _drift(engine) == ["primary key of 'setting' is [], expected ['key']"]
+
+
+def test_schema_drift_reports_index_with_wrong_definition(engine):
+    build_metadata().create_all(engine)
+    _exec(
+        engine,
+        "DROP INDEX ix_user_username",
+        'CREATE INDEX ix_user_username ON "user"(username)',
+        "DROP INDEX ix_run_status",
+        "CREATE INDEX ix_run_status ON run(job_id)",
+    )
+
+    assert _drift(engine) == [
+        "index 'ix_user_username' on 'user' is ['username'], expected unique ['username']",
+        "index 'ix_run_status' on 'run' is ['job_id'], expected ['status']",
+    ]
+
+
+def test_revision_template_binds_sqlmodel():
+    """Autogenerate renders a ``str`` field as ``sqlmodel.sql.sqltypes.AutoString()``;
+    the generated revision must import ``sqlmodel`` or applying it raises NameError."""
+    template = ScriptDirectory.from_config(alembic_config()).dir + "/script.py.mako"
+    assert "\nimport sqlmodel" in open(template).read()
+
+
 def test_models_match_migration_head(engine):
     """Drift guard: a model change without an Alembic revision fails here."""
     run_migrations(engine)

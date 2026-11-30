@@ -189,7 +189,7 @@ def schema_drift(conn: sa.Connection) -> list[str]:
 
     Empty list = the database is exactly what the baseline revision describes, as far
     as later revisions can care: same tables, same column names, compatible column
-    types, same named indexes. Tables the baseline does not know are ignored (they are
+    types, same primary keys, same indexes (name, columns and uniqueness). Tables the baseline does not know are ignored (they are
     not ours). Nullability, defaults and foreign keys of columns added by the legacy
     ALTERs are *not* compared — SQLite cannot change them in place and they are known
     to be looser than the baseline's.
@@ -212,8 +212,25 @@ def schema_drift(conn: sa.Connection) -> list[str]:
                 )
         for extra in sorted(set(live_cols) - {c.name for c in table.columns}):
             problems.append(f"column '{table.name}.{extra}' is not part of the baseline schema")
-        live_indexes = {ix["name"] for ix in insp.get_indexes(table.name)}
+        live_pk = insp.get_pk_constraint(table.name).get("constrained_columns") or []
+        expected_pk = [c.name for c in table.primary_key.columns]
+        if live_pk != expected_pk:
+            problems.append(
+                f"primary key of '{table.name}' is {live_pk}, expected {expected_pk}"
+            )
+        live_indexes = {
+            ix["name"]: (list(ix["column_names"]), bool(ix.get("unique")))
+            for ix in insp.get_indexes(table.name)
+        }
         for index in sorted(table.indexes, key=lambda ix: ix.name):
+            expected = ([c.name for c in index.columns], bool(index.unique))
             if index.name not in live_indexes:
                 problems.append(f"index '{index.name}' on '{table.name}' is missing")
+            elif live_indexes[index.name] != expected:
+                cols, unique = live_indexes[index.name]
+                problems.append(
+                    f"index '{index.name}' on '{table.name}' is "
+                    f"{'unique ' if unique else ''}{cols}, expected "
+                    f"{'unique ' if expected[1] else ''}{expected[0]}"
+                )
     return problems
