@@ -54,9 +54,12 @@ def prefill(page, user_selectors: Sequence[str], password_selector: str,
 
 
 def _confirm_logged_in(page, label: str, verify: Callable[[object], bool],
-                       challenge: str, done_hint: str, prompt: Callable[[str], str]) -> bool:
+                       challenge: str, done_hint: str, prompt: Callable[[str], str],
+                       confirm_unverified: bool = False) -> bool:
     """Re-check ``verify`` up to _VERIFY_TRIES times, prompting between tries.
-    Snapshotting a logged-OUT page produces a session that fails on every run."""
+    Snapshotting a logged-OUT page produces a session that fails on every run.
+    With ``confirm_unverified`` (for a check not yet proven against a live
+    account) the operator may still choose to save after the last try."""
     for attempt in range(_VERIFY_TRIES):
         if verify(page):
             return True
@@ -65,6 +68,13 @@ def _confirm_logged_in(page, label: str, verify: Callable[[object], bool],
                   f"broken session. Finish logging in — complete any {challenge} / security "
                   f"checkpoint until {done_hint} — then press Enter to re-check.")
             prompt("Press Enter to re-check (or Ctrl-C to abort)... ")
+    if confirm_unverified:
+        answer = prompt("\n? Could not confirm the sign-in automatically. If the browser shows "
+                        "you signed in, save anyway? [y/N] ")
+        if (answer or "").strip().lower() == "y":
+            return True
+        print("✗ Not saved.")
+        return False
     print(f"\n✗ Still logged out after {_VERIFY_TRIES} checks — not saving a broken "
           f"session. Re-run once {done_hint}.")
     return False
@@ -79,13 +89,15 @@ def terminal_login(
     locale: str = "zh-TW",
     challenge: str = "captcha / OTP",
     done_hint: str = "you can see your account",
+    confirm_unverified: bool = False,
     playwright_factory: Callable | None = None,
     prompt: Callable[[str], str] = input,
 ) -> int:
     """Run the headed login for session ``name`` and save its storage state.
 
     ``fill(page)`` prefills the form; ``verify(page)`` (optional) must return True
-    before the session is saved; ``login_url`` overrides the spec's URL. Returns a
+    before the session is saved (``confirm_unverified`` lets the operator override
+    a failed check); ``login_url`` overrides the spec's URL. Returns a
     process exit code (0 saved, 1 not saved)."""
     spec = get_spec(name)
     if spec is None:
@@ -114,7 +126,7 @@ def terminal_login(
             prompt("\nPress Enter once you are logged in... ")
 
             if verify and not _confirm_logged_in(page, spec.label, verify, challenge,
-                                                done_hint, prompt):
+                                                done_hint, prompt, confirm_unverified):
                 return 1
             try:
                 ctx.storage_state(path=str(out))

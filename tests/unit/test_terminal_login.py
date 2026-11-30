@@ -199,3 +199,35 @@ def test_linkedin_requires_a_positive_marker_before_saving():
     from src.automation.tools.linkedin_apply_tool import _AUTHED_SELECTORS
     assert mod._looks_logged_in(_Page(fields={_AUTHED_SELECTORS[0]})) is True
     assert mod._looks_logged_in(_Page()) is False
+
+
+def test_confirm_unverified_lets_the_operator_save(harness):
+    answers = iter(["", "", "", "y"])              # Enter, 2 re-checks, "save anyway?" → y
+    code = tl.terminal_login("tasker", verify=lambda _p: False, confirm_unverified=True,
+                             playwright_factory=harness["factory"],
+                             prompt=lambda _m: next(answers, ""))
+    assert code == 0 and harness["ctx"].saved
+
+
+def test_confirm_unverified_declined_does_not_save(harness, capsys):
+    code = tl.terminal_login("tasker", verify=lambda _p: False, confirm_unverified=True,
+                             playwright_factory=harness["factory"], prompt=lambda _m: "n")
+    assert code == 1 and harness["ctx"].saved is None and harness["ctx"].closed
+    assert "Not saved" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("site,session", [("au", "seek"), ("sg", "jobstreet")])
+def test_seek_login_uses_the_site_session_and_url(monkeypatch, site, session):
+    mod = _load("seek_login")
+    seen = {}
+    monkeypatch.setattr(mod, "terminal_login", lambda n, **kw: seen.update(name=n, **kw) or 0)
+    assert mod.main(["--site", site]) == 0
+    info = mod.site_info(mod.resolve_site(site))
+    assert seen["name"] == session == info["session"]
+    assert seen["login_url"] == f"{info['base']}/oauth/login?returnUrl=%2F"
+    assert seen["confirm_unverified"] is True and seen["verify"] is mod._seek_logged_in
+    assert tl.get_spec(session).state_env == info["state_env"]
+
+
+def test_seek_login_rejects_an_unknown_site(capsys):
+    assert _load("seek_login").main(["--site", "xx"]) == 2
