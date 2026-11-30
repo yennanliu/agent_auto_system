@@ -7,15 +7,12 @@ src/automation/crews/tw104_relevance_crew/config/*.yaml.
 
 Exit code 1 when any verdict differs from the expected one.
 """
-import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from src.automation.crews.tw104_relevance_crew.crew import TW104RelevanceCrew  # noqa: E402
-from src.automation.flows.tw104_apply_flow import _parse_verdict  # noqa: E402
-from src.automation.harness.provider import resolve  # noqa: E402
+from src.automation.crews.tw104_relevance_crew.crew import TW104RelevanceCrew
+from src.automation.flows.tw104_apply_flow import _parse_verdict
+from src.automation.harness.provider import resolve
 
 LOOSE = "AI"
 LIST = "AI, software, backend, python, cloud, infra"

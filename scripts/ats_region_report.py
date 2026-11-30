@@ -309,9 +309,13 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("[", "(").replace("]", ")").strip()
 
 
+def _roles(rows) -> int:
+    """Total matching roles across (platform, board, roles) rows."""
+    return sum(len(r[2]) for r in rows)
+
+
 def _section_head(name: str, rows, continued: bool = False) -> list[str]:
-    roles = sum(len(r[2]) for r in rows)
-    more = " (continued)" if continued else f" — {len(rows)} boards, {roles} SWE roles"
+    more = " (continued)" if continued else f" — {len(rows)} boards, {_roles(rows)} SWE roles"
     return [f"### {name}{more}", "",
             "| Company | SWE roles | Board for `ats_apply` | Example role |",
             "|---|---:|---|---|"]
@@ -328,7 +332,7 @@ def render(region: str, by_country: dict, cache: dict, platforms=None,
     """(title, [issue body, comment, comment, ...])."""
     date = cache.get("date", "?")
     live = {k: v for k, v in by_country.items() if v}
-    order = sorted(live, key=lambda k: (-sum(len(r[2]) for r in live[k]), k))
+    order = sorted(live, key=lambda k: (-_roles(live[k]), k))
     boards = {(p, b) for rows in live.values() for p, b, _ in rows}
     companies = {company_of(p, b) for p, b in boards}
     urls = {j["url"] for rows in live.values() for *_, roles in rows for j in roles}
@@ -351,7 +355,7 @@ def render(region: str, by_country: dict, cache: dict, platforms=None,
         "",
         "| Country | Boards | SWE roles |",
         "|---|---:|---:|",
-        *[f"| {k} | {len(live[k])} | {sum(len(r[2]) for r in live[k])} |" for k in order],
+        *[f"| {k} | {len(live[k])} | {_roles(live[k])} |" for k in order],
         "",
         "### How this was made",
         f"- `{SCAN_COMMAND}` checked {cands:,} candidate boards with the same discovery code "
@@ -377,15 +381,18 @@ def render(region: str, by_country: dict, cache: dict, platforms=None,
     for name in order:
         rows = live[name]
         block = _section_head(name, rows)
+        block_len = len("\n".join(block))                # kept running: no re-join per row
         for row in rows:
             line = _row(*row)
-            if len(cur) + len("\n".join(block)) + len(line) + 2 > max_body:
+            if len(cur) + block_len + len(line) + 2 > max_body:
                 if len(block) > 4:                       # flush the rows gathered so far
                     cur += "\n" + "\n".join(block) + "\n"
                     block = _section_head(name, rows, continued=True)
+                    block_len = len("\n".join(block))
                 parts.append(cur)
                 cur = ""
             block.append(line)
+            block_len += len(line) + 1
         cur += "\n" + "\n".join(block) + "\n"
     parts.append(cur)
     return title, [p.strip() + "\n" for p in parts]
@@ -441,7 +448,7 @@ def main(argv=None) -> None:
         print(title)
         for name, rows in by_country.items():
             if rows:
-                print(f"  {name:16} {len(rows):4} boards {sum(len(r[2]) for r in rows):5} roles")
+                print(f"  {name:16} {len(rows):4} boards {_roles(rows):5} roles")
         print(f"  → {', '.join(str(f) for f in files)}")
         if args.create_issue:
             print(f"  {create_issue(title, files, args.repo)}")
