@@ -495,6 +495,31 @@ def _paste(page, field: str, text: str) -> bool:
     return True
 
 
+def _refill_cleared(page, answers: list[dict], log: Callable) -> list[str]:
+    """Re-fill text fields that were emptied after ``_fill_form`` set them.
+
+    A late re-render can reset filled inputs. newrelic/5431024008 (run 957) was
+    rejected with "First Name / Last Name / Email is required" although all three
+    were filled. Checking right before Submit means the employer never receives
+    a form we know is incomplete. Returns the labels that were re-filled."""
+    refilled: list[str] = []
+    for a in answers:
+        if a["kind"] != "text" or not a["value"]:
+            continue
+        try:
+            el = _by_id(page, a["field"])
+            if el.count() == 0 or el.input_value(timeout=2000) != "":
+                continue
+            el.fill(str(a["value"]), timeout=5000)
+            refilled.append(a["label"])
+        except Exception:  # noqa: BLE001 — best effort; Submit reports what is still missing
+            continue
+    if refilled:
+        log("⚠ field(s) cleared after filling, re-filled before Submit: "
+            + "; ".join(lbl[:40] for lbl in refilled))
+    return refilled
+
+
 def _fill_form(page, answers: list[dict], log: Callable) -> list[str]:
     """Fill every planned answer. Returns labels of fields that could not be set."""
     failed: list[str] = []
@@ -633,6 +658,7 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
     if failed:
         return _fail("could not fill: " + "; ".join(f[:60] for f in failed[:3]))
 
+    _refill_cleared(page, answers, log)
     submit = first_visible(page, _SUBMIT_SELECTORS)
     if submit is None:
         return _fail("no Submit button on the form")

@@ -179,7 +179,7 @@ _COUNTRIES = {
     "united states": r"united states|\bu\.s\.(a\.)?|\busa\b|\b(the|in) us\b|america",
     "united kingdom": r"united kingdom|\buk\b|britain|england",
     "canada": r"canada", "ireland": r"ireland", "germany": r"germany",
-    "netherlands": r"netherlands", "france": r"france", "spain": r"spain",
+    "netherlands": r"netherlands", "france": r"france", "spain": r"spain|espa[nñ]a",
     "poland": r"poland", "israel": r"israel", "india": r"india",
     "japan": r"japan", "singapore": r"singapore", "australia": r"australia",
     "taiwan": r"taiwan", "hong kong": r"hong kong", "brazil": r"brazil",
@@ -204,7 +204,7 @@ _CITIES = {
     "australia": r"sydney|melbourne|brisbane|perth|adelaide|canberra",
     "germany": r"berlin|munich", "netherlands": r"amsterdam", "france": r"paris",
     "israel": r"tel aviv", "brazil": r"s[aã]o paulo", "taiwan": r"taipei|hsinchu|taichung",
-    "south korea": r"seoul", "spain": r"madrid|barcelona", "poland": r"warsaw|krak[oó]w",
+    "south korea": r"seoul", "spain": r"madrid|barcelona|valencia|m[aá]laga|bilbao|sevill[ae]", "poland": r"warsaw|krak[oó]w",
 }
 _US_STATE = re.compile(r",\s*(A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|"
                        r"O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\b")

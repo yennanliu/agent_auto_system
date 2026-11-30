@@ -1063,3 +1063,49 @@ def test_closed_browser_is_relaunched_for_the_next_job(tmp_path, mocker):
     assert [e["job_id"] for e in out["applied"]] == ["1", "2"]
     assert len(browsers) == 2 and not browsers[0].connected   # the dead one was closed
     assert any("relaunching" in m for m in logs)
+
+
+# ── a Spanish city alone is enough to know the job is in Spain (ebury, run 957) ──
+
+@pytest.mark.parametrize("loc", ["Valencia", "Málaga", "Bilbao, Spain", "Sevilla", "Madrid, España"])
+def test_spanish_cities_resolve_to_spain(loc):
+    from src.automation.tools.ats_common import job_countries
+    assert "spain" in job_countries(loc)
+
+
+def test_visa_question_answered_for_a_job_located_only_by_city():
+    job = {"location": {"name": "Valencia"}, "company_name": "Ebury", "questions": [
+        _q("Will you now or in the future require visa sponsorship to work in the country "
+           "of this position?\n", "q1", "input_text", required=True)]}
+    answers, unanswered = gh.plan_answers(
+        job, {**PROFILE, "needs_sponsorship": True, "work_authorized": False,
+              "authorized_countries": {"taiwan"}, "extra_answers": []})
+    assert unanswered == [] and _by_field(answers) == {"q1": "Yes"}
+
+
+# ── text fields cleared after filling are re-filled before Submit (newrelic, run 957) ──
+
+class _Input:
+    def __init__(self, value=""):
+        self.value = value
+
+    def count(self):
+        return 1
+
+    def input_value(self, timeout=None):
+        return self.value
+
+    def fill(self, value, timeout=None):
+        self.value = value
+
+
+def test_cleared_fields_are_refilled_before_submit():
+    els = {"first_name": _Input(""), "email": _Input("a@x.io")}
+    page = type("P", (), {"locator": lambda _s, sel: type("L", (), {
+        "first": els[sel.split("'")[1]]})()})()
+    answers = [{"field": "first_name", "kind": "text", "value": "Ada", "label": "First Name"},
+               {"field": "email", "kind": "text", "value": "a@x.io", "label": "Email"},
+               {"field": "resume", "kind": "file", "value": "/cv.pdf", "label": "Resume"}]
+    logs = []
+    assert gh._refill_cleared(page, answers, logs.append) == ["First Name"]
+    assert els["first_name"].value == "Ada" and any("re-filled" in m for m in logs)
