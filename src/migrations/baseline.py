@@ -101,10 +101,26 @@ def build_metadata() -> sa.MetaData:
         sa.Column("eval_confidence", sa.Float, nullable=True),
         sa.Column("eval_notes", sa.String, nullable=True),
         sa.Column("eval_method", sa.String, nullable=True),
+        sa.Column("checkpoint", sa.String, nullable=True),
+        sa.Column("resume_count", sa.Integer, nullable=False),
         sa.Index("ix_run_job_id", "job_id"),
         sa.Index("ix_run_status", "status"),
         sa.Index("ix_run_started_at", "started_at"),
         sa.Index("ix_run_user_id", "user_id"),
+    )
+
+    sa.Table(
+        "canaryresult",
+        md,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("job_type", sa.String, nullable=False),
+        sa.Column("status", sa.String, nullable=False),
+        sa.Column("detail", sa.String, nullable=False),
+        sa.Column("duration_ms", sa.Integer, nullable=False),
+        sa.Column("alert", sa.String, nullable=True),
+        sa.Column("checked_at", sa.DateTime, nullable=False),
+        sa.Index("ix_canaryresult_job_type", "job_type"),
+        sa.Index("ix_canaryresult_checked_at", "checked_at"),
     )
 
     return md
@@ -132,6 +148,9 @@ LEGACY_DDL: tuple[str, ...] = (
     "ALTER TABLE run ADD COLUMN eval_notes VARCHAR",
     "ALTER TABLE run ADD COLUMN eval_method VARCHAR",
     "ALTER TABLE run ADD COLUMN user_id INTEGER",
+    # Resumable runs: per-run step checkpoints + bounded resume counter
+    "ALTER TABLE run ADD COLUMN checkpoint VARCHAR",
+    "ALTER TABLE run ADD COLUMN resume_count INTEGER DEFAULT 0",
     "ALTER TABLE job ADD COLUMN schedule VARCHAR",
     "ALTER TABLE job ADD COLUMN created_by INTEGER",
     # "user" is quoted: it is a reserved word on PostgreSQL (SQLite accepts both).

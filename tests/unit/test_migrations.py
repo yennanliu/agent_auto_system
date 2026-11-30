@@ -104,6 +104,58 @@ def test_database_created_by_previous_release_is_stamped(engine):
     assert _revision(engine) == HEAD
 
 
+def test_database_from_before_resumable_runs_and_canary_is_upgraded(engine):
+    """A release that had users, harness and eval columns but predates resumable runs
+    (run.checkpoint / run.resume_count) and canary probes (the canaryresult table)."""
+    _exec(engine, *_ORIGINAL_SCHEMA)
+    with engine.begin() as conn:
+        # every legacy ALTER except the resumable-run pair, as that release had them
+        for ddl in _legacy_ddl_without("checkpoint", "resume_count"):
+            conn.execute(sa.text(ddl))
+    assert "canaryresult" not in _tables(engine)
+
+    run_migrations(engine)
+
+    assert _revision(engine) == HEAD
+    assert "canaryresult" in _tables(engine)
+    canary_indexes = {ix["name"] for ix in sa.inspect(engine).get_indexes("canaryresult")}
+    assert {"ix_canaryresult_job_type", "ix_canaryresult_checked_at"} <= canary_indexes
+    with engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT checkpoint, resume_count FROM run")).one()
+    assert row.checkpoint is None
+    assert row.resume_count == 0  # the legacy ALTER's default fills existing rows
+
+
+def test_checkpoint_of_a_resumable_run_survives_the_migration(engine):
+    """A database written by the release right before Alembic keeps its in-flight runs."""
+    _exec(engine, *_ORIGINAL_SCHEMA)
+    with engine.begin() as conn:
+        for ddl in _legacy_ddl_without():
+            conn.execute(sa.text(ddl))
+        conn.execute(sa.text(
+            "UPDATE run SET status = 'running', checkpoint = '{\"step\": 3}', resume_count = 1"
+        ))
+
+    run_migrations(engine)
+
+    with engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT status, checkpoint, resume_count FROM run")).one()
+    assert (row.status, row.checkpoint, row.resume_count) == ("running", '{"step": 3}', 1)
+    assert _revision(engine) == HEAD
+
+
+def _legacy_ddl_without(*columns: str) -> list[str]:
+    from src.migrations.baseline import LEGACY_DDL
+
+    # run / job column ALTERs only: _ORIGINAL_SCHEMA has no user table yet, and
+    # run_migrations() creates it (and runs the rest of LEGACY_DDL) itself.
+    return [
+        ddl for ddl in LEGACY_DDL
+        if ddl.startswith(("ALTER TABLE run ", "ALTER TABLE job "))
+        and not any(f" {c} " in ddl for c in columns)
+    ]
+
+
 def test_second_start_is_a_noop(engine):
     _exec(engine, *_ORIGINAL_SCHEMA)
     run_migrations(engine)

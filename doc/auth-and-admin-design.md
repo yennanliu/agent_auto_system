@@ -66,8 +66,9 @@ New environment variables:
 
 ## 1. Data model — `src/models.py`
 
-Two new tables, auto-created by `SQLModel.metadata.create_all` (no `ALTER` needed; the
-`init_db()` try/except pattern still applies for any future columns).
+Two new tables, auto-created by `SQLModel.metadata.create_all` (no `ALTER` needed). Since
+the Alembic adoption, a future column is an Alembic revision, not an `ALTER` in `init_db()` —
+see "Database migrations (Alembic)" in `doc/dev-notes.md`.
 
 ```python
 class User(SQLModel, table=True):
