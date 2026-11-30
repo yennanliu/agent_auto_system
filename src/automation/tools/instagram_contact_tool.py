@@ -22,9 +22,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from crewai.tools import BaseTool
-from pydantic import BaseModel
-
 from src.automation.tools.contact_harvest import harvest_emails_from_text, social_platform
 
 _UA = (
@@ -34,24 +31,6 @@ _UA = (
 _HEADERS = {"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"}
 # Markers of the logged-out login shell Instagram serves instead of a profile.
 _LOGIN_MARKERS = ("login • instagram", "log into instagram", "loginform")
-
-
-class InstagramContactInput(BaseModel):
-    profile: str
-
-
-class InstagramContactTool(BaseTool):
-    name: str = "instagram_contact"
-    description: str = (
-        "Fetch a public Instagram profile and extract business contact info "
-        "from its bio/header: email addresses (including obfuscated ones), the "
-        "linked website, and bio text. Args: profile (str — a handle, with or "
-        "without a leading @, or a full instagram.com URL)."
-    )
-    args_schema: type[BaseModel] = InstagramContactInput
-
-    def _run(self, profile: str) -> dict:
-        return fetch_instagram_contact(profile)
 
 
 def fetch_instagram_contact(profile: str, log=None) -> dict:

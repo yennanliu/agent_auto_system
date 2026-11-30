@@ -41,7 +41,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
 
     @listen(validate_payload)
     def execute_apply(self, _):
-        relevance_fn, answer_fn, usage_acc = build_llm_callbacks(self.state)
+        relevance_fn, answer_fn, tailor_fn, usage_acc = build_llm_callbacks(self.state)
         st = self.state
         result = run_ats_apply(
             boards=st.boards, sources=st.sources, keywords=st.keywords, location=st.location,
@@ -52,6 +52,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
             salary_expectation=st.salary_expectation, work_authorized=st.work_authorized,
             needs_sponsorship=st.needs_sponsorship, authorized_countries=st.authorized_countries,
             school=st.school, degree=st.degree, discipline=st.discipline,
+            school_years=st.school_years,
             current_company=st.current_company, current_title=st.current_title,
             current_start=st.current_start, extra_answers=st.extra_answers,
             current_salary=st.current_salary, notice_period=st.notice_period,
@@ -61,7 +62,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
             max_applications=st.max_applications, max_per_board=st.max_per_board,
             max_scans_per_board=st.max_scans_per_board, dry_run=st.dry_run,
             create_workday_accounts=st.create_workday_accounts,
-            relevance_fn=relevance_fn, answer_fn=answer_fn,
+            relevance_fn=relevance_fn, answer_fn=answer_fn, resume_tailor=tailor_fn,
             log=lambda m: append_log(st.run_id, m),
         )
         self.state.usage = usage_acc

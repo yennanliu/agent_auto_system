@@ -198,6 +198,12 @@ def state_path(spec: SessionSpec) -> str:
     return os.getenv(spec.state_env) or spec.default_state_path
 
 
+def session_state_path(name: str) -> str:
+    """Storage-state path for the named session — the one place the tools and
+    the login refresh agree on (env override, else the spec default)."""
+    return state_path(_SPECS[name])
+
+
 def profile_dir(name: str, state_path_str: str) -> str:
     """Persistent user-data-dir for the headed login browser.
 

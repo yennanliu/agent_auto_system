@@ -45,6 +45,8 @@ _AGENT_DEFS: list[dict] = [
     {"id": 'ats_screening_answerer', "name": 'ATS Screening Answerer', "yaml_key": 'screening_answerer', "tools": [], "crew": 'GreenhouseAnswerCrew', "task": 'answer_question_task', "job_type": 'ats_apply', "source_file": 'src/automation/crews/greenhouse_answer_crew/config/agents.yaml'},
     {"id": 'seek_relevance_judge', "name": 'Seek Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'GreenhouseRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'seek_apply', "source_file": 'src/automation/crews/greenhouse_relevance_crew/config/agents.yaml'},
     {"id": 'seek_screening_answerer', "name": 'Seek Employer-Question Answerer', "yaml_key": 'screening_answerer', "tools": [], "crew": 'GreenhouseAnswerCrew', "task": 'answer_question_task', "job_type": 'seek_apply', "source_file": 'src/automation/crews/greenhouse_answer_crew/config/agents.yaml'},
+    {"id": 'greenhouse_resume_tailor', "name": 'Greenhouse Résumé Tailor', "yaml_key": 'resume_tailor', "tools": [], "crew": 'ResumeTailorCrew', "task": 'tailor_resume_task', "job_type": 'greenhouse_apply', "source_file": 'src/automation/crews/resume_tailor_crew/config/agents.yaml'},
+    {"id": 'ats_resume_tailor', "name": 'ATS Résumé Tailor', "yaml_key": 'resume_tailor', "tools": [], "crew": 'ResumeTailorCrew', "task": 'tailor_resume_task', "job_type": 'ats_apply', "source_file": 'src/automation/crews/resume_tailor_crew/config/agents.yaml'},
     {"id": 'lead_qualifier_agent', "name": 'Lead Qualifier', "tools": [], "crew": 'EmailCollectCrew', "task": 'qualify_task', "job_type": 'email_collect', "source_file": 'src/automation/crews/email_collect_crew/config/agents.yaml'},
 ]
 

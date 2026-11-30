@@ -17,14 +17,14 @@ hiring-without-whiteboards README (resolved with ats_router.detect_ats), plus
 boards already in the cache.
 
 Usage:
-    uv run python scripts/ats_country_boards.py scan                     # all three platforms
+    uv run python scripts/ats_country_boards.py scan                     # all four platforms
     uv run python scripts/ats_country_boards.py scan --platform workable --limit 50
     uv run python scripts/ats_country_boards.py scan --resume
     uv run python scripts/ats_country_boards.py report taiwan japan
     uv run python scripts/ats_country_boards.py report --name France \\
         --match "france|paris|lyon" --location "Paris, France, Lyon"
 
-An unknown board answers HTTP 404 on all three APIs; that is the only thing
+An unknown board answers HTTP 404 on all four APIs; that is the only thing
 recorded as dead. Throttling (403 / 429 / 5xx) pauses every worker and retries,
 so a rate limit never marks a live board dead. Matching is by job title and
 location text only.
@@ -34,7 +34,6 @@ import datetime
 import importlib.util
 import json
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -43,31 +42,25 @@ from pathlib import Path
 
 import httpx
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+from src.automation.tools.ats_apply_tool import _adapters, discover_with_hint
+from src.automation.tools.ats_router import BoardRef, detect_ats
+from src.automation.tools.ats_workday import split_token
 
-from src.automation.tools.ats_apply_tool import discover_with_hint  # noqa: E402
-from src.automation.tools.ats_ashby import AshbyAdapter  # noqa: E402
-from src.automation.tools.ats_lever import LeverAdapter  # noqa: E402
-from src.automation.tools.ats_router import BoardRef, detect_ats  # noqa: E402
-from src.automation.tools.ats_workable import WorkableAdapter  # noqa: E402
-from src.automation.tools.ats_workday import WorkdayAdapter  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 # The country presets, title filter and ranking are shared with the Greenhouse scanner.
 _spec = importlib.util.spec_from_file_location("greenhouse_country_boards",
                                                ROOT / "scripts" / "greenhouse_country_boards.py")
 gcb = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gcb)
-COUNTRIES, matching_roles, resolve_countries, _cell, _slug = (
-    gcb.COUNTRIES, gcb.matching_roles, gcb.resolve_countries, gcb._cell, gcb._slug)
+COUNTRIES, matching_roles, resolve_countries, _cell = (
+    gcb.COUNTRIES, gcb.matching_roles, gcb.resolve_countries, gcb._cell)
 
 DEFAULT_CACHE = "data/ats_boards.json"
 DEFAULT_OUT_DIR = "data/ats_reports"
-USER_AGENT = "job-board-check/1.0"
-TOP_N = 80
+USER_AGENT, TOP_N = gcb.USER_AGENT, gcb.TOP_N
 PLATFORMS = ("lever", "ashby", "workable", "workday")
-ADAPTERS = {"lever": LeverAdapter(), "ashby": AshbyAdapter(), "workable": WorkableAdapter(),
-            "workday": WorkdayAdapter()}
+ADAPTERS = {p: a for p, a in _adapters().items() if p in PLATFORMS}
 BOARD_URL = {"lever": "https://jobs.lever.co/{t}", "ashby": "https://jobs.ashbyhq.com/{t}",
              "workable": "https://apply.workable.com/{t}/"}
 # Workday 429s across tenants: scan it slowly, and search "engineer" instead of
@@ -75,7 +68,7 @@ BOARD_URL = {"lever": "https://jobs.lever.co/{t}", "ashby": "https://jobs.ashbyh
 SLOW = {"workday": {"delay": 2.0, "workers": 2, "search": ("engineer",)}}
 
 _AGG = "https://raw.githubusercontent.com/Feashliaa/job-board-aggregator/main/data/{p}_companies.json"
-# (label, url, kind, platforms it can yield)
+# (label, url, kind) — kind is `json_list:<platform>` or `urls` (any platform's links)
 SOURCES = [
     ("Feashliaa/job-board-aggregator Lever list", _AGG.format(p="lever"), "json_list:lever"),
     ("Feashliaa/job-board-aggregator Ashby list", _AGG.format(p="ashby"), "json_list:ashby"),
@@ -95,7 +88,6 @@ SOURCES_BLURB = ("the Feashliaa/job-board-aggregator Lever and Ashby lists, ever
 
 def board_url(platform: str, token: str) -> str:
     if platform == "workday":
-        from src.automation.tools.ats_workday import split_token
         tenant, wd, site = split_token(token)
         return f"https://{tenant}.{wd}.myworkdayjobs.com/{site}"
     return BOARD_URL[platform].format(t=token)
@@ -130,6 +122,8 @@ def clean(names, platform: str = "") -> list[str]:
 def harvest(client: httpx.Client, platforms) -> dict[str, set[str]]:
     names: dict[str, set[str]] = {p: set() for p in platforms}
     for label, url, kind in SOURCES:
+        if kind.startswith("json_list:") and kind.split(":", 1)[1] not in platforms:
+            continue                                   # a list for a platform we're not scanning
         try:
             resp = client.get(url, follow_redirects=True, timeout=120)
             resp.raise_for_status()
@@ -246,8 +240,7 @@ def scan(args) -> None:
 
 def rank(cache: dict, country: dict) -> list[tuple[str, str, list[dict]]]:
     """[(platform, board, roles)] across platforms, most matching roles first."""
-    match = re.compile(country["match"], re.I)
-    reject = re.compile(country["reject"], re.I) if country.get("reject") else None
+    match, reject = gcb.compile_country(country)
     rows = []
     for platform, state in (cache.get("platforms") or {}).items():
         for board, jobs in state.get("boards", {}).items():
@@ -262,17 +255,18 @@ def render_issue(country: dict, rows, cache: dict) -> tuple[str, str]:
     total, top = len(rows), rows[:TOP_N]
     live = sum(len(s.get("boards", {})) for s in cache.get("platforms", {}).values())
     cands = sum(s.get("candidates", 0) for s in cache.get("platforms", {}).values())
-    by_platform = {p: sum(1 for r in top if r[0] == p) for p in PLATFORMS}
+    by_platform = {p: n for p in PLATFORMS if (n := sum(1 for r in top if r[0] == p))}
+    used = "/".join(p.title() for p in by_platform)
     head = f"{total} companies" if total <= TOP_N else f"Top {TOP_N} of {total} companies"
     workday_note = (" (Workday boards are listed for manual apply unless you've stored a password "
                     "for that employer's Workday account: scripts/workday_password.py)") \
         if by_platform.get("workday") else ""
     lines = [
-        f"**{' / '.join(p.title() for p, n in by_platform.items() if n) or 'Lever / Ashby / Workable'}**: "
+        f"**{used.replace('/', ' / ') or 'Lever / Ashby / Workable'}**: "
         f"every company below hosts its jobs on one of these, so the `ats_apply` automation can run "
         f"against all of them{workday_note}. {head} with a live software / "
         f"AI / ML engineering opening in **{name}**, checked on **{date}**, sorted by number of "
-        f"matching roles ({', '.join(f'{n} {p.title()}' for p, n in by_platform.items() if n)}).",
+        f"matching roles ({', '.join(f'{n} {p.title()}' for p, n in by_platform.items())}).",
         "",
         f"Found by checking about {cands:,} candidate board names (harvested from {SOURCES_BLURB}) "
         f"with each platform's public API; {live:,} were live boards. \"Roles\" uses the same "
@@ -295,33 +289,19 @@ def render_issue(country: dict, rows, cache: dict) -> tuple[str, str]:
         examples = "; ".join(f"[{_cell(j['title'])[:60]}]({j['url']})" for j in roles[:3])
         lines.append(f"| {i} | [{board}]({board_url(platform, board)}) | {platform} "
                      f"| {len(roles)} | {examples} |")
-    title = (f"{name}: {len(top)} {'/'.join(p.title() for p, n in by_platform.items() if n) or 'ATS'} "
+    title = (f"{name}: {len(top)} {used or 'ATS'} "
              f"companies with software / AI engineering openings ({date})")
     return title, "\n".join(lines) + "\n"
 
 
 def report(args) -> None:
     if args.list:
-        for key, c in COUNTRIES.items():
-            print(f"{key:12} {c['location']}")
-        return
+        return gcb.list_countries()
     countries = resolve_countries(args)
     cache = gcb.load_cache(Path(args.cache))
     if not any(s.get("boards") for s in (cache.get("platforms") or {}).values()):
         sys.exit(f"no scan cache at {args.cache} - run `scan` first")
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for country in countries:
-        rows = rank(cache, country)
-        title, body = render_issue(country, rows, cache)
-        out = out_dir / f"{_slug(country['name'])}_{cache['date']}.md"
-        out.write_text(body)
-        print(f"{title}\n  {len(rows)} companies, {sum(len(r) for *_, r in rows)} roles → {out}")
-        if args.create_issue:
-            cmd = ["gh", "issue", "create", "--title", title, "--body-file", str(out)]
-            if args.repo:
-                cmd += ["--repo", args.repo]
-            subprocess.run(cmd, check=True)
+    gcb.write_reports(args, countries, rank, render_issue, cache)
 
 
 def main() -> None:
@@ -338,16 +318,7 @@ def main() -> None:
     p.add_argument("--block-pause", type=int, default=120,
                    help="seconds to pause everyone after a 403 / 429 / 5xx")
     p = sub.add_parser("report", help="write the per-country markdown")
-    p.add_argument("countries", nargs="*", help=f"any of: {', '.join(COUNTRIES)}")
-    p.add_argument("--list", action="store_true", help="list the known countries")
-    p.add_argument("--cache", default=DEFAULT_CACHE)
-    p.add_argument("--out-dir", default=DEFAULT_OUT_DIR)
-    p.add_argument("--name", help="display name of a country without a preset")
-    p.add_argument("--match", help="regex its job locations must match (with --name)")
-    p.add_argument("--reject", help="regex that vetoes a location (with --name)")
-    p.add_argument("--location", help="`location:` line for the automation input (with --name)")
-    p.add_argument("--create-issue", action="store_true", help="open the issue with `gh`")
-    p.add_argument("--repo", help="owner/name for --create-issue (default: current repo)")
+    gcb.add_report_args(p, DEFAULT_CACHE, DEFAULT_OUT_DIR)
     args = parser.parse_args()
     scan(args) if args.cmd == "scan" else report(args)
 

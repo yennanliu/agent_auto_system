@@ -52,9 +52,11 @@ from collections.abc import Callable
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
+from src.automation.browser_session import session_state_path
+from src.automation.tools.ats_common import noop as _noop
+
 _BASE = "https://www.tasker.com.tw"
 _API = "https://api.tasker.com.tw"
-DEFAULT_STATE_PATH = "data/tasker_state.json"
 _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -96,10 +98,6 @@ _DEFAULT_TEMPLATE = (
     "python/javascript/java/typescript\n\n"
     "上方為初步估價，實際費用可依細節討論調整。期待與您合作，謝謝！"
 )
-
-
-def _noop(_msg: str) -> None:
-    pass
 
 
 # ── session / auth ───────────────────────────────────────────────────────────
@@ -378,7 +376,7 @@ def run_tasker_apply(
     # eligibility check still must match relevance_fn (title, content) -> (keep, reason)
     # before we spend a proposal-writing call. Default keeps every case.
     relevance_fn = relevance_fn or (lambda _t, _d: (True, ""))
-    state_path = state_path or os.getenv("TASKER_STORAGE_STATE", DEFAULT_STATE_PATH)
+    state_path = state_path or session_state_path("tasker")
     username = os.getenv("TASKER_USERNAME", "")  # noqa: F841 (kept for parity/logs)
     max_cases = max(1, min(int(max_cases), 500))
     max_pages = max(1, min(int(max_pages), 100))

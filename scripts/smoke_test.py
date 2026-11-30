@@ -38,10 +38,13 @@ GREEN, RED, YELLOW, DIM, RESET = "\033[32m", "\033[31m", "\033[33m", "\033[2m", 
 
 
 class Runner:
-    def __init__(self, client: httpx.Client):
-        self.c = client
-        self.passed = self.failed = self.skipped = 0
+    def __init__(self):
+        self.passed = self.skipped = 0
         self.failures: list[str] = []
+
+    @property
+    def failed(self) -> int:
+        return len(self.failures)
 
     def check(self, name: str, fn):
         try:
@@ -52,7 +55,6 @@ class Runner:
             self.skipped += 1
             print(f"  {YELLOW}⊘{RESET} {name}  {DIM}skipped: {s}{RESET}")
         except Exception as e:  # noqa: BLE001
-            self.failed += 1
             self.failures.append(f"{name}: {e}")
             print(f"  {RED}✗{RESET} {name}  {RED}{e}{RESET}")
 
@@ -85,7 +87,7 @@ def main() -> int:
 
     print(f"Smoke-testing {base} as {args.username!r}")
     with httpx.Client(base_url=base, timeout=30.0, follow_redirects=True) as c:
-        r = Runner(c)
+        r = Runner()
 
         # ── Infrastructure ──────────────────────────────────────────────────────
         r.section("Infrastructure")
@@ -174,23 +176,28 @@ def main() -> int:
         r.section("Run (end-to-end, scored)")
         have_key = any(providers.values())
 
+        def _run_to_end(job_id: int) -> tuple[int, dict]:
+            """Trigger ``job_id`` and poll until the run is terminal or --run-timeout
+            passes; returns (run id, last polled run)."""
+            rid = c.post(f"/api/jobs/{job_id}/run").raise_for_status().json()["run_id"]
+            created["runs"].append(rid)
+            deadline = time.time() + args.run_timeout
+            run = {"status": "timed out"}
+            while time.time() < deadline:
+                run = c.get(f"/api/runs/{rid}").json()
+                if run["status"] in ("success", "failed"):
+                    break
+                time.sleep(2)
+            return rid, run
+
         def _run_job():
             if args.no_run:
                 raise _Skip("--no-run")
             if not have_key:
                 raise _Skip("no LLM provider key configured")
-            rid = c.post(f"/api/jobs/{hn_job['id']}/run").raise_for_status().json()["run_id"]
-            created["runs"].append(rid)
-            deadline = time.time() + args.run_timeout
-            status, run = "pending", {}
-            while time.time() < deadline:
-                run = c.get(f"/api/runs/{rid}").json()
-                status = run["status"]
-                if status in ("success", "failed"):
-                    break
-                time.sleep(2)
-            if status != "success":
-                raise AssertionError(f"run ended {status}: {str(run.get('result'))[:120]}")
+            rid, run = _run_to_end(hn_job["id"])
+            if run["status"] != "success":
+                raise AssertionError(f"run ended {run['status']}: {str(run.get('result'))[:120]}")
             assert run.get("eval_score") is not None, "no eval score"
             return f"run #{rid} success, score ★{run['eval_score']}, {run.get('duration_secs')}s"
         r.check("POST /run → poll to success + score", _run_job)
@@ -244,17 +251,10 @@ def main() -> int:
                 "payload": {"product": "a smart kettle", "llm_provider": "openai", "llm_model": "gpt-4o-mini"},
             }).raise_for_status().json()
             created["jobs"].append(job["id"])
-            rid = c.post(f"/api/jobs/{job['id']}/run").raise_for_status().json()["run_id"]
-            created["runs"].append(rid)
-            deadline = time.time() + args.run_timeout
-            while time.time() < deadline:
-                run = c.get(f"/api/runs/{rid}").json()
-                if run["status"] in ("success", "failed"):
-                    if run["status"] != "success":
-                        raise AssertionError(f"custom run {run['status']}")
-                    return f"run #{rid} success, ★{run.get('eval_score')}"
-                time.sleep(2)
-            raise AssertionError("custom run timed out")
+            rid, run = _run_to_end(job["id"])
+            if run["status"] != "success":
+                raise AssertionError(f"custom run ended {run['status']}")
+            return f"run #{rid} success, ★{run.get('eval_score')}"
         r.check("run a custom automation end-to-end", _run_custom)
 
         # ── Pipeline ────────────────────────────────────────────────────────────────
@@ -288,10 +288,8 @@ def main() -> int:
         r.check("POST /api/jobs (scheduled)", _create_schedule)
 
         def _list_schedules():
-            d = c.get("/api/schedules").raise_for_status().json()
-            items = d if isinstance(d, list) else d.get("schedules", d.get("items", []))
-            assert any(s.get("job", {}).get("id", s.get("id")) == sched.get("id") or
-                       s.get("name") == "smoke: daily digest" for s in items), "schedule not listed"
+            items = c.get("/api/schedules").raise_for_status().json()
+            assert any(s["job_id"] == sched.get("id") for s in items), "schedule not listed"
             return f"{len(items)} scheduled"
         r.check("GET /api/schedules", _list_schedules)
 
@@ -308,8 +306,8 @@ def main() -> int:
         # ── Admin ─────────────────────────────────────────────────────────────────
         r.section("Admin")
 
-        def _admin(fn, need_admin=True):
-            if need_admin and not is_admin:
+        def _admin(fn):
+            if not is_admin:
                 raise _Skip("requires admin")
             return fn()
         r.check("GET /api/admin/users", lambda: _admin(

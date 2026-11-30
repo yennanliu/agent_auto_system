@@ -122,6 +122,9 @@ class WorkdayAdapter(Adapter):
     # candidate account at an employer with no stored password.
     create_accounts = False
 
+    def configure(self, *, create_accounts: bool = False, **_options) -> None:
+        self.create_accounts = create_accounts
+
     def __init__(self, sleep=time.sleep):
         self._sleep = sleep
         self._passwords: dict[tuple[str, str], str | None] = {}  # one lookup per tenant per run
@@ -204,7 +207,7 @@ class WorkdayAdapter(Adapter):
                    log: Callable = noop) -> dict:
         """Sign in, open (or resume) the application, answer each step, and stop
         at Review (dry run) or submit. See the module docstring."""
-        jid = f"{job['platform']}:{job['token']}/{job['job_id']}"
+        jid = self.ledger_key(job)
         entry = entry_for(job, [])
         host, email = host_of(job["token"]), profile.get("email", "")
         password = self.password(host, email)

@@ -932,3 +932,134 @@ def test_exception_after_submit_click_is_ledgered_pending(tmp_path, mocker):
     reasons = {s["job_id"]: s.get("reason", "") for s in again["skipped"]}
     assert reasons["1"].startswith("submitted on an earlier run but never confirmed")
     assert [c.args[1]["job_id"] for c in retry.call_args_list] == ["2"]   # only job 2 retried
+
+
+# ── every failure is logged as it happens, not only in the final result ─────
+
+_JOB = {"token": "acme", "job_id": "42", "title": "SRE", "company": "Acme",
+        "location": "Taipei", "url": "https://job-boards.greenhouse.io/acme/jobs/42"}
+
+
+@pytest.mark.parametrize("opened, failed, submit, reason", [
+    (False, [], object(), "application form did not load"),
+    (True, ["School"], object(), "could not fill: School"),
+    (True, [], None, "no Submit button on the form"),
+])
+def test_apply_to_job_logs_each_failure(mocker, opened, failed, submit, reason):
+    mocker.patch.object(gh, "_open_form", return_value=opened)
+    mocker.patch.object(gh, "_fill_form", return_value=failed)
+    mocker.patch.object(gh, "first_visible", return_value=submit)
+    logs = []
+    entry = gh._apply_to_job(mocker.Mock(), dict(_JOB), [], False, logs.append)
+    assert entry["status"] == "failed" and reason in entry["reason"]
+    assert any(m.startswith("✗ acme/42:") and reason in m for m in logs)
+
+
+# ── Education start / end date year (towerresearchcapital, amperesand, …) ────
+
+@pytest.mark.parametrize("text, expected", [
+    ("2011-2013", {"start_year": "2011", "end_year": "2013"}),
+    ("July 2011 – Sep 2013", {"start_year": "2011", "end_year": "2013"}),
+    ("2013", {"end_year": "2013"}),
+    ("", {}),
+    ("soon", {}),
+])
+def test_parse_years(text, expected):
+    from src.automation.tools.ats_common import parse_years
+    assert parse_years(text) == expected
+
+
+def test_plan_fills_education_years_where_the_form_has_them():
+    edu = {"school": "NTU", "degree": "Master's Degree", "start_year": "2011", "end_year": "2013"}
+    answers, unanswered = gh.plan_answers(
+        {"education": "education_required", "questions": []}, {**PROFILE, "education": edu})
+    assert unanswered == []
+    years = {a["field"]: (a["kind"], a["value"], a["optional"]) for a in answers if "year" in a["field"]}
+    # optional: filled where the board shows the inputs, skipped where it doesn't
+    assert years == {"start-year--0": ("text", "2011", True), "end-year--0": ("text", "2013", True)}
+
+
+def test_plan_without_education_years_adds_no_year_fields():
+    answers, _ = gh.plan_answers(
+        {"education": "education_required", "questions": []},
+        {**PROFILE, "education": {"school": "NTU", "degree": "Master's Degree"}})
+    assert not [a for a in answers if "year" in a["field"]]
+
+
+def test_build_profile_carries_school_years():
+    from src.automation.tools.ats_common import build_profile
+    prof = build_profile(first_name="A", last_name="B", email="a@b.c", school="NTU",
+                         degree="MSc", school_years="2011-2013")
+    assert prof["education"]["start_year"] == "2011" and prof["education"]["end_year"] == "2013"
+
+
+# ── a board set to another language: the Submit button has no "Submit" text ──
+
+class _OnlySelector:
+    """A fake page on which only ``selector`` matches a visible element."""
+    def __init__(self, selector):
+        self.selector = selector
+
+    def locator(self, sel):
+        hit = sel == self.selector
+        el = type("El", (), {"count": lambda _s: int(hit), "is_visible": lambda _s: hit})()
+        return type("Loc", (), {"first": el})()
+
+
+@pytest.mark.parametrize("label", ["提交申請", "応募する"])
+def test_localized_submit_button_is_found(mocker, label):
+    mocker.patch.object(gh, "_open_form", return_value=True)
+    mocker.patch.object(gh, "_fill_form", return_value=[])
+    page = _OnlySelector("form:has([id='first_name']) button[type='submit']")   # <button type=submit>{label}</button>
+    job = {"token": "aift", "job_id": "1", "title": "AI Engineer", "company": "AIFT",
+           "location": "Taipei", "url": "https://job-boards.greenhouse.io/aift/jobs/1"}
+    entry = gh._apply_to_job(page, job, [], True, lambda _m: None)
+    assert entry["status"] == "prepared", (label, entry.get("reason"))
+
+
+# ── a browser that dies mid-run is relaunched, not reused for every later job ──
+
+class _FakeBrowser:
+    def __init__(self):
+        self.connected, self.closed_pages = True, False
+        self.page = type("Page", (), {
+            "is_closed": lambda _s: self.closed_pages,
+            "wait_for_timeout": lambda _s, _ms: None})()
+
+    def is_connected(self):
+        return self.connected
+
+    def new_context(self, **_kw):
+        return type("Ctx", (), {"new_page": lambda _s: self.page})()
+
+    def close(self):
+        self.connected = False
+
+
+def test_closed_browser_is_relaunched_for_the_next_job(tmp_path, mocker):
+    resume = tmp_path / "cv.pdf"
+    resume.write_bytes(b"%PDF")
+    routes = {"/a/jobs": {"jobs": [_job("Backend A", jid=1), _job("Backend B", jid=2)]}}
+    for jid in (1, 2):
+        routes[f"/jobs/{jid}"] = {"questions": []}
+    browsers = []
+
+    def launch(_pw, _headless):
+        browsers.append(_FakeBrowser())
+        return browsers[-1]
+
+    def apply(page, job, *_a):
+        assert not page.is_closed()                     # never handed a dead page
+        if job["job_id"] == "1":
+            browsers[-1].closed_pages = True            # window closed / browser crashed
+        return {**job, "status": "prepared"}
+
+    mocker.patch.object(gh, "_launch_browser", side_effect=launch)
+    mocker.patch.object(gh, "_apply_to_job", side_effect=apply)
+    logs = []
+    out = gh.run_greenhouse_apply(boards="a", resume_path=str(resume), client=FakeClient(routes),
+                                  ledger_path=str(tmp_path / "l.json"), max_applications=10,
+                                  log=logs.append, **_ARGS)
+    assert [e["job_id"] for e in out["applied"]] == ["1", "2"]
+    assert len(browsers) == 2 and not browsers[0].connected   # the dead one was closed
+    assert any("relaunching" in m for m in logs)

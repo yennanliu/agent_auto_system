@@ -34,9 +34,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from src.automation.tools import ats_apply_tool as ats  # noqa: E402
+from src.automation.tools import ats_apply_tool as ats
 
 DEFAULT_BOARDS = ("greenhouse:figma", "lever:palantir", "ashby:openai", "workable:huggingface")
 DEFAULT_SOURCES = ("hn", "remoteok", "remotive", "weworkremotely", "seek_au", "jobstreet_sg")
@@ -95,6 +93,10 @@ def check_board(board: str, workdir: Path, scans: int, source: str = "") -> tupl
     return "skipped", "; ".join(e.get("reason", "")[:80] for e in out.get("skipped", [])[:2])
 
 
+def _split(csv: str) -> list[str]:
+    return [x.strip() for x in csv.split(",") if x.strip()]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--boards", default=",".join(DEFAULT_BOARDS),
@@ -106,22 +108,18 @@ def main() -> int:
     args = ap.parse_args()
     os.environ["ATS_HEADLESS"] = "0" if args.headed else "1"
 
+    # (label, board, source): boards are checked by ref, sources by discovery name.
+    targets = [(b, b, "") for b in _split(args.boards)]
+    targets += [(f"source:{x}", "", x) for x in _split(args.sources)]
     results = []
     with tempfile.TemporaryDirectory(prefix="ats-smoke-") as tmp:
-        for board in [b.strip() for b in args.boards.split(",") if b.strip()]:
-            print(f"== {board}")
+        for label, board, source in targets:
+            print(f"== {label}")
             try:
-                outcome, detail = check_board(board, Path(tmp), args.scans)
+                outcome, detail = check_board(board, Path(tmp), args.scans, source=source)
             except Exception as exc:  # noqa: BLE001 — report, keep checking the rest
                 outcome, detail = "FAILED", f"{type(exc).__name__}: {exc}"
-            results.append((board, outcome, detail))
-        for source in [x.strip() for x in args.sources.split(",") if x.strip()]:
-            print(f"== source:{source}")
-            try:
-                outcome, detail = check_board("", Path(tmp), args.scans, source=source)
-            except Exception as exc:  # noqa: BLE001
-                outcome, detail = "FAILED", f"{type(exc).__name__}: {exc}"
-            results.append((f"source:{source}", outcome, detail))
+            results.append((label, outcome, detail))
 
     print("\nSummary")
     for board, outcome, detail in results:

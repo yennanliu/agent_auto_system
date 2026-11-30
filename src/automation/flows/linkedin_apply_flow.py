@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from src.automation.crews.linkedin_keyword_crew.crew import LinkedInKeywordCrew
 from src.automation.crews.linkedin_relevance_crew.crew import LinkedInRelevanceCrew
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, parse_verdict
 from src.automation.progress import append_log
 from src.automation.tools.linkedin_apply_tool import (
     MAX_SEARCH_TERMS,
@@ -19,29 +19,12 @@ from src.automation.tools.linkedin_apply_tool import (
 MAX_EXPANDED_TERMS = 3
 
 
+_TRUTHY = ("true", "yes", "y", "1", "relevant", "match")
+
+
 def _parse_verdict(text: str) -> dict | None:
-    """Best-effort extract a {"relevant": bool, "reason": str} object from LLM
-    text. Tolerates ```json fences and surrounding prose; returns None if no
-    usable object with a boolean-ish ``relevant`` can be found (caller fails
-    open). Mirrors the tw104_apply flow's parser."""
-    if not text:
-        return None
-    candidates = [text]
-    start, end = text.find("{"), text.rfind("}")
-    if 0 <= start < end:
-        candidates.append(text[start:end + 1])
-    for cand in candidates:
-        try:
-            obj = json.loads(cand)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(obj, dict) and "relevant" in obj:
-            val = obj["relevant"]
-            if isinstance(val, str):
-                obj["relevant"] = val.strip().lower() in (
-                    "true", "yes", "y", "1", "relevant", "match")
-            return obj
-    return None
+    """{"relevant": bool, "reason": str} from LLM text; None → caller fails open."""
+    return parse_verdict(text, _TRUTHY)
 
 
 def _parse_keyword_list(text: str) -> list[str]:

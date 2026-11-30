@@ -50,22 +50,16 @@ from collections.abc import Callable
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
+from src.automation.browser_session import session_state_path
+from src.automation.tools.ats_common import first_visible as _first_visible
+from src.automation.tools.ats_common import launch_browser
+from src.automation.tools.ats_common import noop as _noop
+
 _BASE = "https://www.linkedin.com"
 # LinkedIn moved job search to /jobs/search-results/ (Nov 2026, "AI search"
 # UI); the old /jobs/search/ now redirects there and drops `location=`.
 _SEARCH = _BASE + "/jobs/search-results/"
 _JOB_VIEW = _BASE + "/jobs/view/"
-DEFAULT_STATE_PATH = "data/linkedin_state.json"
-
-# Anti-bot launch config, mirrored from browser_session.open_login_context so the
-# session is REPLAYED in the same browser that CREATED it. LinkedIn fingerprints
-# the browser: replaying a real-Chrome login session inside bundled Chromium — or
-# under a hard-coded User-Agent that doesn't match the actual engine — gets the
-# session rejected, landing you on the logged-out guest / authwall page. So we
-# prefer the real installed Chrome and let it send its own native User-Agent
-# (no UA override), exactly like the login script.
-_STEALTH_ARGS = ["--disable-blink-features=AutomationControlled"]
-_STEALTH_IGNORE = ["--enable-automation"]
 
 # Separators between several search terms in one `keywords` string. "/" is
 # deliberately NOT one: it lives inside real terms ("CI/CD", "AI/ML Engineer").
@@ -91,16 +85,12 @@ def split_keywords(keywords) -> list[str]:
 
 
 def _launch_browser(pw):
-    """Launch Chrome the same way the login script does: real installed Chrome
-    when available (its fingerprint matches the saved session), bundled Chromium
-    as a fallback."""
-    try:
-        return pw.chromium.launch(
-            channel="chrome", headless=False,
-            args=_STEALTH_ARGS, ignore_default_args=_STEALTH_IGNORE,
-        )
-    except Exception:  # noqa: BLE001 — Chrome not installed / not launchable
-        return pw.chromium.launch(headless=False, args=_STEALTH_ARGS)
+    """Launch Chrome the same way the login script does, so the session is
+    REPLAYED in the same browser that CREATED it. LinkedIn fingerprints the
+    browser: replaying a real-Chrome login inside bundled Chromium — or under a
+    hard-coded User-Agent — gets the session rejected (guest / authwall page).
+    So: real installed Chrome with its native UA, bundled Chromium as fallback."""
+    return launch_browser(pw, headless=False)
 
 # DOM selectors, kept as fallback-in-order lists because LinkedIn A/B-tests its
 # hashed class names constantly; the first that matches wins. aria-label and
@@ -160,10 +150,6 @@ _SUCCESS_TEXTS = ("was sent", "Application sent", "已送出", "應徵已送出"
 _DAILY_LIMIT_TEXT = "Easy Apply limit"
 _LIMIT_STATUS = "limit_reached"
 _MAX_MODAL_STEPS = 12  # safety valve against a bad screening question looping forever
-
-
-def _noop(_msg: str) -> None:
-    pass
 
 
 # ── session / auth ───────────────────────────────────────────────────────────
@@ -427,18 +413,6 @@ def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
 
 
 # ── apply funnel (DOM) ────────────────────────────────────────────────────────
-
-def _first_visible(scope, selectors: list[str]):
-    """First matching, visible locator from a fallback list, or None."""
-    for sel in selectors:
-        try:
-            loc = scope.locator(sel).first
-            if loc.count() > 0 and loc.is_visible():
-                return loc
-        except Exception:  # noqa: BLE001
-            continue
-    return None
-
 
 # Each modal page's footer (Submit / Next / Review / Continue) and its form
 # fields hydrate over XHR *after* the <dialog> frame appears — and again after
@@ -898,7 +872,7 @@ def run_linkedin_apply(
 
     log = log or _noop
     relevance_fn = relevance_fn or (lambda _t, _m: (True, ""))
-    state_path = state_path or os.getenv("LINKEDIN_STORAGE_STATE", DEFAULT_STATE_PATH)
+    state_path = state_path or session_state_path("linkedin")
     max_applications = max(1, min(int(max_applications), 1000))
     max_pages = max(1, min(int(max_pages), 500))
     try:

@@ -77,6 +77,7 @@ from src.automation.tools.ats_common import (
     years_option,
 )
 from src.automation.tools.ats_common import record_applied as _record_applied
+from src.automation.tools.resume_tailor import Tailor, bind_tailor, tailored_text
 
 # Pre-refactor private names, kept so existing callers / tests keep working.
 _noop = noop
@@ -98,6 +99,10 @@ _SUBMIT_SELECTORS = [
     "button[type='submit']:has-text('Submit')",
     "button:has-text('Submit application')",
     "input[type='submit']",
+    # Boards set to another language label it 提交申請 / 応募する / …: the
+    # application form's (the one holding #first_name) submit button, whatever
+    # its text — never another form's on the page.
+    "form:has([id='first_name']) button[type='submit']",
 ]
 _SUCCESS_TEXTS = ("Thank you for applying", "application has been submitted",
                   "Application submitted", "received your application")
@@ -229,6 +234,7 @@ def plan_answers(job_data: dict, profile: dict,
     """
     answers: list[dict] = []
     unanswered: list[str] = []
+    paste_resume = False  # the form offers "Enter manually" beside the résumé upload
     profile = with_job_location(profile, (job_data.get("location") or {}).get("name"),
                                 job_data.get("company_name"))
 
@@ -240,6 +246,7 @@ def plan_answers(job_data: dict, profile: dict,
         required = bool(q.get("required"))
         fields = [f for f in q.get("fields") or [] if f.get("type") in _KIND_BY_TYPE]
         names = {f.get("name") for f in fields}
+        paste_resume = paste_resume or {"resume", "resume_text"} <= names
         done = False
         for f in fields:
             name, kind = f.get("name") or "", _KIND_BY_TYPE[f["type"]]
@@ -286,6 +293,14 @@ def plan_answers(job_data: dict, profile: dict,
             if edu.get("discipline"):
                 answers.append({"field": "discipline--0", "kind": "combo", "value": edu["discipline"],
                                 "label": "Discipline", "optional": True})
+            # Some boards add start / end date year inputs to the block (not in
+            # the API; required on e.g. towerresearchcapital). "optional": filled
+            # only where the form has them.
+            for fld, key, lab in (("start-year--0", "start_year", "Start date year"),
+                                  ("end-year--0", "end_year", "End date year")):
+                if edu.get(key):
+                    answers.append({"field": fld, "kind": "text", "value": edu[key],
+                                    "label": lab, "optional": True})
         elif edu_mode.endswith("_required"):
             unanswered.append("Education (school / degree)")
     emp = profile.get("employment") or {}
@@ -340,6 +355,18 @@ def plan_answers(job_data: dict, profile: dict,
             add(str(q["id"]), kind, [pick] if kind == "multiselect" else pick, label)
         else:
             unanswered.append(f"{label} (demographic)")
+
+    # tailor_resume: paste a JD-tailored résumé where the form offers "Enter
+    # manually" — only for a job we will apply to, so a skipped one costs no
+    # LLM call. Any failure keeps the planned file upload.
+    if paste_resume and not unanswered:
+        for i, a in enumerate(answers):
+            if a["field"] == "resume" and a["kind"] == "file":
+                text = tailored_text(profile, job_data)
+                if text:
+                    answers[i] = {"field": "resume_text", "kind": "paste", "value": text,
+                                  "label": a["label"], "fallback": a}
+                break
 
     return answers, unanswered
 
@@ -447,6 +474,27 @@ _CONSENT_JS = """
 """
 
 
+def _paste(page, field: str, text: str) -> bool:
+    """Fill a paste-instead box (``resume_text``), first clicking its "Enter
+    manually" button (data-testid ``resume-text``) to reveal it. False when the
+    form has neither, so the caller can upload the file instead."""
+    box = _by_id(page, field)
+    if not (box.count() and box.is_visible()):
+        button = page.locator(f"[data-testid='{field.removesuffix('_text')}-text']").first
+        if button.count() == 0:
+            return False
+        try:
+            button.click(timeout=5000)
+            box.wait_for(state="visible", timeout=5000)
+        except Exception:  # noqa: BLE001 — no paste box: the caller uploads the file
+            return False
+    try:
+        box.fill(text, timeout=5000)
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
 def _fill_form(page, answers: list[dict], log: Callable) -> list[str]:
     """Fill every planned answer. Returns labels of fields that could not be set."""
     failed: list[str] = []
@@ -473,6 +521,14 @@ def _fill_form(page, answers: list[dict], log: Callable) -> list[str]:
                 # matching suggestion — never an arbitrary first one.
                 if not _choose_option(page, field, [str(value)], type_text=str(value), require_match=True):
                     failed.append(label)
+            elif kind == "paste":
+                if not _paste(page, field, str(value)):
+                    fb = a["fallback"]  # the paste box is gone: upload the file instead
+                    log(f"⚠ no '{label[:40]}' paste box — uploading the file instead")
+                    page.locator(f"input[type='file'][id='{fb['field']}']").first.set_input_files(
+                        fb["value"], timeout=10000)
+                    page.wait_for_timeout(800)
+                    a.update(fb)
             elif kind == "file":
                 el = page.locator(f"input[type='file'][id='{field}']").first
                 if el.count() == 0:
@@ -555,25 +611,31 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
     called immediately before the Submit click (the ledger marks the job
     "pending" there, so nothing after the click can lead to a resend)."""
     entry = {k: job[k] for k in ("token", "job_id", "title", "company", "location", "url")}
-    entry["answers"] = [{"label": a["label"][:80],
-                         "value": os.path.basename(a["value"]) if a["kind"] == "file" else a["value"]}
-                        for a in answers]
+    jid = f"{job['token']}/{job['job_id']}"
 
-    if not _open_form(page, job):
-        entry.update(status="failed", submitted=False,
-                     reason="application form did not load (job closed or not a Greenhouse form)")
+    def _fail(reason: str) -> dict:  # every failure is logged as it happens, not only in the result
+        entry.update(status="failed", submitted=False, reason=reason)
+        log(f"✗ {jid}: {reason}")
         return entry
+
+    def _record_answers() -> None:  # after filling: a paste may have fallen back to the file
+        entry["answers"] = [{"label": a["label"][:80],
+                             "value": os.path.basename(a["value"]) if a["kind"] == "file" else a["value"]}
+                            for a in answers]
+        entry["resume_tailored"] = any(a["kind"] == "paste" for a in answers)
+
+    _record_answers()
+    if not _open_form(page, job):
+        return _fail("application form did not load (job closed or not a Greenhouse form)")
 
     failed = _fill_form(page, answers, log)
+    _record_answers()
     if failed:
-        entry.update(status="failed", submitted=False,
-                     reason="could not fill: " + "; ".join(f[:60] for f in failed[:3]))
-        return entry
+        return _fail("could not fill: " + "; ".join(f[:60] for f in failed[:3]))
 
     submit = first_visible(page, _SUBMIT_SELECTORS)
     if submit is None:
-        entry.update(status="failed", submitted=False, reason="no Submit button on the form")
-        return entry
+        return _fail("no Submit button on the form")
     if dry_run:
         entry.update(status="prepared", submitted=False, reason="dry_run")
         log(f"✓ {job['token']}/{job['job_id']}: application prepared (dry-run, NOT sent)")
@@ -602,11 +664,26 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
     entry.update(status="unconfirmed", submitted=False,
                  reason=("form rejected: " + " | ".join(errors)) if errors
                  else "clicked Submit but no confirmation page")
-    log(f"⚠ {job['job_id']}: submit unconfirmed — NOT counting as applied")
+    log(f"⚠ {jid}: submit unconfirmed ({entry['reason']}) — NOT counting as applied")
     return entry
 
 
 # ── orchestration ────────────────────────────────────────────────────────────
+
+def _page_alive(browser, page) -> bool:
+    """False once the browser crashed or the page / its window was closed."""
+    try:
+        return browser.is_connected() is True and page.is_closed() is False
+    except Exception:  # noqa: BLE001 — a dead driver can raise here too
+        return False
+
+
+def _close_quietly(browser) -> None:
+    try:
+        browser.close()
+    except Exception:  # noqa: BLE001 — already gone
+        pass
+
 
 def run_greenhouse_apply(
     *,
@@ -631,6 +708,7 @@ def run_greenhouse_apply(
     school: str = "",
     degree: str = "",
     discipline: str = "",
+    school_years: str = "",
     current_company: str = "",
     current_title: str = "",
     current_start: str = "",
@@ -648,6 +726,7 @@ def run_greenhouse_apply(
     dry_run: bool = True,
     relevance_fn: Callable[[str, str], tuple[bool, str]] | None = None,
     answer_fn: Callable[[str, str, list[str]], str] | None = None,
+    resume_tailor: Tailor | None = None,
     log: Callable[[str], None] | None = None,
     ledger_path: str | None = None,
     client=None,
@@ -708,9 +787,11 @@ def run_greenhouse_apply(
             programming_languages=programming_languages, ai_experience=ai_experience,
             reason_for_leaving=reason_for_leaving, has_criminal_record=has_criminal_record,
             school=school, degree=degree, discipline=discipline,
+            school_years=school_years,
             current_company=current_company, current_title=current_title,
             current_start=current_start,
         )
+        profile["tailor_resume"] = bind_tailor(resume_tailor, resume_path, profile, log, warnings)
         ledger = load_ledger(ledger_path)
 
         applied: list[dict] = []
@@ -772,6 +853,7 @@ def run_greenhouse_apply(
                             job_data = fetch_questions(client, job["token"], job["job_id"])
                         except Exception as exc:  # noqa: BLE001
                             job.update(status="failed", reason=f"could not load form questions ({exc})")
+                            log(f"✗ {jid}: {job['reason']}")
                             skipped.append(job)
                             continue
 
@@ -790,7 +872,12 @@ def run_greenhouse_apply(
                             skipped.append(job)
                             continue
 
-                        if browser is None:
+                        if browser is None or not _page_alive(browser, page):
+                            # First browser job — or the last one crashed / its window
+                            # was closed: relaunch, else every later job fails on a dead page.
+                            if browser is not None:
+                                log("⚠ browser was closed — relaunching")
+                                _close_quietly(browser)
                             browser = _launch_browser(pw, headless)
                             page = browser.new_context(
                                 locale="en-US", viewport={"width": 1366, "height": 900},
@@ -825,14 +912,15 @@ def run_greenhouse_apply(
                                     claim.submitting()
                                     ledger[_ledger_key(job)] = {"status": "pending"}
                                 skipped.append(entry)
-                        page.wait_for_timeout(2000)  # human-like pause between jobs
+                        if _page_alive(browser, page):
+                            page.wait_for_timeout(2000)  # human-like pause between jobs
                     except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
                         job.update(status="failed", reason=f"{type(exc).__name__}: {exc}")
                         log(f"✗ {jid}: {type(exc).__name__}: {exc}")
                         skipped.append(job)
             finally:
                 if browser is not None:
-                    browser.close()
+                    _close_quietly(browser)
 
         submitted_n = sum(1 for e in applied if e.get("submitted"))
         verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"

@@ -84,10 +84,11 @@ RUN uv sync --frozen
 
 # tests/ is excluded from the runtime image (.dockerignore) — bring it in here,
 # along with the sample CSV fixtures the profit_calc tests read and the
-# standalone scripts that have unit tests (test-stage only, not runtime).
+# standalone scripts — many have unit tests that load them by path (test-stage
+# only, not runtime; copying the whole dir means a newly tested script can't be missed).
 COPY tests/ ./tests/
 COPY shopee/sample_data/ ./shopee/sample_data/
-COPY scripts/greenhouse_country_boards.py scripts/ats_country_boards.py scripts/ats_region_report.py scripts/daily_new_jobs.py ./scripts/
+COPY scripts/ ./scripts/
 # Golden eval cases — read by tests/unit/test_evalset.py (offline eval tier).
 COPY evals/ ./evals/
 

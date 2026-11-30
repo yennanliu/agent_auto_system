@@ -162,3 +162,64 @@ def test_scanner_searches_workday_and_passes_no_hint_elsewhere(adapters):
     acb.check_board(None, "workday", "ngc.wd1/Ext", acb.Gate(0))
     acb.check_board(None, "lever", "x", acb.Gate(0))
     assert seen == {"workday": ("engineer",), "lever": "no hint"}
+
+
+# ── harvest / report (shared with the Greenhouse scanner) ────────────────────
+
+class _Resp:
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        return self
+
+
+class _Client:
+    def __init__(self, bodies):
+        self.bodies, self.fetched = bodies, []
+
+    def get(self, url, **_kw):
+        self.fetched.append(url)
+        return _Resp(self.bodies.get(url, "[]"))
+
+
+def test_harvest_skips_lists_for_platforms_not_scanned(capsys):
+    lever_list = next(u for _, u, k in acb.SOURCES if k == "json_list:lever")
+    ashby_list = next(u for _, u, k in acb.SOURCES if k == "json_list:ashby")
+    client = _Client({lever_list: json.dumps(["acme"])})
+    names = acb.harvest(client, ["workday"])
+    assert lever_list not in client.fetched and ashby_list not in client.fetched
+    assert all(k == "urls" for _, u, k in acb.SOURCES if u in client.fetched)
+    assert names == {"workday": set()}
+    names = acb.harvest(_Client({lever_list: json.dumps(["acme"])}), ["lever"])
+    assert names == {"lever": {"acme"}}
+
+
+def test_adapters_come_from_the_ats_apply_registry():
+    assert set(acb.ADAPTERS) == set(acb.PLATFORMS)
+    assert all(a.platform == p for p, a in acb.ADAPTERS.items())
+
+
+def _report_args(tmp_path, cache_path, **kw):
+    base = {"list": False, "name": None, "countries": ["taiwan"], "cache": str(cache_path),
+            "out_dir": str(tmp_path / "out"), "create_issue": False, "repo": None}
+    return type("A", (), {**base, **kw})()
+
+
+def test_report_writes_one_markdown_per_country(tmp_path, capsys):
+    cache_path = tmp_path / "c.json"
+    cache_path.write_text(json.dumps(CACHE))
+    acb.report(_report_args(tmp_path, cache_path))
+    out = tmp_path / "out" / f"taiwan_{CACHE['date']}.md"
+    assert out.read_text().startswith("**Lever / Ashby**")
+    assert "2 companies, 3 roles" in capsys.readouterr().out
+
+
+def test_report_create_issue_calls_gh(tmp_path, monkeypatch):
+    cache_path = tmp_path / "c.json"
+    cache_path.write_text(json.dumps(CACHE))
+    cmds = []
+    monkeypatch.setattr(acb.gcb.subprocess, "run", lambda cmd, check: cmds.append(cmd))
+    acb.report(_report_args(tmp_path, cache_path, create_issue=True, repo="o/r"))
+    assert len(cmds) == 1 and cmds[0][:3] == ["gh", "issue", "create"]
+    assert cmds[0][-2:] == ["--repo", "o/r"]

@@ -22,13 +22,11 @@ import json
 import os
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 # Order in which a run provider is auto-picked when --provider is not given.
-_PROVIDER_ENV = (("openai", "OPENAI_API_KEY"), ("gemini", "GEMINI_API_KEY"),
-                 ("anthropic", "ANTHROPIC_API_KEY"))
+_PROVIDER_ORDER = ("openai", "gemini", "anthropic")
 
 
 def _offline() -> int:
@@ -37,11 +35,11 @@ def _offline() -> int:
     cases, _ = evalset.load_cases()
     skips, _ = evalset.load_skips()
     problems = evalset.offline_problems()
-    covered = sorted({c.job_type for c in cases})
+    covered = Counter(c.job_type for c in cases)
     print(f"Eval set: {len(cases)} case(s) across {len(covered)} automation(s); "
           f"{len(skips)} skipped with a reason.")
-    for jt in covered:
-        print(f"  ✓ {jt}: {sum(c.job_type == jt for c in cases)} case(s)")
+    for jt, n in sorted(covered.items()):
+        print(f"  ✓ {jt}: {n} case(s)")
     for jt in skips:
         print(f"  – {jt}: skipped")
     if problems:
@@ -54,10 +52,16 @@ def _offline() -> int:
 
 
 def _pick_provider(requested: str | None) -> str | None:
-    env = dict(_PROVIDER_ENV)
+    """``requested`` if it has an API key, else the first of _PROVIDER_ORDER that has one."""
+    from src.automation.harness.provider import has_api_key
+
     if requested:
-        return requested if os.getenv(env.get(requested, "")) else None
-    return next((p for p, var in _PROVIDER_ENV if os.getenv(var)), None)
+        return requested if has_api_key(requested) else None
+    return next((p for p in _PROVIDER_ORDER if has_api_key(p)), None)
+
+
+def _write_json(path: Path, obj) -> None:
+    path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _live(args: argparse.Namespace) -> int:
@@ -95,15 +99,14 @@ def _live(args: argparse.Namespace) -> int:
     if args.report_dir:
         out = Path(args.report_dir)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_json(out / "report.json", report)
         (out / "report.md").write_text(evalset.render_markdown(report), encoding="utf-8")
-        (out / "baseline.candidate.json").write_text(
-            json.dumps(candidate, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _write_json(out / "baseline.candidate.json", candidate)
         print(f"Report written to {out}/")
 
     if args.update_baseline:
         path = evalset.EVALS_ROOT / evalset.BASELINE_FILE
-        path.write_text(json.dumps(candidate, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _write_json(path, candidate)
         print(f"Baseline updated: {path} ({len(candidate['scores'])} score(s)) — review and commit it.")
 
     c = report["counts"]

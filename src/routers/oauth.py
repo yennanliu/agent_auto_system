@@ -10,6 +10,7 @@ Flow:  GET /login  → 302 to provider  → provider → GET /callback
         → 302 back to the SPA at ``/``.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 
@@ -53,12 +54,22 @@ async def _identity(provider: str, client, token: dict) -> dict:
             "name": info.get("name"),
         }
     if provider == "github":
-        gh = (await client.get("user", token=token)).json()
+        # The two calls are independent: fetch them concurrently.
+        user_resp, emails_resp = await asyncio.gather(
+            client.get("user", token=token),
+            client.get("user/emails", token=token),
+            return_exceptions=True,
+        )
+        if isinstance(user_resp, BaseException):
+            raise user_resp
+        gh = user_resp.json()
         email, verified = gh.get("email"), False
         # The public profile email may be null/unverified; pull the primary
         # verified address from the emails endpoint (needs the user:email scope).
         try:
-            for entry in (await client.get("user/emails", token=token)).json():
+            if isinstance(emails_resp, BaseException):
+                raise emails_resp
+            for entry in emails_resp.json():
                 if entry.get("primary") and entry.get("verified"):
                     email, verified = entry.get("email"), True
                     break

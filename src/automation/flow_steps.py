@@ -54,6 +54,13 @@ def infer_step_states(job_type: str, logs: list[dict], final_status: str) -> lis
     return out
 
 
+def step_states(job_type: str, logs: list[dict], final_status: str) -> list[dict]:
+    """Per-step ``{name, status}`` for a run; pipelines use their ``[Step n/total]`` markers."""
+    if job_type == "pipeline":
+        return pipeline_step_states(logs, final_status)
+    return infer_step_states(job_type, logs, final_status)
+
+
 def run_step_logs(job_type: str, logs: list[dict], final_status: str) -> list[dict]:
     """Per-step view of a run: ``{name, status, logs}`` for each step, where ``logs``
     are the progress entries emitted while that step was active.
@@ -63,15 +70,14 @@ def run_step_logs(job_type: str, logs: list[dict], final_status: str) -> list[di
     runs, the ``[Step n/total]`` markers delimit steps.
     """
     logs = logs or []
+    states = step_states(job_type, logs, final_status)
     if job_type == "pipeline":
-        states = pipeline_step_states(logs, final_status)
         buckets = _bucket_pipeline_logs(logs, len(states))
         return [{**states[i], "logs": buckets[i]} for i in range(len(states))]
 
     steps = FLOW_STEPS.get(job_type)
     if not steps:
         return []
-    states = infer_step_states(job_type, logs, final_status)
     buckets: list[list[dict]] = [[] for _ in steps]
     current = 0
     for e in logs:

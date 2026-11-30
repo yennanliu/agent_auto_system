@@ -56,7 +56,8 @@ class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
     @listen(validate_payload)
     def execute_apply(self, _):
         st = self.state
-        relevance_fn, answer_fn, usage_acc = build_llm_callbacks(st)
+        # tailor_fn unused: Seek applies with the résumé saved on the account.
+        relevance_fn, answer_fn, _tailor_fn, usage_acc = build_llm_callbacks(st)
         log = partial(append_log, st.run_id)
         profile = build_profile(
             first_name=st.first_name, last_name=st.last_name, email=st.email,
