@@ -201,10 +201,15 @@ def matching_roles(jobs: list[dict], match: re.Pattern, reject: re.Pattern | Non
     return sorted(roles, key=lambda j: j["title"].strip().lower())
 
 
+def compile_country(country: dict) -> tuple[re.Pattern, re.Pattern | None]:
+    """(match, reject) location regexes of a country preset."""
+    reject = country.get("reject")
+    return re.compile(country["match"], re.I), re.compile(reject, re.I) if reject else None
+
+
 def rank_boards(boards: dict, country: dict) -> list[tuple[str, list[dict]]]:
     """[(board, roles)] for boards with at least one match, most roles first."""
-    match = re.compile(country["match"], re.I)
-    reject = re.compile(country["reject"], re.I) if country.get("reject") else None
+    match, reject = compile_country(country)
     rows = [(b, matching_roles(jobs, match, reject)) for b, jobs in boards.items()]
     return sorted((r for r in rows if r[1]), key=lambda r: (-len(r[1]), r[0]))
 
@@ -387,28 +392,57 @@ def resolve_countries(args) -> list[dict]:
     return [COUNTRIES[c] for c in args.countries]
 
 
+def write_reports(args, countries, rank_fn, render_fn, cache) -> None:
+    """Rank, render and write one markdown report per country (+ optional `gh` issue).
+    Shared with scripts/ats_country_boards.py; ``rank_fn(cache, country)`` returns rows
+    whose last item is the role list."""
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for country in countries:
+        rows = rank_fn(cache, country)
+        title, body = render_fn(country, rows, cache)
+        out = out_dir / f"{_slug(country['name'])}_{cache['date']}.md"
+        out.write_text(body)
+        print(f"{title}\n  {len(rows)} companies, {sum(len(r[-1]) for r in rows)} roles → {out}")
+        if args.create_issue:
+            create_issue(title, out, args.repo)
+
+
+def create_issue(title: str, body: Path, repo: str | None = None) -> None:
+    cmd = ["gh", "issue", "create", "--title", title, "--body-file", str(body)]
+    if repo:
+        cmd += ["--repo", repo]
+    subprocess.run(cmd, check=True)
+
+
+def list_countries() -> None:
+    for key, c in COUNTRIES.items():
+        print(f"{key:12} {c['location']}")
+
+
 def report(args) -> None:
     if args.list:
-        for key, c in COUNTRIES.items():
-            print(f"{key:12} {c['location']}")
-        return
+        return list_countries()
     countries = resolve_countries(args)
     cache = load_cache(Path(args.cache))
     if not cache.get("boards"):
         sys.exit(f"no scan cache at {args.cache} - run `scan` first")
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for country in countries:
-        rows = rank_boards(cache["boards"], country)
-        title, body = render_issue(country, rows, cache)
-        out = out_dir / f"{_slug(country['name'])}_{cache['date']}.md"
-        out.write_text(body)
-        print(f"{title}\n  {len(rows)} companies, {sum(len(r) for _, r in rows)} roles → {out}")
-        if args.create_issue:
-            cmd = ["gh", "issue", "create", "--title", title, "--body-file", str(out)]
-            if args.repo:
-                cmd += ["--repo", args.repo]
-            subprocess.run(cmd, check=True)
+    write_reports(args, countries, lambda c, country: rank_boards(c["boards"], country),
+                  render_issue, cache)
+
+
+def add_report_args(p: argparse.ArgumentParser, default_cache: str, default_out_dir: str) -> None:
+    """The `report` subcommand's flags (shared with scripts/ats_country_boards.py)."""
+    p.add_argument("countries", nargs="*", help=f"any of: {', '.join(COUNTRIES)}")
+    p.add_argument("--list", action="store_true", help="list the known countries")
+    p.add_argument("--cache", default=default_cache)
+    p.add_argument("--out-dir", default=default_out_dir)
+    p.add_argument("--name", help="display name of a country without a preset")
+    p.add_argument("--match", help="regex its job locations must match (with --name)")
+    p.add_argument("--reject", help="regex that vetoes a location (with --name)")
+    p.add_argument("--location", help="`location:` line for the automation input (with --name)")
+    p.add_argument("--create-issue", action="store_true", help="open the issue with `gh`")
+    p.add_argument("--repo", help="owner/name for --create-issue (default: current repo)")
 
 
 def main() -> None:
@@ -429,16 +463,7 @@ def main() -> None:
     p.set_defaults(func=lambda a: asyncio.run(scan(a)))
 
     p = sub.add_parser("report", help="write the per-country issue markdown")
-    p.add_argument("countries", nargs="*", help=f"any of: {', '.join(COUNTRIES)}")
-    p.add_argument("--list", action="store_true", help="list the known countries")
-    p.add_argument("--cache", default=DEFAULT_CACHE)
-    p.add_argument("--out-dir", default=DEFAULT_OUT_DIR)
-    p.add_argument("--name", help="display name of a country without a preset")
-    p.add_argument("--match", help="regex its job locations must match (with --name)")
-    p.add_argument("--reject", help="regex that vetoes a location (with --name)")
-    p.add_argument("--location", help="`location:` line for the automation input (with --name)")
-    p.add_argument("--create-issue", action="store_true", help="open the issue with `gh`")
-    p.add_argument("--repo", help="owner/name for --create-issue (default: current repo)")
+    add_report_args(p, DEFAULT_CACHE, DEFAULT_OUT_DIR)
     p.set_defaults(func=report)
 
     args = parser.parse_args()

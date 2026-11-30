@@ -80,3 +80,27 @@ def test_render_issue_has_input_block_and_escaped_table():
     assert "boards:   acme" in body and "location: Spain, Madrid" in body
     assert "[Engineer \\| (Platform)](https://x/1)" in body
     assert "**Only 1 companies:**" in body
+
+
+def test_compile_country_reject_is_optional():
+    match, reject = gcb.compile_country({"match": "madrid"})
+    assert match.search("MADRID, Spain") and reject is None
+    _, reject = gcb.compile_country({"match": "x", "reject": "new mexico"})
+    assert reject.search("New Mexico")
+
+
+def test_report_writes_markdown_and_issue(tmp_path, monkeypatch, capsys):
+    import json
+    cache_path = tmp_path / "gh.json"
+    cache_path.write_text(json.dumps({"date": "2026-11-15", "candidates": 3, "boards": {
+        "acme": [_job("Software Engineer", "Madrid")], "other": [_job("Sales", "Madrid")]}}))
+    cmds = []
+    monkeypatch.setattr(gcb.subprocess, "run", lambda cmd, check: cmds.append(cmd))
+    args = type("A", (), {"list": False, "name": None, "countries": ["spain"],
+                          "cache": str(cache_path), "out_dir": str(tmp_path / "out"),
+                          "create_issue": True, "repo": None})()
+    gcb.report(args)
+    out = tmp_path / "out" / "spain_2026-11-15.md"
+    assert "boards:   acme" in out.read_text()
+    assert "1 companies, 1 roles" in capsys.readouterr().out
+    assert cmds == [["gh", "issue", "create", "--title", cmds[0][4], "--body-file", str(out)]]
