@@ -804,6 +804,15 @@ def answer_question(q: Question, profile: dict,
     ans = rule_answer(label, profile)
     if ans == "__skip__":
         return None  # must not be guessed — neither by rules nor the LLM
+    if kind == "multiselect" and isinstance(ans, str) and re.search(r"[,;]", ans) \
+            and match_option(options, ans) is None:
+        # "Java Advanced, Python Advanced" (an Extra Answer) picks every option it
+        # names, not just one; an option that itself has a comma is matched whole above.
+        picks = list(dict.fromkeys(
+            p for p in (to_option(part.strip(), options, label)
+                        for part in re.split(r"[,;]", ans) if part.strip()) if p))
+        if picks:
+            return ans_dict(picks)
     if kind == "multiselect" and isinstance(ans, list):
         picks = to_options(ans, options, label)
         return ans_dict(picks) if picks else None
