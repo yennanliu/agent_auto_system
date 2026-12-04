@@ -28,6 +28,7 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "pypdf>=6.0",
     "alembic>=1.13.0",
+    "jsonschema>=4.20",
 ]
 
 [dependency-groups]

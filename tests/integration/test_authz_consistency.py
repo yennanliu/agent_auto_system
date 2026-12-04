@@ -25,6 +25,7 @@ ID_ROUTES = [
     ("DELETE", "/api/runs/{run_id}"),
     ("POST", "/api/runs/{run_id}/cancel"),
     ("GET", "/api/runs/{run_id}/steps"),
+    ("GET", "/api/runs/{run_id}/summary"),
     ("GET", "/api/runs/{run_id}/stream"),
     ("GET", "/api/runs/{run_id}/report.pdf"),
     ("GET", "/api/runs/{run_id}/leads.csv"),
