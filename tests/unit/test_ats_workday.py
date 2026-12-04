@@ -754,3 +754,9 @@ def test_a_required_data_is_correct_confirmation_is_ticked():
     f = _f(lbl, kind="checkbox", options=[""])
     assert wd.plan_field(f, PROFILE) == {"action": "tick", "value": "checked"}
     assert wd.plan_field({**f, "required": False}, PROFILE) is None
+
+
+def test_undisclosed_is_the_decline_option():
+    """G-Research, live 2026-12-04: gender identity offers "Undisclosed"."""
+    from src.automation.tools.ats_common import decline_option
+    assert decline_option(["Female", "Male", "Non-Binary", "Undisclosed"]) == "Undisclosed"
