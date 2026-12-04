@@ -199,6 +199,25 @@ def get_run(
     return run
 
 
+@router.get("/runs/{run_id}/summary")
+def get_run_summary(
+    run_id: int,
+    log_tail: int = Query(20, ge=0, le=100),
+    items: int = Query(10, ge=0, le=50),
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    """A bounded (< 8 KB) view of a run for API / MCP callers: status, quality
+    signals, cost, a log tail and a trimmed result. See src/run_summary.py."""
+    from src.run_summary import summarize
+
+    run = session.get(Run, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    _assert_run_visible(run, user)
+    return summarize(run, session.get(Job, run.job_id), log_tail=log_tail, items=items)
+
+
 @router.get("/runs/{run_id}/report.pdf")
 def get_run_report(
     run_id: int,
