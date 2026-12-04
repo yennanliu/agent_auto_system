@@ -1034,6 +1034,8 @@ def get_automation_schema(job_type: str, user: User = Depends(require_user)):
         "desc": entry.get("desc", ""),
         "browser": bool(entry.get("browser")),
         "custom_ui": bool(entry.get("custom_ui")),
+        "side_effects": entry.get("side_effects", "none"),
+        "safe_overrides": entry.get("safe_overrides"),
         "schema": payload_schema(job_type),
         "rubric": rubric,
         "steps": [label for label, _trigger in entry.get("steps") or []],

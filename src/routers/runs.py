@@ -39,6 +39,24 @@ async def trigger_run(
 
     payload = json.loads(job.payload)
     token = request_token(request)
+    if token is not None:
+        # The job may have been created in the UI with real-submit settings: the
+        # token path re-checks here, at the point of no return.
+        from src import rate_limit
+        from src.side_effects import decide
+
+        decision = decide(job.job_type, payload)
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=403, detail={"code": decision.code, "message": decision.reason}
+            )
+        retry_after = rate_limit.check(token.id)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limited: too many runs for this API token; retry in {int(retry_after)} s",
+                headers={"Retry-After": str(int(retry_after))},
+            )
     run_id = launch_run(
         job_id, job.job_type, payload, user_id=user.id,
         trigger="api" if token else "manual",
