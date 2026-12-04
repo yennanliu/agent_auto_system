@@ -542,8 +542,42 @@ def test_a_source_prompt_is_answered_like_a_listbox():
     p = with_job_location(PROFILE, None, "amat", aliases=("Applied Materials",))
     f = {**_f("How Did You Hear About Us?", kind="selectinput", options=items)}
     assert wd.plan_field(f, p) == {"action": "pick", "value": "Applied Materials Corporate Website"}
-    # A search-as-you-type prompt with no items (skills) is left alone.
+    # A skills prompt with no programming languages on the profile is left alone.
     assert wd.plan_field(_f("Type to Add Skills", kind="selectinput", required=False), p) is None
+
+
+def test_skills_prompt_searches_programming_languages_and_keeps_a_chosen_one():
+    """LBG / Renishaw / NewDay, live 2026-12-04: a required "Type to Add Skills"
+    shows "No Items." until something is typed."""
+    p = build_profile(first_name="A", last_name="B", email="a@b.c",
+                      programming_languages="Python, Java, JavaScript, Go")
+    f = _f("Type to Add Skills", kind="selectinput")
+    assert wd.experience_plan(f, p) == {"action": "search", "value": "Python",
+                                        "terms": ["Python", "Java", "JavaScript"]}
+    assert wd.experience_plan({**f, "value": "Python"}, p) == {"action": "keep", "value": "Python"}
+    # No programming languages on the run form: nothing is invented.
+    assert wd.experience_plan(f, build_profile(first_name="A", last_name="B", email="a@b.c")) is None
+
+
+def test_search_hit_exact_first_loose_only_for_a_leading_name():
+    texts = ["Applied Physics", "Physics", "Python (Programming Language)", "Jython", "Java, J2EE"]
+    assert wd.search_hit(texts, "physics") == 1
+    assert wd.search_hit(texts, "Python") is None                     # exact only by default
+    assert wd.search_hit(texts, "Python", loose=True) == 2
+    assert wd.search_hit(texts, "Java", loose=True) == 4
+    assert wd.search_hit(["JavaScript"], "Java", loose=True) is None   # another language
+    assert wd.search_hit(texts, "", loose=True) is None
+
+
+def test_source_search_terms_put_the_users_own_answer_first():
+    """G-Research / RELX, live 2026-12-04: the first page of "How Did You Hear
+    About Us?" was Glassdoor, Hired.com, Indeed, Kaggle…"""
+    p = build_profile(first_name="A", last_name="B", email="a@b.c",
+                      extra_answers="how did you hear: LinkedIn\nhear about: LinkedIn")
+    assert wd.source_search_terms("How Did You Hear About Us?", p) == [
+        "LinkedIn", "Website", "Career", "Job Board", "Other"]
+    plain = build_profile(first_name="A", last_name="B", email="a@b.c")
+    assert wd.source_search_terms("How Did You Hear About Us?", plain)[0] == "Website"
 
 
 def test_a_choose_all_checkbox_group_ticks_only_the_named_boxes():
@@ -688,3 +722,35 @@ def test_a_job_link_falls_back_to_the_requisition_id_without_its_suffix():
     jobs = wd.WorkdayAdapter(sleep=lambda _s: None).discover(c, ref)
     assert c.terms == ["R1004419-1", "R1004419"]
     assert [j["job_id"] for j in jobs] == ["Full-Stack-Engineer-4_R1004419-1"]
+
+
+def test_phone_device_type_default_also_answers_a_prompt():
+    """G-Research guest form, live 2026-12-04: Phone Device Type is a selectinput."""
+    f = _f("Phone Device Type", kind="selectinput", options=["Home", "Mobile", "Work"])
+    assert wd.plan_field(f, PROFILE) == {"action": "pick", "value": "Mobile"}
+
+
+def test_g_research_education_questions_come_from_the_profile():
+    """G-Research, live 2026-12-04: three education questions on its own step."""
+    from src.automation.tools.ats_common import rule_answer
+    p = build_profile(first_name="A", last_name="B", email="a@b.c", school="NTU",
+                      degree="Master's Degree", discipline="Physics", school_years="2011-2013")
+    assert rule_answer("What year did you graduate your highest form of study?", p) == "2013"
+    assert rule_answer("Which subject did you study in your highest form of study?", p) == "Physics"
+    assert rule_answer("What was your highest level of study?", p) == "Master's Degree"
+    f = _f("What was your highest level of study?", options=["PhD", "Masters", "Bachelors", "High School"])
+    assert wd.plan_field(f, p) == {"action": "pick", "value": "Masters"}
+    # Nothing on the profile: no answer is invented.
+    bare = build_profile(first_name="A", last_name="B", email="a@b.c")
+    assert rule_answer("What year did you graduate your highest form of study?", bare) is None
+    p2 = build_profile(first_name="A", last_name="B", email="a@b.c", current_company="Self-employed")
+    assert rule_answer("Which company do you currently work at?", p2) == "Self-employed"
+
+
+def test_a_required_data_is_correct_confirmation_is_ticked():
+    """G-Research, live 2026-12-04: "I confirm the data above is correct (incl all
+    passports held) and accept…" is a required acknowledgement box."""
+    lbl = "I confirm the data above is correct (incl all passports held) and accept the privacy notice"
+    f = _f(lbl, kind="checkbox", options=[""])
+    assert wd.plan_field(f, PROFILE) == {"action": "tick", "value": "checked"}
+    assert wd.plan_field({**f, "required": False}, PROFILE) is None

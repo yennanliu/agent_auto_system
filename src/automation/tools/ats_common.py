@@ -408,7 +408,8 @@ def _profile_answer(label: str, profile: dict):
         return yes_no(countries_in(lbl) <= here)
     # Not inside a sponsorship NOTE ("…work visas specific to their current
     # employer…", Intel): that question is a yes/no, not "who employs you".
-    if re.search(r"(currently|last) employed|current (employer|company)|where (do|did) you (currently )?work", lbl) \
+    if re.search(r"(currently|last) employed|current (employer|company)|where (do|did) you (currently )?work|"
+                 r"(which|what) company do you (currently )?work (at|for)", lbl) \
             and not re.search(r"sponsor|visa", lbl):
         return (profile.get("employment") or {}).get("company") or None
     return None
@@ -620,8 +621,18 @@ def rule_answer(label: str, profile: dict):
     if re.search(r"(which|what) (university|college|school)|name of (the |your )?(university|college|school)|"
                  r"(university|college|school) (did|do) you (attend|graduate)", lbl):
         return (profile.get("education") or {}).get("school") or None
-    if re.search(r"(highest|what) (level of )?(degree|education)", lbl):
-        return (profile.get("education") or {}).get("degree") or None
+    # G-Research, live 2026-12-04: "What year did you graduate your highest
+    # form of study?" / "Which subject did you study in your highest form of
+    # study?" / "What was your highest level of study?" — year and subject
+    # first, since both also name the "highest form of study".
+    edu = profile.get("education") or {}
+    if re.search(r"(what|which) year did you graduate|graduation year|year of (your )?graduation", lbl):
+        return edu.get("end_year") or None
+    if re.search(r"(which|what) (subject|field|discipline|major) did you study|"
+                 r"\b(your|what|which) (major|field of study|area of study)\b", lbl):
+        return edu.get("discipline") or None
+    if re.search(r"(highest|what) (level of )?(degree|education)|highest (level|form) of (study|education)", lbl):
+        return edu.get("degree") or None
     # "Do you have seven (7) / 5+ / at least 3 years of …?" is a yes/no about
     # the candidate's experience: compare with the profile's years, truthfully.
     # The profile knows total years only: for a skill ("…with C#", "…used
@@ -810,6 +821,10 @@ def answer_question(q: Question, profile: dict,
     if kind in ("select", "multiselect"):
         pick = source_option(options, profile) if ans == "__source__" else None
         pick = pick or (to_option(ans, options, label) if ans else None)
+        if pick is None and isinstance(ans, str) and degree_level(ans):
+            # The profile's degree onto the list's wording ("Master's Degree" →
+            # "Masters"), only when exactly one option is at that level.
+            pick = degree_option(options, ans)
         if pick is None and ans and profile.get("extra_answers"):
             # An extra answer is a keyword match, so one written for
             # another question ("currently reside: Taiwan") can catch

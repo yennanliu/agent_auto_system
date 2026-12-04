@@ -455,8 +455,33 @@ MAX_STEPS = 9
 # Workday's own My Information fields the shared rules don't cover.
 SYSTEM_DEFAULTS = ((r"phone device type", "Mobile"),)
 _TICK_RE = re.compile(r"agree|acknowledge|certify|terms|consent|i have read|read and understand|"
-                      r"confirm (the|this) statement", re.I)  # Adobe: its Terms & Conditions box
+                      r"confirm (the|this) statement|i confirm (that )?the (data|information)", re.I)  # Adobe: its Terms & Conditions box
 _PLACEHOLDER = ("", "select one")
+
+
+_SKILLS_RE = re.compile(r"\bskills?\b", re.I)
+
+
+def search_hit(texts: list[str], term: str, loose: bool = False) -> int | None:
+    """Index of the search result that IS ``term`` ("Physics", never "Applied
+    Physics"). ``loose`` also takes an item naming it first ("Python
+    (Programming Language)"), for skills."""
+    want = term.strip().casefold()
+    hit = next((i for i, t in enumerate(texts) if t.strip().casefold() == want), None)
+    if hit is None and loose and want:
+        hit = next((i for i, t in enumerate(texts)
+                    if re.match(rf"{re.escape(want)}(\s*[(\-,:]|$)", t.strip().casefold())), None)
+    return hit
+
+
+def source_search_terms(label: str, profile: dict) -> list[str]:
+    """What to type into a long "How did you hear?" prompt whose first page
+    has no fitting item: the user's own answer for it (extra answers / saved
+    defaults), then the usual source order (company site, job board, other)."""
+    lbl = label.lower()
+    own = [a for kw, a in profile.get("extra_answers") or [] if kw.lower() in lbl]
+    terms = own + ["Website", "Career", "LinkedIn", "Job Board", "Other"]
+    return list(dict.fromkeys(t.strip() for t in terms if t and t.strip()))
 
 
 def experience_plan(f: dict, profile: dict) -> dict | None | bool:
@@ -495,6 +520,14 @@ def experience_plan(f: dict, profile: dict) -> dict | None | bool:
         year = rule_answer(key, {"extra_answers": profile.get("extra_answers") or []})
         return {"action": "date", "value": str(year)} \
             if isinstance(year, str) and re.fullmatch(r"(19|20)\d\d", year.strip()) else None
+    if kind == "selectinput" and _SKILLS_RE.search(f["label"]):
+        # "Type to Add Skills": a search-as-you-type prompt with no items until
+        # something is typed. Search the profile's programming languages (true
+        # facts from the run form); an already-chosen skill is kept.
+        if f.get("value"):
+            return {"action": "keep", "value": f["value"]}
+        progs = split_list(profile.get("programming_languages") or "")
+        return {"action": "search", "value": progs[0], "terms": progs[:3]} if progs else None
     if fid == "formField-fieldOfStudy":
         # A long searchable list: search the profile's discipline, pick only an exact item.
         return {"action": "search", "value": edu["discipline"]} if edu.get("discipline") else None
@@ -528,7 +561,8 @@ def plan_field(f: dict, profile: dict, answer_fn=None) -> dict | None:
     if section is not False:
         return section
     for pat, default in SYSTEM_DEFAULTS:
-        if re.search(pat, label, re.I) and kind in ("listbox", "radio"):
+        # G-Research's guest form makes Phone Device Type a prompt (selectinput).
+        if re.search(pat, label, re.I) and kind in ("listbox", "radio", "selectinput") and options:
             pick = match_option(options, default)
             return {"action": "pick", "value": pick} if pick else None
     if kind in ("listbox", "radio", "selectinput"):
@@ -945,7 +979,13 @@ class Wizard:
             return plan
         if f["kind"] == "selectinput":
             search = experience_plan(f, profile)
+            if search and search["action"] == "keep":
+                return search
             if search and search["action"] == "search":
+                if "terms" in search:  # skills: one is enough, add each that is found
+                    got = [hit for term in search["terms"]
+                           if (hit := self._search_prompt(box, f, term, loose=True))]
+                    return {"action": "pick", "value": ", ".join(g["value"] for g in got)} if got else None
                 return self._search_prompt(box, f, search["value"])
             return self._prompt(box, f, profile, answer_fn)
         plan = plan_field(f, profile, answer_fn)
@@ -1018,8 +1058,64 @@ class Wizard:
             if chip.count():
                 p.keyboard.press("Escape")
                 return {"action": "pick", "value": " > ".join(picked)}
+        if rule_answer(f["label"], {**profile, "extra_answers": []}) == "__source__":
+            # (Asked without extra answers: "how did you hear: LinkedIn" would
+            # answer the label itself and hide that it IS the source question.)
+            # Nothing landed: the fitting item is further down, or inside another
+            # category than the one picked (G-Research: "Third-party boards" held
+            # only Glassdoor / Hired.com / Indeed / Kaggle). Search instead.
+            p.keyboard.press("Escape")
+            p.wait_for_timeout(400)
+            inp.click()
+            p.wait_for_timeout(800)
+            found = self._search_source(box, inp, f, profile, answer_fn)
+            if found:
+                return found
         self.log(f"'{f['label'][:40]}': picked {' > '.join(picked) or 'nothing'}, but no selection showed")
         p.keyboard.press("Escape")
+        return None
+
+    def _close_menu(self, inp) -> None:
+        """Close a searched prompt for good. Its result list otherwise stays in
+        the page, and the next listbox without ``aria-controls`` (G-Research's
+        Phone Device Type) reads those items as its own options."""
+        p = self.page
+        for _ in range(3):
+            p.keyboard.press("Escape")
+            if self._wait(lambda: not self._prompt_options()[0]
+                          and not p.locator("[role='listbox'] >> visible=true").count(), 2):
+                return
+            inp.evaluate("el => el.blur()")
+        p.wait_for_timeout(300)
+
+    def _search_source(self, box, inp, f: dict, profile: dict, answer_fn) -> dict | None:
+        """A long "How did you hear?" list (G-Research, RELX: Glassdoor, Hired,
+        Indeed, … with the fitting item far below): type each likely source and
+        pick among the matches with the same rules as a short list."""
+        p = self.page
+        chip = box.locator("[data-automation-id=selectedItem]")
+        for term in source_search_terms(f["label"], profile):
+            inp.fill("")
+            inp.press_sequentially(term, delay=60)
+            p.keyboard.press("Enter")
+            p.wait_for_timeout(1500)
+            texts, items = self._prompt_options()
+            if not texts:
+                self.log(f"'{f['label'][:40]}': searched {term!r}, no items")
+                continue
+            plan = plan_field({**f, "kind": "selectinput", "options": texts}, profile, answer_fn)
+            if not plan or plan["value"] not in texts:
+                self.log(f"'{f['label'][:40]}': searched {term!r}, nothing fitting among {texts[:8]}")
+                continue
+            items.nth(texts.index(plan["value"])).click()
+            if self._wait(lambda: chip.count(), 6):
+                self._close_menu(inp)
+                self.log(f"'{f['label'][:40]}': searched {term!r} → {plan['value']}")
+                return {"action": "pick", "value": plan["value"]}
+            p.keyboard.press("Escape")  # a category opened instead: not this one
+            p.wait_for_timeout(400)
+            inp.click()
+            p.wait_for_timeout(800)
         return None
 
     def _find_company_source(self, box, inp, profile: dict) -> dict | None:
@@ -1072,25 +1168,27 @@ class Wizard:
         self._wait(lambda: self._prompt_options()[0] == top, 6)
         return None
 
-    def _search_prompt(self, box, f: dict, term: str) -> dict | None:
+    def _search_prompt(self, box, f: dict, term: str, loose: bool = False) -> dict | None:
         """A searchable prompt (Field of Study): type the term, pick the item
-        that IS it ("Physics", never "Applied Physics")."""
+        that IS it ("Physics", never "Applied Physics"); ``loose`` (skills)
+        also takes "Python (Programming Language)"."""
         p = self.page
         inp = box.locator("input[data-uxi-widget-type=selectinput]").first
         inp.click()
         p.wait_for_timeout(1200)  # the menu opens first; typing before it is lost
+        inp.fill("")  # an earlier search's text stays in the box (skills: one term after another)
         inp.press_sequentially(term, delay=60)
         p.keyboard.press("Enter")
-        self._wait(lambda: any(t.casefold() == term.casefold() for t in self._prompt_options()[0]), 6)
+        self._wait(lambda: search_hit(self._prompt_options()[0], term, loose) is not None, 6)
         texts, items = self._prompt_options()
-        hit = next((i for i, t in enumerate(texts) if t.casefold() == term.casefold()), None)
+        hit = search_hit(texts, term, loose)
         if hit is None:
             self.log(f"'{f['label'][:40]}': no item named {term!r} among {texts[:8]}")
             p.keyboard.press("Escape")
             return None
         items.nth(hit).click()
         p.wait_for_timeout(800)
-        p.keyboard.press("Escape")
+        self._close_menu(inp)
         return {"action": "pick", "value": texts[hit]}
 
     def answer_step(self, profile: dict, answer_fn=None) -> tuple[list[dict], list[str]]:
