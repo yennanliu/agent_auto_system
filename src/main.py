@@ -23,6 +23,7 @@ from src.routers import (
     runs,
     sessions,
     system,
+    tokens,
     uploads,
 )
 
@@ -129,6 +130,7 @@ app.include_router(system.router, prefix="/api", dependencies=_gated)
 app.include_router(sessions.router, prefix="/api", dependencies=_gated)
 app.include_router(uploads.router, prefix="/api", dependencies=_gated)
 app.include_router(cover_letters.router, prefix="/api", dependencies=_gated)
+app.include_router(tokens.router, prefix="/api", dependencies=_gated)
 
 # The UI is a set of native ES modules (ui/js/*.js, no build step). Browsers refuse a
 # module script that isn't served with a JavaScript MIME type, and some hosts (notably

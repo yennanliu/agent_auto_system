@@ -1,12 +1,12 @@
 import json
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from src.auth import assert_can_run, require_user
+from src.auth import assert_can_run, request_token, require_user
 from src.auth import assert_job_visible as _assert_job_visible
 from src.auth import assert_run_visible as _assert_run_visible
 from src.automation.cron_utils import is_valid_cron, next_fire, normalize_cron
@@ -44,24 +44,65 @@ def _validated_schedule(schedule: str | None) -> str | None:
     return normalize_cron(schedule)
 
 
+def _refuse_token_schedule(request: Request) -> None:
+    """Schedules are UI-only: a wrong schedule repeats a side effect every day."""
+    if request_token(request) is not None:
+        raise HTTPException(
+            status_code=403, detail="Schedules cannot be set with an API token; use the web UI"
+        )
+
+
+def _matching_api_job(session: Session, user: User, data: JobCreate) -> Job | None:
+    """An API job of this user with the same type and payload, to reuse instead of
+    piling up one-off rows (doc/mcp-server-design.md §4.7)."""
+    candidates = session.exec(
+        select(Job).where(
+            Job.created_by == user.id,
+            Job.source == "api",
+            Job.job_type == data.job_type,
+            Job.schedule.is_(None),
+        ).order_by(Job.id.desc())
+    ).all()
+    for job in candidates:
+        try:
+            if json.loads(job.payload) == data.payload:
+                return job
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
 @router.get("/jobs")
 def list_jobs(
+    include_api: bool = False,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
     stmt = select(Job).order_by(Job.created_at.desc())
     if not user.is_admin:
         stmt = stmt.where(Job.created_by == user.id)  # users see only their own jobs
+    if not include_api:
+        stmt = stmt.where(Job.source != "api")  # API (MCP) one-offs are hidden by default
     return session.exec(stmt).all()
 
 
 @router.post("/jobs", status_code=201)
 def create_job(
     data: JobCreate,
+    request: Request,
+    response: Response,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
     assert_can_run(user, data.job_type)
+    token = request_token(request)
+    if token is not None:
+        if data.schedule:
+            _refuse_token_schedule(request)
+        existing = _matching_api_job(session, user, data)
+        if existing is not None:
+            response.status_code = 200  # reused, not created
+            return existing
     schedule = _validated_schedule(data.schedule)
     job = Job(
         name=data.name,
@@ -69,6 +110,7 @@ def create_job(
         payload=json.dumps(data.payload),
         schedule=schedule,
         created_by=user.id,
+        source="api" if token is not None else "ui",
     )
     session.add(job)
     session.commit()
@@ -93,6 +135,7 @@ def get_job(
 def update_job(
     job_id: int,
     data: JobUpdate,
+    request: Request,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
@@ -105,6 +148,7 @@ def update_job(
     if "name" in fields and data.name is not None:
         job.name = data.name
     if "schedule" in fields:
+        _refuse_token_schedule(request)
         job.schedule = _validated_schedule(data.schedule)
     session.add(job)
     session.commit()

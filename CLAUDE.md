@@ -25,6 +25,7 @@ uv run python scripts/ats_live_smoke.py              # live DRY-RUN of the ATS a
 uv run python scripts/shopee_login.py                # persist a Shopee session (once)
 uv run python scripts/tasker_login.py                # persist a tasker.com.tw session (once)
 uv run python scripts/seek_login.py --site au        # persist a Seek (au/nz) or JobStreet (sg/my/ph/id) session for seek_apply
+uv run python scripts/create_api_token.py --user <name> --name <label>  # personal API token (Bearer aas_…), printed once; scopes read,run
 
 uv run python scripts/greenhouse_country_boards.py scan            # cache live Greenhouse boards (~25 min, throttled)
 uv run python scripts/greenhouse_country_boards.py report spain    # per-country board list for greenhouse_apply
