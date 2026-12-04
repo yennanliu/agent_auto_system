@@ -1,6 +1,7 @@
 # MCP Server for Agent Auto System — Feasibility Study
 
 > **Status:** Evaluated — **decision: Option A** (thin MCP server over the REST API) · **Date:** 2026-11-28
+> **Revised 2026-12-04:** the MVP is now **read + dry-run only** (~5–6 days, 4 PRs); confirmed real submits are Phase 2. See the implementation plan.
 > **Next:** [system design](mcp-server-design.md) · [implementation plan](mcp-server-implementation.md) — these supersede the tool list, scopes and estimates sketched below.
 > **中文版:** [mcp-server-feasibility.zh-TW.md](mcp-server-feasibility.zh-TW.md)
 
@@ -14,7 +15,7 @@
 | **Effort (MVP)** | **~6–9 engineer-days** for a thin MCP server + API tokens + side-effect guard + tests. **~3–5 more days** to give every bespoke (`custom_ui=True`) automation a strict input schema. |
 | **Recommended shape** | A **thin, coarse-grained MCP server** that exposes *automations and runs*, never the internal crews/tools. It calls the existing REST API (or the same functions), so every MCP-triggered run goes through the **exact same** launcher → concurrency gates → executor → validator → evaluator path as a UI click. |
 | **Main risk** | An LLM can now trigger **outward side effects** (job applications, emails) by itself. Needs a hard "dry-run by default + explicit confirm" rule enforced **server-side**, not in the prompt. |
-| **Verdict** | **Go**, phased: read-only + dry-run tools first, side-effecting runs behind an explicit confirmation step. |
+| **Verdict** | **Go**, phased: read-only + dry-run tools first (MVP, ~5–6 days); side-effecting runs over the API only later, behind an explicit confirmation step, if the need shows up. Until then a real submit is a UI action. |
 
 ---
 
@@ -168,7 +169,7 @@ llm   > 7 jobs would be applied to; 3 skipped because a required answer was unkn
 | Run floods / runaway loops | Existing per-type queue + global class ceiling still apply. Add a per-token rate limit (e.g. N triggers / hour) and a max `limit`/`max_*` cap via the schema's `max`. |
 | LLM trusts a bad result | Tool replies always carry `validation_passed`, `validation_reason`, `eval_score`, `eval_confidence`, `fallback_used`; the tool description tells the model to treat `validation_passed=false` as a failure. |
 | Eval independence | Unchanged — the evaluator still runs inside the executor with its own judge-selection order. The MCP client's model is never the judge. |
-| Observability | Runs are tagged `trigger="mcp"` (the `launch_run` arg already exists) and show up in UI history, Overview grid, Analytics and Langfuse like any other run. |
+| Observability | Runs are tagged `trigger="api"` (the `launch_run` arg already exists; it is now also stored on the `Run` row) and show up in UI history, Overview grid, Analytics and Langfuse like any other run. |
 | Result size blows the context window | `get_run` returns a summary + counts + top-N items; full data via resources / CSV. |
 
 ---
@@ -176,7 +177,7 @@ llm   > 7 jobs would be applied to; 3 skipped because a required answer was unkn
 ## 7. Safety: Outward Side Effects
 
 Several automations act on the real world: `linkedin_apply`, `tw104_apply`,
-`greenhouse_apply`, `ats_apply`, `tasker_apply`, `freelancer_bids` (with `submit_bids`), `email_sender`,
+`greenhouse_apply`, `ats_apply`, `seek_apply`, `tasker_apply`, `freelancer_bids` (with `submit_bids`), `email_sender`,
 `google_form_fill`. A prompt-injected web page or an over-eager model could trigger them.
 
 Proposed rules, **enforced in Python, not in prompts**:
@@ -256,8 +257,8 @@ Proposed rules, **enforced in Python, not in prompts**:
 | Phase | Scope | Exit criteria |
 |---|---|---|
 | **0 — Foundations** | API tokens with scopes; server-side payload validation; `side_effects` on spec | REST callable with `Bearer`; invalid payload → 422; registry test green |
-| **1 — Read-only + dry-run MCP** | Option A server; all read tools; `run_automation`/`run_job` allowed only for `side_effects="none"` or `dry_run=true` | From Claude Code: list → describe → dry-run → wait → read validated result |
-| **2 — Confirmed side effects** | `confirmation_token` flow; `run:external` scope; audit log of MCP-triggered submits | A real apply requires a prior dry run + explicit user approval |
+| **1 — Read-only + dry-run MCP (= MVP, PR 1–4)** | Option A server; all read tools; `run_automation`/`run_job` allowed only for `side_effects="none"` or `dry_run=true`; real submits stay in the UI | From Claude Code: list → describe → dry-run → wait → read validated result |
+| **2 — Confirmed side effects (deferred)** | `confirmation_token` flow; `run:external` scope; real run bound to the dry run's targets; audit log of MCP-triggered submits | A real apply requires a prior dry run + explicit user approval, and only touches the jobs the dry run showed |
 | **3 — Coverage & polish** | Schemas for all `custom_ui` types; resources; result trimming tuned | Every enabled automation has a strict schema |
 | **4 — (Optional) Remote** | Option B Streamable HTTP + OAuth + rate limit | Only if hosted multi-user MCP is required |
 

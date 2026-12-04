@@ -1,6 +1,7 @@
 # Agent Auto System 的 MCP Server — 可行性評估
 
 > **狀態：** 已評估 — **決定採用選項 A**（架在 REST API 之上的薄層 MCP server）· **日期：** 2026-11-28
+> **2026-12-04 修訂：** MVP 改為**只讀 + dry-run**（約 5–6 天、4 個 PR）；經確認的真實送出移到 Phase 2。詳見實作計畫。
 > **下一步：** [系統設計](mcp-server-design.zh-TW.md) · [實作計畫](mcp-server-implementation.zh-TW.md)，以上兩份文件取代本文中工具清單、scope 與工作量的初步規劃。
 > **English version:** [mcp-server-feasibility.md](mcp-server-feasibility.md)
 
@@ -14,7 +15,7 @@
 | **工作量（MVP）** | **約 6–9 人天**：薄層 MCP server + API token + 副作用防護 + 測試。若要讓所有客製表單（`custom_ui=True`）的自動化都有嚴格輸入 schema，**另需約 3–5 天**。 |
 | **建議做法** | **薄層、粗粒度的 MCP server**：只暴露「自動化」與「run」，**絕不**暴露內部的 crew / tool。它呼叫既有 REST API（或同一組函式），讓每個由 MCP 觸發的 run 都走與 UI 點擊**完全相同**的路徑：launcher → 併發閘門 → executor → validator → evaluator。 |
 | **主要風險** | LLM 可以自行觸發**對外副作用**（投遞履歷、寄信）。必須在**伺服器端**強制「預設 dry-run + 明確確認」，不能只靠 prompt。 |
-| **結論** | **建議執行**，分階段：先做唯讀 + dry-run 工具，有副作用的 run 放在明確確認步驟之後。 |
+| **結論** | **建議執行**，分階段：先做唯讀 + dry-run 工具（MVP，約 5–6 天）；透過 API 執行有副作用的 run 要等之後確實有需要時才做，並放在明確確認步驟之後。在那之前，真實送出是 UI 操作。 |
 
 ---
 
@@ -160,14 +161,14 @@ llm   > 有 7 個職缺可投遞；3 個因必填題目無法確定答案而跳�
 | 大量觸發 / 失控迴圈 | 既有 per-type 佇列 + 全域類別上限照樣生效。另加每個 token 的速率限制（例如每小時 N 次），並透過 schema 的 `max` 限制 `limit` / `max_*`。 |
 | LLM 相信了壞結果 | 工具回應一律附上 `validation_passed`、`validation_reason`、`eval_score`、`eval_confidence`、`fallback_used`；工具描述明確要求模型把 `validation_passed=false` 視為失敗。 |
 | 評審獨立性 | 不變——evaluator 仍在 executor 內、依原本的評審模型選擇順序執行。MCP 客戶端的模型永遠不是評審。 |
-| 可觀測性 | run 標記 `trigger="mcp"`（`launch_run` 已有此參數），會像其他 run 一樣出現在 UI 歷史、Overview 格狀圖、Analytics 與 Langfuse。 |
+| 可觀測性 | run 標記 `trigger="api"`（`launch_run` 已有此參數；現在也會存進 `Run` row），會像其他 run 一樣出現在 UI 歷史、Overview 格狀圖、Analytics 與 Langfuse。 |
 | 結果太大塞爆 context | `get_run` 回傳摘要 + 數量 + 前 N 筆；完整資料走 resources / CSV。 |
 
 ---
 
 ## 7. 安全：對外副作用
 
-部分自動化會影響真實世界：`linkedin_apply`、`tw104_apply`、`greenhouse_apply`、`ats_apply`、
+部分自動化會影響真實世界：`linkedin_apply`、`tw104_apply`、`greenhouse_apply`、`ats_apply`、`seek_apply`、
 `tasker_apply`、`freelancer_bids`（開啟 `submit_bids` 時）、`email_sender`、`google_form_fill`。
 被 prompt injection 污染的網頁或過度積極的模型都可能觸發它們。
 
@@ -231,8 +232,8 @@ llm   > 有 7 個職缺可投遞；3 個因必填題目無法確定答案而跳�
 | 階段 | 範圍 | 完成條件 |
 |---|---|---|
 | **0 — 基礎** | 含 scope 的 API token；伺服器端 payload 驗證；spec 加上 `side_effects` | REST 可用 `Bearer` 呼叫；無效 payload → 422；registry 測試通過 |
-| **1 — 唯讀 + dry-run MCP** | 選項 A server；所有唯讀工具；`run_automation` / `run_job` 只允許 `side_effects="none"` 或 `dry_run=true` | 在 Claude Code 中：list → describe → dry-run → wait → 讀取已驗證的結果 |
-| **2 — 經確認的副作用** | `confirmation_token` 流程；`run:external` scope；MCP 觸發送出的稽核紀錄 | 真正投遞必須先有 dry run + 使用者明確核准 |
+| **1 — 唯讀 + dry-run MCP（= MVP，PR 1–4）** | 選項 A server；所有唯讀工具；`run_automation` / `run_job` 只允許 `side_effects="none"` 或 `dry_run=true`；真實送出留在 UI | 在 Claude Code 中：list → describe → dry-run → wait → 讀取已驗證的結果 |
+| **2 — 經確認的副作用（延後）** | `confirmation_token` 流程；`run:external` scope；真實 run 綁定 dry run 的目標；MCP 觸發送出的稽核紀錄 | 真正投遞必須先有 dry run + 使用者明確核准，而且只處理 dry run 顯示過的職缺 |
 | **3 — 覆蓋與打磨** | 所有 `custom_ui` 類型的 schema；resources；調整結果裁切 | 每個啟用的自動化都有嚴格 schema |
 | **4 —（選用）遠端** | 選項 B Streamable HTTP + OAuth + 速率限制 | 僅在需要託管多使用者 MCP 時 |
 
