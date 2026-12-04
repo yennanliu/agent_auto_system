@@ -39,7 +39,11 @@ def repeat_safe(step_type: str) -> bool:
     Only side-effect-free job types qualify; a nested pipeline never does (its
     own steps' markers are not tracked here).
     """
-    return step_type != "pipeline" and spec.is_resumable(step_type)
+    return (
+        step_type != "pipeline"
+        and not spec.has_side_effects(step_type)
+        and spec.is_resumable(step_type)
+    )
 
 
 def _interpolate(payload: dict, results: list) -> dict:

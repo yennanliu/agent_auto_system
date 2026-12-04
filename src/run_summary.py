@@ -129,6 +129,9 @@ def summarize(run: Run, job: Job | None, *, log_tail: int = 20, items: int = 10)
     s = spec.REGISTRY.get(job_type)
     summary_lists = s.summary_lists if s else ()
     raw = _parse(run.result, None)
+    from src.side_effects import is_safe_mode
+
+    safe_mode = is_safe_mode(job_type, _parse(job.payload, {}) if job else {})
     logs = _parse(run.log, [])
     logs = logs if isinstance(logs, list) else []
 
@@ -167,6 +170,7 @@ def summarize(run: Run, job: Job | None, *, log_tail: int = 20, items: int = 10)
                 "tokens_in": run.tokens_in or 0,
                 "tokens_out": run.tokens_out or 0,
             },
+            "safe_mode": safe_mode,
             "log_tail": tail,
             "result": result,
             "links": {

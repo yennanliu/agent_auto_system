@@ -128,6 +128,13 @@ class AutomationSpec:
     # whose items matter most, in order. Items come from these first; a list named
     # "skipped" is reduced to title + reason. () = the largest list (generic).
     summary_lists: tuple[str, ...] = ()
+    # Outward side effects (doc/mcp-server-design.md §4.3). "external" = the run can
+    # act on the world (submit an application, place a bid, send an email, submit a
+    # form). API-token requests for an external type must carry every
+    # `safe_overrides` value explicitly (a dry run); None = no safe mode, so the type
+    # is UI-only for tokens. Enforced in src/side_effects.py.
+    side_effects: str = "none"  # "none" | "external"
+    safe_overrides: dict | None = field(default=None, hash=False, compare=False)
 
 
 REGISTRY: dict[str, AutomationSpec] = {}
@@ -207,6 +214,13 @@ def is_resumable(job_type: str) -> bool:
     return bool(s and s.resumable)
 
 
+def has_side_effects(job_type: str) -> bool:
+    """Whether a run of this type can act on the outside world (§4.3)."""
+    ensure_plugins_loaded()
+    s = REGISTRY.get(job_type)
+    return bool(s and s.side_effects == "external")
+
+
 def flow_map() -> dict[str, tuple[str, str, str]]:
     """job_type → (flow_module, flow_class, start_log) for flow-backed types."""
     ensure_plugins_loaded()
@@ -258,6 +272,8 @@ def manifest() -> list[dict]:
             "desc": s.desc,
             "browser": s.browser,
             "custom_ui": s.custom_ui,
+            "side_effects": s.side_effects,
+            "safe_overrides": s.safe_overrides,
             "name_template": s.name_template,
             "help_note": s.help_note,
             "steps": [[label, trigger] for label, trigger in s.steps],
@@ -314,6 +330,12 @@ def validate_registry() -> list[str]:
         # A flow-backed type needs both module and class.
         if bool(s.flow_module) != bool(s.flow_class):
             problems.append(f"{jt}: flow_module/flow_class must be set together")
+        if s.side_effects not in ("none", "external"):
+            problems.append(f"{jt}: side_effects must be 'none' or 'external'")
+        if s.side_effects == "external" and s.resumable:
+            problems.append(f"{jt}: an external (side-effecting) type cannot be resumable")
+        if s.safe_overrides is not None and s.side_effects != "external":
+            problems.append(f"{jt}: safe_overrides only make sense for external types")
         problems.extend(f"{jt}: {p}" for p in _canary_problems(s))
     return problems
 
@@ -323,7 +345,7 @@ def validate_registry() -> list[str]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 register(AutomationSpec(
-    job_type="google_form_fill", desc='Auto-fill any Google Form', custom_ui=True, name="Form Fill", icon="📋",
+    job_type="google_form_fill", side_effects="external", desc='Auto-fill any Google Form', custom_ui=True, name="Form Fill", icon="📋",
     flow_module="src.automation.flows.form_fill_flow", flow_class="FormFillFlow",
     start_log="Launching form fill agent...", temperature=0.0, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
@@ -395,7 +417,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="email_sender", desc='Send email to multiple recipients', custom_ui=True, name="Email Sender", icon="✉️",
+    job_type="email_sender", side_effects="external", desc='Send email to multiple recipients', custom_ui=True, name="Email Sender", icon="✉️",
     flow_module="src.automation.flows.email_sender_flow", flow_class="EmailSenderFlow",
     start_log="Preparing email delivery...", temperature=0.7,
     steps=(("Start", "Starting"), ("Validate", "Sending to"),
@@ -468,7 +490,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="tasker_apply", summary_lists=("applied", "skipped"), desc='Auto-apply to tasker.com.tw cases', custom_ui=True, name="Tasker 自動提案", icon="🧰",
+    job_type="tasker_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to tasker.com.tw cases', custom_ui=True, name="Tasker 自動提案", icon="🧰",
     flow_module="src.automation.flows.tasker_apply_flow", flow_class="TaskerApplyFlow",
     start_log="Loading tasker.com.tw session...", temperature=0.5, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
@@ -489,7 +511,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="tw104_apply", summary_lists=("applied", "skipped"), desc='Auto-apply to 104.com.tw job openings', custom_ui=True, name="104 自動應徵", icon="💼",
+    job_type="tw104_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to 104.com.tw job openings', custom_ui=True, name="104 自動應徵", icon="💼",
     flow_module="src.automation.flows.tw104_apply_flow", flow_class="TW104ApplyFlow",
     start_log="Loading 104.com.tw session...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
@@ -514,7 +536,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="linkedin_apply", summary_lists=("applied", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
+    job_type="linkedin_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
     flow_module="src.automation.flows.linkedin_apply_flow", flow_class="LinkedInApplyFlow",
     start_log="Loading LinkedIn session...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
@@ -544,7 +566,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="greenhouse_apply", summary_lists=("applied", "skipped"), desc='Auto-apply to jobs on Greenhouse boards', name="Greenhouse Apply", icon="🌱",
+    job_type="greenhouse_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to jobs on Greenhouse boards', name="Greenhouse Apply", icon="🌱",
     flow_module="src.automation.flows.greenhouse_apply_flow", flow_class="GreenhouseApplyFlow",
     start_log="Discovering Greenhouse jobs...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
@@ -661,7 +683,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="freelancer_bids", summary_lists=("drafted", "skipped"), desc="Find Freelancer.com projects and draft bid proposals",
+    job_type="freelancer_bids", side_effects="external", safe_overrides={"submit_bids": False}, summary_lists=("drafted", "skipped"), desc="Find Freelancer.com projects and draft bid proposals",
     name="Freelancer Bids", icon="🪙",
     flow_module="src.automation.flows.freelancer_bids_flow", flow_class="FreelancerBidsFlow",
     start_log="Searching Freelancer.com projects", temperature=0.5,
@@ -720,7 +742,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="ats_apply", summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
+    job_type="ats_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
     name="ATS Apply", icon="🧭",
     flow_module="src.automation.flows.ats_apply_flow", flow_class="ATSApplyFlow",
     start_log="Discovering jobs via each ATS", temperature=0.2, browser=True,
@@ -783,7 +805,7 @@ _SEEK_CANARY_QUERY = quote(
     safe="").replace("SEED", "{seed}")
 
 register(AutomationSpec(
-    job_type="seek_apply", summary_lists=("applied", "skipped"), desc="Quick Apply to Seek (AU/NZ) and JobStreet (SG/MY/PH/ID) jobs",
+    job_type="seek_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc="Quick Apply to Seek (AU/NZ) and JobStreet (SG/MY/PH/ID) jobs",
     name="Seek Quick Apply", icon="🦘",
     flow_module="src.automation.flows.seek_apply_flow", flow_class="SeekApplyFlow",
     start_log="Loading Seek session", temperature=0.2, browser=True,

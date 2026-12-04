@@ -55,6 +55,17 @@ def _refuse_token_schedule(request: Request) -> None:
         )
 
 
+def _guard_side_effects(job_type: str, payload: dict) -> None:
+    """API tokens may only store / run dry runs of side-effecting types (§4.4.1)."""
+    from src.side_effects import decide
+
+    decision = decide(job_type, payload)
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=403, detail={"code": decision.code, "message": decision.reason}
+        )
+
+
 def _check_payload(data: JobCreate, *, strict: bool) -> None:
     """Validate the payload against the job type's schema (payload_validation.py).
 
@@ -120,6 +131,7 @@ def create_job(
     token = request_token(request)
     _check_payload(data, strict=token is not None)
     if token is not None:
+        _guard_side_effects(data.job_type, data.payload)
         if data.schedule:
             _refuse_token_schedule(request)
         existing = _matching_api_job(session, user, data)
