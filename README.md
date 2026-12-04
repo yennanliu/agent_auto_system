@@ -369,4 +369,6 @@ agent_auto_system/
 └── doc/    design · dev-notes · docker · auth-and-admin · profit-health · email_collect · …
 ```
 
+Drive automations from Claude Code / Claude Desktop via the **MCP server** (dry runs only for apply types): **[doc/mcp-server.md](doc/mcp-server.md)**.
+
 See **[CLAUDE.md](CLAUDE.md)** for architecture invariants and **[doc/dev-notes.md](doc/dev-notes.md)** for PostgreSQL deployment, scalability roadmap, and deeper harness internals.

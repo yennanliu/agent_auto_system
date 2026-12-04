@@ -29,7 +29,11 @@ dependencies = [
     "pypdf>=6.0",
     "alembic>=1.13.0",
     "jsonschema>=4.20",
+    "mcp>=1.26,<2",
 ]
+
+[project.scripts]
+aas-mcp = "src.mcp_server.server:main"
 
 [dependency-groups]
 dev = [
