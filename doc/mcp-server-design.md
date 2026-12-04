@@ -153,9 +153,10 @@ before. Custom automations (`custom:<slug>`) build a schema from their declared 
 - **Pipeline templates.** A `pipeline` step value may be a `{{steps.N.result…}}` template that
   is only resolved at run time. Step payloads are validated with templated string values
   exempt from type checks (Phase 2, together with the `pipeline` schema).
-- **Session requests: lenient.** Type, required, range and enum errors are `422`. Unknown keys
-  only log a warning, so existing UI forms that send extra keys keep working. They switch to
-  strict once the UI tests confirm that is safe.
+- **Session requests: lenient (warn only).** Every schema error, unknown keys included, is
+  only logged as a warning, so the hand-written UI forms keep working unchanged. Sessions
+  switch to rejecting errors once the logs show the forms are clean. *(As implemented in
+  #159; this draft first had type/range errors rejected for sessions too.)*
 
 `GET /api/automations/{job_type}/schema` → `{job_type, name, desc, side_effects,
 safe_overrides, schema, rubric, steps, browser}`. Returns `404` when the type is unknown,
@@ -329,7 +330,7 @@ uses the user's token, so the REST server enforces every permission. **v1 has 8 
 
 | Tool | Input | Output | Annotations |
 |---|---|---|---|
-| `list_automations` | — | `[{job_type, name, desc, side_effects, has_safe_mode, browser, has_schema}]`, filtered to enabled ∩ allowed | readOnly |
+| `list_automations` | — | `[{job_type, name, desc, side_effects, dry_run_only_over_mcp, ui_only, browser, has_schema}]`, filtered to enabled ∩ allowed | readOnly |
 | `describe_automation` | `job_type` | the `/schema` response | readOnly |
 | `run_automation` | `job_type`, `payload`, `name?` | `{run_id, job_id, status, safe_mode}` | — (safe mode only) |
 | `run_job` | `job_id` | same | — (safe mode only) |

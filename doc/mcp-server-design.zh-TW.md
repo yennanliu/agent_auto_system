@@ -142,8 +142,9 @@ flow state model 的子集）取得 schema。spec 宣告之前，schema 為 `nul
   嚴格模式才不會拒絕它們。這份清單集中在一個常數 `spec.RESERVED_PAYLOAD_KEYS`。
 - **Pipeline 模板。** `pipeline` 步驟的值可能是 `{{steps.N.result…}}` 模板，要到執行時才解析。
   驗證步驟 payload 時，模板字串值不做型別檢查（Phase 2，與 `pipeline` schema 一起做）。
-- **Session 請求：寬鬆模式。** 型別、必填、範圍、enum 錯誤仍回 `422`；未知欄位只記 warning，
-  讓會送出額外欄位的既有 UI 表單繼續正常運作。等 UI 測試確認沒問題後，再改成嚴格模式。
+- **Session 請求：寬鬆模式（只記 warning）。** 所有 schema 錯誤（含未知欄位）都只記 warning，
+  讓手寫的 UI 表單完全不受影響。等 log 顯示表單都乾淨後，session 才改成拒絕錯誤。
+  *（依 #159 的實作；本稿原本連 session 的型別 / 範圍錯誤也回 `422`。）*
 
 `GET /api/automations/{job_type}/schema` → `{job_type, name, desc, side_effects,
 safe_overrides, schema, rubric, steps, browser}`。類型不存在、已停用或不在呼叫者的 allowlist
@@ -304,7 +305,7 @@ SQLite 與 PostgreSQL 都適用（SQLite 的加欄位走 Alembic batch mode）�
 
 | 工具 | 輸入 | 輸出 | 標註 |
 |---|---|---|---|
-| `list_automations` | — | `[{job_type, name, desc, side_effects, has_safe_mode, browser, has_schema}]`，只列出已啟用且被允許的類型 | readOnly |
+| `list_automations` | — | `[{job_type, name, desc, side_effects, dry_run_only_over_mcp, ui_only, browser, has_schema}]`，只列出已啟用且被允許的類型 | readOnly |
 | `describe_automation` | `job_type` | `/schema` 的回應 | readOnly |
 | `run_automation` | `job_type`、`payload`、`name?` | `{run_id, job_id, status, safe_mode}` | —（僅安全模式） |
 | `run_job` | `job_id` | 同上 | —（僅安全模式） |
