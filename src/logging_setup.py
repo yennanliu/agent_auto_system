@@ -99,6 +99,13 @@ _SENSITIVE_KEY = re.compile(
     re.IGNORECASE,
 )
 _REDACTED = "[redacted]"
+# A personal API token (src/api_tokens.py) anywhere in message text keeps only its
+# display prefix, e.g. "aas_AbC1…[redacted]".
+_API_TOKEN = re.compile(r"(aas_[A-Za-z0-9_-]{4})[A-Za-z0-9_-]{8,}")
+
+
+def redact_tokens(text: str) -> str:
+    return _API_TOKEN.sub(r"\1…" + _REDACTED, text)
 
 
 def _scrub(value: Any, depth: int = 0) -> Any:
@@ -123,7 +130,7 @@ class JsonFormatter(logging.Formatter):
             "ts": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_tokens(record.getMessage()),
         }
 
         # uvicorn access line: emit structured fields and drop the query string.

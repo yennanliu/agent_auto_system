@@ -317,6 +317,8 @@ function renderHistory(runs) {
     // Admins see everyone's runs; tag each with its owner.
     const ownerBadge = (CURRENT_USER && CURRENT_USER.is_admin && run.owner)
       ? `<span class="badge badge-admin" title="Run by ${escHtml(run.owner)}">@${escHtml(run.owner)}</span>` : '';
+    const apiBadge = run.trigger === 'api'
+      ? '<span class="badge badge-api" title="Started with an API token (e.g. the MCP server)">API</span>' : '';
 
     return `
       <tr class="data-row ${rowSel}" data-run-id="${run.id}">
@@ -329,11 +331,11 @@ function renderHistory(runs) {
             <span class="job-name-text">${escHtml(run.job_name)}</span>
             <div style="display:flex;gap:0.3rem;align-items:center;flex-wrap:wrap">
               <span class="type-chip ${meta.cls}">${meta.chip}</span>
-              ${ownerBadge}${llmBadge}${retryBadge}${evalBadge}
+              ${ownerBadge}${apiBadge}${llmBadge}${retryBadge}${evalBadge}
             </div>
           </div>
         </td>
-        <td><span class="badge badge-${run.status}">${run.status}</span></td>
+        <td><span class="badge badge-${run.status}" data-role="status">${run.status}</span></td>
         <td style="color:var(--text-muted);font-size:0.8rem">${started}</td>
         <td style="color:var(--text-muted)">${durCell}</td>
         <td class="result-cell" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.82rem;color:var(--text-muted)">

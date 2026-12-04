@@ -648,6 +648,13 @@ test('admins see an owner badge on each run', async () => {
   assert.equal(dataRow(1).querySelector('.badge-admin'), null, 'non-admins see no owner badge');
 });
 
+test('runs started with an API token carry an API badge', async () => {
+  await show([mk({ id: 1, trigger: 'api' }), mk({ id: 2, trigger: 'manual' }), mk({ id: 3 })]);
+  assert.equal(dataRow(1).querySelector('.badge-api').textContent, 'API');
+  assert.equal(dataRow(2).querySelector('.badge-api'), null);
+  assert.equal(dataRow(3).querySelector('.badge-api'), null);
+});
+
 // ── isActiveStatus (E2: 'queued' = waiting for a concurrency slot) ─────────────
 
 test('isActiveStatus: pending/queued/running are active, terminal statuses are not', () => {
