@@ -24,10 +24,11 @@ from src.mcp_server.client import DEFAULT_BASE_URL, AasClient
 from src.mcp_server.server import build_server
 
 
-async def _call(session, name, **args):
-    res = await session.call_tool(name, args)
+async def _call(session, tool, /, **args):
+    # `tool` is positional-only: run_automation itself takes a `name` argument.
+    res = await session.call_tool(tool, args)
     if res.isError:
-        raise RuntimeError(f"{name}: {res.content[0].text if res.content else '?'}")
+        raise RuntimeError(f"{tool}: {res.content[0].text if res.content else '?'}")
     return res.structuredContent
 
 
@@ -37,6 +38,9 @@ async def main(argv=None) -> int:
     ap.add_argument("--no-run", action="store_true", help="only list/describe (no runs)")
     ap.add_argument("--boards", default="anthropic", help="Greenhouse board for the dry run")
     ap.add_argument("--wait", type=int, default=600, help="max seconds to wait per run")
+    ap.add_argument("--resume", default=os.getenv("GREENHOUSE_RESUME_PATH", ""),
+                    help="resume PDF/DOCX on the app's host for the Greenhouse dry run "
+                         "(default: GREENHOUSE_RESUME_PATH); without one the dry run is skipped")
     args = ap.parse_args(argv)
     token = os.getenv("AAS_API_TOKEN", "").strip()
     if not token:
@@ -55,10 +59,14 @@ async def main(argv=None) -> int:
             if args.no_run:
                 return 0
             plans = [("hacker_news_digest", {"limit": 3})]
-            if "greenhouse_apply" in types:
+            if "greenhouse_apply" in types and not args.resume:
+                print("- greenhouse_apply: skipped (no --resume / GREENHOUSE_RESUME_PATH; "
+                      "the flow fails without a resume file)")
+            elif "greenhouse_apply" in types:
                 plans.append(("greenhouse_apply", {
                     "boards": args.boards, "keywords": "engineer", "first_name": "Smoke",
                     "last_name": "Test", "email": "smoke@example.com", "max_applications": 1,
+                    "resume_path": args.resume,
                     "dry_run": False,  # the MCP server must force this back to True
                 }))
             for job_type, payload in plans:
