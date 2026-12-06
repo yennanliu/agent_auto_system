@@ -49,7 +49,7 @@ class AasClient:
                 "`uv run python scripts/create_api_token.py --user <name> --name <label>`."
             )
         return cls(
-            os.getenv("AAS_BASE_URL", DEFAULT_BASE_URL),
+            os.getenv("AAS_BASE_URL", "").strip() or DEFAULT_BASE_URL,
             token,
             timeout_s=float(os.getenv("AAS_TIMEOUT_S", "30")),
         )
@@ -64,13 +64,18 @@ class AasClient:
             raise ApiError(0, f"{type(exc).__name__}: {exc}") from exc
         if resp.status_code >= 400:
             try:
-                detail = resp.json().get("detail")
+                body = resp.json()
+                # A proxy may answer with a JSON list/string, not FastAPI's {"detail": …}.
+                detail = body.get("detail") if isinstance(body, dict) else body
             except ValueError:
                 detail = resp.text[:500]
             raise ApiError(resp.status_code, detail, resp.headers.get("Retry-After"))
         if resp.status_code == 204 or not resp.content:
             return None
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError as exc:  # e.g. an HTML page from a proxy or the wrong host
+            raise ApiError(resp.status_code, f"expected JSON, got: {resp.text[:200]}") from exc
 
     # ── typed endpoints ─────────────────────────────────────────────────────
     async def me(self) -> dict:

@@ -150,3 +150,41 @@ async def test_tool_list_snapshot():
     assert listed["cancel_run"].annotations.destructiveHint is True
     assert "dry" in listed["run_automation"].description.lower()
     assert listed["run_automation"].inputSchema["required"] == ["job_type", "payload"]
+
+
+@pytest.mark.parametrize("resp,status,detail", [
+    ({"status_code": 502, "json": ["bad gateway"]}, 502, ["bad gateway"]),
+    ({"status_code": 503, "text": "<html>down</html>"}, 503, "<html>down</html>"),
+    ({"status_code": 404, "json": {"detail": "Run not found"}}, 404, "Run not found"),
+])
+async def test_client_error_bodies_become_api_errors(resp, status, detail):
+    import httpx
+
+    from src.mcp_server.client import AasClient
+
+    c = AasClient("http://x", "t", transport=httpx.MockTransport(
+        lambda req: httpx.Response(**resp)))
+    with pytest.raises(ApiError) as ei:
+        await c.me()
+    assert (ei.value.status, ei.value.detail) == (status, detail)
+
+
+async def test_client_non_json_success_is_an_api_error():
+    import httpx
+
+    from src.mcp_server.client import AasClient
+
+    c = AasClient("http://x", "t", transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, text="<html>login</html>")))
+    with pytest.raises(ApiError, match="expected JSON"):
+        await c.me()
+
+
+def test_client_from_env_empty_base_url_uses_default(monkeypatch):
+    from src.mcp_server.client import DEFAULT_BASE_URL, AasClient
+
+    monkeypatch.setenv("AAS_API_TOKEN", "aas_t")
+    monkeypatch.setenv("AAS_BASE_URL", "  ")
+    assert AasClient.from_env().base_url == DEFAULT_BASE_URL
+    monkeypatch.setenv("AAS_BASE_URL", "http://h:9/")
+    assert AasClient.from_env().base_url == "http://h:9"
