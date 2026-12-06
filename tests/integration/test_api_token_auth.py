@@ -111,6 +111,31 @@ async def test_token_refused_on_write_routes_outside_the_allowlist(
     uid = _mk_user(test_engine, "root", admin=True)
     resp = await anon_client.request(method, path, headers=_h(_token(test_engine, uid)))
     assert resp.status_code == 403, f"{method} {path} → {resp.status_code}"
+    # Refused by the token allowlist itself, not by some other 403 on the route.
+    assert resp.json()["detail"] == "This endpoint is not available to API tokens"
+
+
+def test_token_write_allowlist_matches_real_routes():
+    """Every allowlisted (method, template) must exist, or a renamed route silently
+    drops out of the allowlist (and a typo could widen it on a later rename)."""
+    from src.main import app
+
+    routes = {(m, r.path) for r in app.routes for m in getattr(r, "methods", None) or ()}
+    assert api_tokens.TOKEN_WRITE_ROUTES <= routes
+
+
+async def test_scheduled_run_records_schedule_trigger(anon_client, test_engine, alice, no_launch):
+    from src.automation.launcher import launch_run
+
+    with Session(test_engine) as s:
+        job = Job(name="cron", job_type="hacker_news_digest", payload="{}", created_by=alice)
+        s.add(job)
+        s.commit()
+        s.refresh(job)
+    run_id = launch_run(job.id, job.job_type, {}, user_id=alice, trigger="schedule")
+    with Session(test_engine) as s:
+        run = s.get(Run, run_id)
+        assert run.trigger == "schedule" and run.api_token_id is None
 
 
 async def test_token_cannot_manage_tokens(anon_client, test_engine, alice):

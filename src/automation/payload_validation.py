@@ -21,8 +21,15 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 # Keys every payload may carry regardless of the job type: the model choice the UI
-# sends with each run and the executor pops before the flow sees the payload.
-RESERVED_PAYLOAD_KEYS: tuple[str, ...] = ("llm_provider", "llm_model")
+# sends with each run and the retry budget, all popped by the executor
+# (executor._execute_run) before the flow sees the payload.
+_RESERVED_SCHEMAS: dict[str, dict] = {
+    "llm_provider": {"type": "string", "description": "LLM override for this run"},
+    "llm_model": {"type": "string", "description": "LLM override for this run"},
+    "max_retries": {"type": "integer", "minimum": 0,
+                    "description": "Extra attempts when a run fails or fails validation"},
+}
+RESERVED_PAYLOAD_KEYS: tuple[str, ...] = tuple(_RESERVED_SCHEMAS)
 
 _TYPE_MAP = {
     "text": "string",
@@ -63,8 +70,8 @@ def _field_schema(f: dict) -> dict:
 def schema_from_fields(fields: list[dict], *, title: str = "") -> dict:
     """JSON Schema for a manifest entry's ``fields`` (list of field dicts)."""
     props: dict[str, Any] = {f["name"]: _field_schema(f) for f in fields if f.get("name")}
-    for key in RESERVED_PAYLOAD_KEYS:
-        props.setdefault(key, {"type": "string", "description": "LLM override for this run"})
+    for key, sub in _RESERVED_SCHEMAS.items():
+        props.setdefault(key, dict(sub))
     schema: dict[str, Any] = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
