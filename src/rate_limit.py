@@ -10,6 +10,7 @@ before scaling out (doc/mcp-server-design.md §8).
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import threading
@@ -41,7 +42,8 @@ def check(token_id: int, *, now: float | None = None) -> float | None:
         while hits and hits[0] <= now - window:
             hits.popleft()
         if len(hits) >= limit:
-            return max(1.0, (hits[0] + window - now) if hits else float(window))
+            # Rounded up: Retry-After is whole seconds, and retrying a fraction early is refused.
+            return float(max(1, math.ceil((hits[0] + window - now) if hits else window)))
         hits.append(now)
         return None
 

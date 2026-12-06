@@ -78,3 +78,31 @@ def test_log_tail():
     out = summarize(_run({}, log=log), _job(), log_tail=3)
     assert [e["msg"] for e in out["log_tail"]] == ["m27", "m28", "m29"]
     assert summarize(_run({}, log=log), _job(), log_tail=0)["log_tail"] == []
+
+
+def test_fixed_part_is_bounded_too():
+    # Free-form strings outside the result, cut-only text and many lists must not
+    # push the summary past the budget (CJK = 3 bytes per character).
+    result = {"summary": "字" * 5000, "error": "錯" * 5000,
+              **{f"{i}{'名' * 100}": [1] for i in range(500)}}
+    run = _run(result, validation_reason="驗" * 9999, llm_model="模" * 999,
+               served_model="模" * 999)
+    job = Job(id=3, name="名" * 9999, job_type="email_collect", payload="{}")
+    out = summarize(run, job)
+    assert _size(out) <= SUMMARY_MAX_BYTES
+    assert len(out["result"]["counts"]) == 20
+    assert out["result"]["truncated"] is True
+
+
+def test_cut_summary_marks_truncated():
+    out = summarize_result({"summary": "s" * 5000}, items=10)
+    assert len(out["summary"]) == 1000 and out["truncated"] is True
+
+
+def test_nan_in_result_becomes_null_and_serializes():
+    run = Run(id=7, job_id=3, status="success", result='{"score": NaN, "rows": [Infinity]}',
+              log="[]")
+    out = summarize(run, _job())
+    assert out["result"]["items"] == [None]
+    # Starlette's JSONResponse renders with allow_nan=False: NaN would be a 500.
+    json.dumps(out, allow_nan=False, default=str)

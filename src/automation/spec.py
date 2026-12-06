@@ -742,7 +742,10 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="ats_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
+    job_type="ats_apply", side_effects="external",
+    # Even a dry run registers a candidate account at each Workday employer when
+    # create_workday_accounts is on, so the safe mode pins that off too.
+    safe_overrides={"dry_run": True, "create_workday_accounts": False}, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
     name="ATS Apply", icon="🧭",
     flow_module="src.automation.flows.ats_apply_flow", flow_class="ATSApplyFlow",
     start_log="Discovering jobs via each ATS", temperature=0.2, browser=True,

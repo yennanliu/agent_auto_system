@@ -42,8 +42,17 @@ def test_number_range_default_required_and_enum():
 
 def test_reserved_keys_always_present():
     props = schema_from_fields([])["properties"]
-    for key in RESERVED_PAYLOAD_KEYS:
-        assert props[key]["type"] == "string"
+    assert set(RESERVED_PAYLOAD_KEYS) == {"llm_provider", "llm_model", "max_retries"}
+    assert props["llm_provider"]["type"] == props["llm_model"]["type"] == "string"
+    assert props["max_retries"] == {**props["max_retries"], "type": "integer", "minimum": 0}
+
+
+def test_strict_accepts_executor_reserved_keys():
+    # executor._execute_run pops max_retries too, so a token caller may send it.
+    ok = {"llm_provider": "openai", "llm_model": "gpt-x", "max_retries": 2}
+    assert validate_payload("hacker_news_digest", ok, strict=True) == []
+    errs = validate_payload("hacker_news_digest", {"max_retries": -1}, strict=True)
+    assert errs and errs[0]["path"] == "max_retries"
 
 
 @pytest.mark.parametrize("job_type", GENERIC)

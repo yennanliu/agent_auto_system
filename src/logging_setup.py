@@ -119,6 +119,8 @@ def _scrub(value: Any, depth: int = 0) -> Any:
         }
     if isinstance(value, list | tuple | set | frozenset):
         return [_scrub(v, depth + 1) for v in value]
+    if isinstance(value, str):
+        return redact_tokens(value)
     return value
 
 
@@ -152,7 +154,7 @@ class JsonFormatter(logging.Formatter):
             out[key] = _REDACTED if _SENSITIVE_KEY.search(key) else _scrub(value)
 
         if record.exc_info:
-            out["exc_info"] = self.formatException(record.exc_info)
+            out["exc_info"] = redact_tokens(self.formatException(record.exc_info))
         if record.stack_info:
             out["stack_info"] = self.formatStack(record.stack_info)
         return json.dumps(out, ensure_ascii=False, default=str)

@@ -19,6 +19,10 @@ from src.side_effects import NOT_AVAILABLE, SAFE_MODE_REQUIRED, decide, is_safe_
     ("seek_apply", {"dry_run": False}, SAFE_MODE_REQUIRED),
     ("freelancer_bids", {"submit_bids": True}, SAFE_MODE_REQUIRED),
     ("freelancer_bids", {}, SAFE_MODE_REQUIRED),
+    # A Workday dry run still creates employer accounts when this is on.
+    ("ats_apply", {"dry_run": True, "create_workday_accounts": False}, None),
+    ("ats_apply", {"dry_run": True, "create_workday_accounts": True}, SAFE_MODE_REQUIRED),
+    ("ats_apply", {"dry_run": True}, SAFE_MODE_REQUIRED),
     ("email_sender", {"to": "a@b.c"}, NOT_AVAILABLE),
     ("google_form_fill", {}, NOT_AVAILABLE),
     ("greenhouse_apply", "not a dict", SAFE_MODE_REQUIRED),
@@ -70,4 +74,14 @@ def test_rate_limit_bad_config_falls_back(monkeypatch):
     assert rate_limit._limit() == (30, 3600)
     monkeypatch.setenv("API_RUN_RATE_LIMIT", "0/h")
     assert rate_limit.check(9, now=0) is not None
+    rate_limit.reset()
+
+
+def test_rate_limit_retry_after_rounds_up(monkeypatch):
+    """Retry-After is whole seconds: truncating 58.5 to 58 would send the client
+    back half a second too early, into another 429."""
+    rate_limit.reset()
+    monkeypatch.setenv("API_RUN_RATE_LIMIT", "1/m")
+    assert rate_limit.check(3, now=0.5) is None
+    assert rate_limit.check(3, now=2) == 59
     rate_limit.reset()
