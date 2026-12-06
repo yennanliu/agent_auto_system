@@ -13,8 +13,13 @@ Result trimming:
    and their order (apply types: ``applied`` before ``skipped``, failed skips
    before ordinary ones); otherwise the largest list. Long strings are cut, nested
    lists become their length, ``skipped`` entries keep only identifying keys.
-5. Over budget ⇒ halve ``items``, then drop ``log_tail``, then ``scalars``;
-   ``truncated`` is set whenever anything was left out.
+5. Over budget ⇒ halve ``items``, then drop ``log_tail``, then ``scalars``, then
+   cut ``summary`` / ``error`` / ``text`` to 300 characters; ``truncated`` is set
+   whenever anything was left out.
+
+Free-form run/job strings (job name, validation reason, models) are cut and
+``counts`` keeps at most 20 lists, so the fixed part of the summary is bounded too.
+NaN / Infinity in a stored result become null (Starlette refuses to emit them).
 """
 
 from __future__ import annotations
@@ -27,6 +32,8 @@ from src.models import Job, Run
 SUMMARY_MAX_BYTES = 8000
 _STR_MAX = 300
 _TEXT_MAX = 1000
+_COUNTS_MAX = 20
+_KEY_MAX = 40
 # Keys kept for an entry of a "skipped" list: enough to say what and why.
 _SKIP_KEYS = ("title", "company", "location", "url", "status", "reason", "board", "platform")
 
@@ -35,7 +42,8 @@ def _parse(raw: str | None, default: Any) -> Any:
     if not raw:
         return default
     try:
-        return json.loads(raw)
+        # NaN / Infinity are valid for json.loads but make the JSON response raise.
+        return json.loads(raw, parse_constant=lambda _c: None)
     except (ValueError, TypeError):
         return default
 
@@ -87,19 +95,25 @@ def _ordered_items(result: dict, summary_lists: tuple[str, ...], n: int) -> list
     return out
 
 
-def summarize_result(raw: Any, *, items: int, summary_lists: tuple[str, ...] = ()) -> dict:
+def summarize_result(
+    raw: Any, *, items: int, summary_lists: tuple[str, ...] = (), text_max: int = _TEXT_MAX
+) -> dict:
     """The trimmed result block (see module docstring)."""
     if not isinstance(raw, dict):
         if raw is None:
             return {"error": None, "counts": {}, "items": [], "truncated": False}
         text = raw if isinstance(raw, str) else json.dumps(raw, default=str)
-        return {"error": None, "text": _cut(text, _TEXT_MAX), "counts": {}, "items": [],
-                "truncated": len(text) > _TEXT_MAX}
+        return {"error": None, "text": _cut(text, text_max), "counts": {}, "items": [],
+                "truncated": len(text) > text_max}
     out: dict[str, Any] = {"error": None}
+    cut_text = False
     if raw.get("error") is not None:
-        out["error"] = _cut(str(raw["error"]), _TEXT_MAX)
+        err = str(raw["error"])
+        out["error"] = _cut(err, text_max)
+        cut_text |= len(err) > text_max
     if isinstance(raw.get("summary"), str):
-        out["summary"] = _cut(raw["summary"], _TEXT_MAX)
+        out["summary"] = _cut(raw["summary"], text_max)
+        cut_text |= len(raw["summary"]) > text_max
     scalars = {
         k: (_cut(v) if isinstance(v, str) else v)
         for k, v in raw.items()
@@ -108,11 +122,17 @@ def summarize_result(raw: Any, *, items: int, summary_lists: tuple[str, ...] = (
     }
     if scalars:
         out["scalars"] = scalars
-    out["counts"] = {k: len(v) for k, v in raw.items() if isinstance(v, list)}
+    all_counts = {k: len(v) for k, v in raw.items() if isinstance(v, list)}
+    out["counts"] = {
+        _cut(k, _KEY_MAX): n for k, n in list(all_counts.items())[:_COUNTS_MAX]
+    }
     out["items"] = _ordered_items(raw, summary_lists, items)
-    listed = sum(out["counts"].values())
-    out["truncated"] = len(out["items"]) < listed or any(
-        isinstance(v, dict) for v in raw.values()
+    listed = sum(all_counts.values())
+    out["truncated"] = (
+        cut_text
+        or len(all_counts) > len(out["counts"])
+        or len(out["items"]) < listed
+        or any(isinstance(v, dict) for v in raw.values())
     )
     return out
 
@@ -132,8 +152,10 @@ def summarize(run: Run, job: Job | None, *, log_tail: int = 20, items: int = 10)
     logs = _parse(run.log, [])
     logs = logs if isinstance(logs, list) else []
 
-    def build(n_items: int, n_log: int, with_scalars: bool) -> dict:
-        result = summarize_result(raw, items=n_items, summary_lists=summary_lists)
+    def build(n_items: int, n_log: int, with_scalars: bool, text_max: int = _TEXT_MAX) -> dict:
+        result = summarize_result(
+            raw, items=n_items, summary_lists=summary_lists, text_max=text_max
+        )
         if not with_scalars:
             result.pop("scalars", None)
         tail = [
@@ -145,7 +167,7 @@ def summarize(run: Run, job: Job | None, *, log_tail: int = 20, items: int = 10)
             "run_id": run.id,
             "job_id": run.job_id,
             "job_type": job_type,
-            "job_name": job.name if job else None,
+            "job_name": _cut(job.name, _KEY_MAX * 2) if job and job.name else None,
             "status": run.status,
             "trigger": run.trigger,
             "started_at": run.started_at,
@@ -153,13 +175,15 @@ def summarize(run: Run, job: Job | None, *, log_tail: int = 20, items: int = 10)
             "duration_secs": run.duration_secs,
             "quality": {
                 "validation_passed": run.validation_passed,
-                "validation_reason": run.validation_reason,
+                "validation_reason": (
+                    _cut(run.validation_reason) if run.validation_reason else run.validation_reason
+                ),
                 "eval_score": run.eval_score,
                 "eval_confidence": run.eval_confidence,
             },
             "model": {
-                "requested": run.llm_model,
-                "served": run.served_model,
+                "requested": _cut(run.llm_model, _KEY_MAX * 2) if run.llm_model else run.llm_model,
+                "served": _cut(run.served_model, _KEY_MAX * 2) if run.served_model else run.served_model,
                 "fallback_used": bool(run.fallback_used),
             },
             "cost": {
@@ -175,8 +199,8 @@ def summarize(run: Run, job: Job | None, *, log_tail: int = 20, items: int = 10)
             },
         }
 
-    n_items, n_log, with_scalars = max(0, items), max(0, log_tail), True
-    out = build(n_items, n_log, with_scalars)
+    n_items, n_log, with_scalars, text_max = max(0, items), max(0, log_tail), True, _TEXT_MAX
+    out = build(n_items, n_log, with_scalars, text_max)
     while _size(out) > SUMMARY_MAX_BYTES:
         if n_items > 0:
             n_items //= 2
@@ -184,8 +208,10 @@ def summarize(run: Run, job: Job | None, *, log_tail: int = 20, items: int = 10)
             n_log = 0
         elif with_scalars:
             with_scalars = False
+        elif text_max > _STR_MAX:
+            text_max = _STR_MAX
         else:
             break
-        out = build(n_items, n_log, with_scalars)
+        out = build(n_items, n_log, with_scalars, text_max)
         out["result"]["truncated"] = True
     return out
