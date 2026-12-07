@@ -26,6 +26,8 @@ uv run python scripts/shopee_login.py                # persist a Shopee session 
 uv run python scripts/tasker_login.py                # persist a tasker.com.tw session (once)
 uv run python scripts/seek_login.py --site au        # persist a Seek (au/nz) or JobStreet (sg/my/ph/id) session for seek_apply
 uv run python scripts/create_api_token.py --user <name> --name <label>  # personal API token (Bearer aas_…), printed once; scopes read,run
+uv run python -m src.mcp_server                      # aas-mcp (stdio MCP server) — needs AAS_API_TOKEN; usually spawned by `claude mcp add`
+AAS_API_TOKEN=aas_… uv run python scripts/mcp_smoke.py [--no-run]  # live MCP smoke vs a running server (dry runs only)
 
 uv run python scripts/greenhouse_country_boards.py scan            # cache live Greenhouse boards (~25 min, throttled)
 uv run python scripts/greenhouse_country_boards.py report spain    # per-country board list for greenhouse_apply
@@ -63,6 +65,7 @@ GET /api/jobs/{id}/overview → Airflow-style grid: recent runs × per-step stat
 | Routers | `src/routers/` | `auth` · `admin` · `jobs` · `runs` (trigger/cancel/SSE/stats/`report.pdf`/`leads.csv`) · `system` · `sessions` · `uploads` · `tokens` (list/revoke, session only) |
 | Browser sessions | `src/automation/browser_session.py`, `src/routers/sessions.py` | On-demand headed-browser login refresh for the storage-state automations (tasker/104/Shopee/LinkedIn/Seek/JobStreet), decoupled from runs. `GET /api/sessions` (freshness), `POST /api/sessions/{name}/login` (background headed login). **Local server only** — gate with `BROWSER_LOGIN_ENABLED=0` on remote hosts. UI: Admin → Sessions |
 | Canaries | `src/automation/canary.py`, `scripts/run_canaries.py` | Read-only scraper drift probes, declared per automation as `AutomationSpec.canary` (or `canary_skip` + reason). Outcomes `ok`/`failed`/`session_expired`/`skipped_no_session`/`error` land in `CanaryResult`; `decide_alert()` pages on the flip to failing → log + `CANARY_ALERT_WEBHOOK`. Nightly via the scheduler only with `CANARY_ENABLED=1` (no effect when `SCHEDULER_ENABLED=0` — cron `scripts/run_canaries.py` instead). Throttle/bot-wall statuses (403/408/425/429/999) are `error`, not drift. `GET /api/admin/canaries`. **Must stay read-only**: no tool/flow imports, non-GET requests aborted, probes see only `ReadOnlyPage` |
+| API tokens / MCP | `src/api_tokens.py`, `src/side_effects.py`, `src/run_summary.py`, `src/mcp_server/` | Personal `Bearer aas_…` tokens (scopes `read`/`run`, created by `scripts/create_api_token.py`) and the `aas-mcp` stdio server, a **REST client only** (no app imports — `test_mcp_isolation.py`). Token requests are strictly payload-validated (`automation/payload_validation.py`) and **dry-run only** for `AutomationSpec.side_effects="external"` types (`safe_overrides`). Guide: [doc/mcp-server.md](doc/mcp-server.md) |
 | UI | `ui/index.html`, `ui/js/*.js` | Native ES modules, **no build step**; `main.js` is the entry point (see *UI modules* below). `catalog.js` `LLM_MODELS` drives the provider→model dropdown |
 
 ## Key Invariants
@@ -114,6 +117,8 @@ class MyCrew:
 **Automation registry (SSOT)** — every job type is declared once as an `AutomationSpec` in `src/automation/spec.py`. The allowlist (`settings_store.ALL_AUTOMATIONS`), dispatch (`executor._FLOW_MAP`), validator (`_CHECKS`), rubrics (`_RUBRICS`), and step graph (`flow_steps.FLOW_STEPS`) are all **derived** from it — do not hand-edit those tables. `test_spec_registry.py` fails loud if a spec is inconsistent or its flow can't import. The allowlist still gates both UI visibility (`enabled_automations`) and server-side running (`assert_can_run` → `is_automation_enabled`).
 
 **Eval judge independence** — `evaluator.py` must never score with the same model that produced the output (self-grading inflates scores). Preserve the fallback order: configured/independent judge → a sibling model in the run's provider → the run's own model only as a last resort.
+
+**MCP / API tokens: safety lives in REST.** The MCP server never imports flows, crews, tools, the DB or models. A token request for a `side_effects="external"` type must carry every `safe_overrides` value explicitly (`side_effects.decide`, checked on job create *and* run trigger); a real submit stays a UI action. A new automation with a `dry_run`/`submit_*` switch must be declared `external` — `test_spec_registry.py` fails otherwise.
 
 **Tracing/eval never break a run** — `evaluator.evaluate()` and `langfuse_tracer.record_run()` must degrade gracefully (heuristic score / no-op) and never raise into the executor.
 
