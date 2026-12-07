@@ -6,7 +6,8 @@ results, list and cancel runs. Every run goes through the app's own flows, quali
 gate and evaluator.
 
 Design: [mcp-server-design.md](mcp-server-design.md) · Plan:
-[mcp-server-implementation.md](mcp-server-implementation.md)
+[mcp-server-implementation.md](mcp-server-implementation.md) · Step-by-step setup and testing:
+[mcp-howto.md](mcp-howto.md) ([繁體中文](mcp-howto.zh-TW.md))
 
 ## Safety model
 
