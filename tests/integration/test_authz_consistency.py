@@ -244,3 +244,25 @@ async def test_stats_are_scoped_per_user(anon_client, test_engine):
     assert stats["total_runs"] == 3
     assert set(stats["by_type"]) == {"email_collect", "web_scraper"}
     assert stats["total_cost_usd"] == 3.0
+
+
+# ── The same scoping holds for an API token (doc/mcp-server-design.md §4.1) ──
+
+@pytest.mark.parametrize("method,template", ID_ROUTES)
+async def test_id_route_hidden_from_other_users_token(
+    anon_client, test_engine, bobs, method, template
+):
+    from src import api_tokens
+
+    with Session(test_engine) as s:
+        alice = s.exec(User.__table__.select().where(User.username == "alice")).first()
+        _, plain = api_tokens.create(s, s.get(User, alice.id), "t", "read,run")
+    kwargs = {"json": {"name": "hijacked"}} if method == "PATCH" else {}
+    resp = await anon_client.request(
+        method, template.format(**bobs),
+        headers={"Authorization": f"Bearer {plain}"}, **kwargs,
+    )
+    assert resp.status_code == 404, f"{method} {template} → {resp.status_code}"
+    with Session(test_engine) as s:
+        assert s.get(Job, bobs["job_id"]).name == "j"
+        assert len(s.exec(Run.__table__.select()).all()) == 1

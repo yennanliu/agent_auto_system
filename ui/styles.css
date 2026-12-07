@@ -179,6 +179,7 @@ tr.row-highlight { animation: rowGlow 2s ease-out forwards; }
 .badge-running { background: var(--blue-soft);  color: var(--blue); animation: badgePulse 1.4s ease-in-out infinite; }
 .badge-success { background: var(--green-soft); color: var(--green); }
 .badge-failed  { background: var(--red-soft);   color: var(--red); }
+.badge-api     { background: var(--blue-soft);  color: var(--blue); }
 @keyframes badgePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
 /* ── Row action buttons ── */

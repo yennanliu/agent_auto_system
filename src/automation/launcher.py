@@ -104,6 +104,7 @@ def launch_run(
     user_id: int | None,
     *,
     trigger: str = "manual",
+    api_token_id: int | None = None,
 ) -> int:
     """Create a pending Run and spawn its executor task. Returns the new run_id.
 
@@ -111,10 +112,14 @@ def launch_run(
     The task waits for a slot in its automation's own queue, then a global
     per-class slot (see ``concurrency.py``); a run that has to wait shows as
     ``queued`` until it gets both.
-    ``trigger`` is informational ("manual" | "schedule") and recorded in the log.
+    ``trigger`` ("manual" | "schedule" | "api") and ``api_token_id`` are audit
+    fields, stored on the Run row and recorded in the log.
     """
     with Session(get_engine()) as s:
-        run = Run(job_id=job_id, status="pending", user_id=user_id)
+        run = Run(
+            job_id=job_id, status="pending", user_id=user_id,
+            trigger=trigger, api_token_id=api_token_id,
+        )
         s.add(run)
         s.commit()
         s.refresh(run)

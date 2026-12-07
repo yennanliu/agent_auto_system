@@ -116,6 +116,22 @@ def test_formatter_redacts_sensitive_extras_and_survives_unserialisable_values()
         assert secret not in line
 
 
+def test_formatter_masks_api_tokens_in_message_extras_and_tracebacks():
+    tok = "aas_AbCd" + "x" * 35
+    rec = _record("token %s used", (tok,), note=f"got {tok}", nested={"items": [tok]})
+    try:
+        raise ValueError(f"bad {tok}")
+    except ValueError:
+        rec.exc_info = sys.exc_info()
+    line = ls.JsonFormatter().format(rec)
+    out = json.loads(line)
+    assert tok not in line
+    assert out["message"] == "token aas_AbCd…[redacted] used"
+    assert out["note"] == "got aas_AbCd…[redacted]"
+    assert out["nested"] == {"items": ["aas_AbCd…[redacted]"]}
+    assert "aas_AbCd…[redacted]" in out["exc_info"]
+
+
 def test_access_log_drops_query_string():
     rec = _record(
         '%s - "%s %s HTTP/%s" %d',
