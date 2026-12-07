@@ -1,7 +1,10 @@
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
+
+from src.auth import assert_can_run, require_user
+from src.models import User
 
 router = APIRouter()
 
@@ -1000,3 +1003,38 @@ def get_automations_manifest():
     from src.automation import spec
 
     return {"automations": spec.manifest() + custom_automations.manifest_entries()}
+
+
+@router.get("/automations/{job_type}/schema")
+def get_automation_schema(job_type: str, user: User = Depends(require_user)):
+    """One automation's payload JSON Schema + what a good result looks like, for API
+    callers (the MCP server). ``schema`` is null for bespoke-form types, whose
+    payloads are not validated yet. Unknown, disabled and not-allowed types are all
+    404, so the endpoint does not reveal which automations exist."""
+    from src import custom_automations
+    from src.automation import spec
+    from src.automation.payload_validation import manifest_entry, payload_schema
+
+    entry = manifest_entry(job_type)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Unknown automation")
+    try:
+        assert_can_run(user, job_type)
+    except HTTPException as exc:
+        raise HTTPException(status_code=404, detail="Unknown automation") from exc
+
+    if custom_automations.is_custom(job_type):
+        row = custom_automations.get_by_job_type(job_type)
+        rubric = (row.output_hint if row else "") or "A JSON result that follows the instructions."
+    else:
+        rubric = spec.REGISTRY[job_type].rubric
+    return {
+        "job_type": job_type,
+        "name": entry["name"],
+        "desc": entry.get("desc", ""),
+        "browser": bool(entry.get("browser")),
+        "custom_ui": bool(entry.get("custom_ui")),
+        "schema": payload_schema(job_type),
+        "rubric": rubric,
+        "steps": [label for label, _trigger in entry.get("steps") or []],
+    }

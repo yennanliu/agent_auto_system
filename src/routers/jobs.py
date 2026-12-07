@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -15,9 +16,11 @@ from src.automation.flow_steps import (
     step_labels,
     step_states,
 )
+from src.automation.payload_validation import validate_payload
 from src.database import get_session
 from src.models import Job, Run, User
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -50,6 +53,25 @@ def _refuse_token_schedule(request: Request) -> None:
         raise HTTPException(
             status_code=403, detail="Schedules cannot be set with an API token; use the web UI"
         )
+
+
+def _check_payload(data: JobCreate, *, strict: bool) -> None:
+    """Validate the payload against the job type's schema (payload_validation.py).
+
+    Token requests are strict (422 with a fixable error list). Browser sessions only
+    log the problems, so the hand-written UI forms keep working unchanged.
+    """
+    errors = validate_payload(data.job_type, data.payload, strict=strict)
+    if not errors:
+        return
+    if strict:
+        raise HTTPException(
+            status_code=422, detail={"code": "invalid_payload", "errors": errors}
+        )
+    logger.warning(
+        "Payload for %s does not match its schema (session request, accepted): %s",
+        data.job_type, "; ".join(f"{e['path']}: {e['message']}" for e in errors[:5]),
+    )
 
 
 def _matching_api_job(session: Session, user: User, data: JobCreate) -> Job | None:
@@ -96,6 +118,7 @@ def create_job(
 ):
     assert_can_run(user, data.job_type)
     token = request_token(request)
+    _check_payload(data, strict=token is not None)
     if token is not None:
         if data.schedule:
             _refuse_token_schedule(request)
