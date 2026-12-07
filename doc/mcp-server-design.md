@@ -6,6 +6,9 @@
 > `seek_apply` added to the side-effect table (§4.3), `llm_*` keys allowed by strict
 > validation (§4.2), `DESKTOP_MODE` caveat (§8.1), `Job.source` (§4.7), per-spec summaries for
 > apply types (§4.6), long-run guidance for `wait_for_run` (§6).
+> **Revision 2026-12-07 (post-review):** `ats_apply` safe mode also pins
+> `create_workday_accounts: false` (§4.3); `max_retries` is a reserved key (§4.2).
+> Hands-on guide: [mcp-howto.md](mcp-howto.md).
 > **中文版:** [mcp-server-design.zh-TW.md](mcp-server-design.zh-TW.md)
 > **Related:** [feasibility study](mcp-server-feasibility.md) ·
 > [implementation plan](mcp-server-implementation.md)
@@ -147,9 +150,10 @@ before. Custom automations (`custom:<slug>`) build a schema from their declared 
   `422` with a list of `{path, message}` the LLM can act on.
 - **Reserved keys are always allowed.** The UI and the executor carry the model choice
   inside the payload (`ui/js/jobs.js` sets `payload.llm_provider` / `payload.llm_model`;
-  `executor.py` pops them). `payload_schema()` therefore adds `llm_provider` and `llm_model`
-  (`string`, optional) to **every** schema, so strict mode doesn't reject them. The list lives
-  in one constant, `spec.RESERVED_PAYLOAD_KEYS`.
+  `executor.py` pops them), and the executor reads `max_retries` from it. `payload_schema()`
+  therefore adds `llm_provider`, `llm_model` (`string`) and `max_retries` (`integer ≥ 0`), all
+  optional, to **every** schema, so strict mode doesn't reject them. The list lives in one
+  constant, `payload_validation.RESERVED_PAYLOAD_KEYS`.
 - **Pipeline templates.** A `pipeline` step value may be a `{{steps.N.result…}}` template that
   is only resolved at run time. Step payloads are validated with templated string values
   exempt from type checks (Phase 2, together with the `pipeline` schema).
@@ -175,7 +179,8 @@ safe_overrides: dict | None = None
 
 | job_type | side_effects | safe_overrides |
 |---|---|---|
-| `linkedin_apply`, `tw104_apply`, `tasker_apply`, `greenhouse_apply`, `ats_apply`, `seek_apply` | external | `{"dry_run": true}` |
+| `linkedin_apply`, `tw104_apply`, `tasker_apply`, `greenhouse_apply`, `seek_apply` | external | `{"dry_run": true}` |
+| `ats_apply` | external | `{"dry_run": true, "create_workday_accounts": false}` — the Workday adapter creates a candidate account at each employer *before* any dry-run check |
 | `freelancer_bids` | external | `{"submit_bids": false}` |
 | `email_sender`, `google_form_fill` | external | `None` (no safe mode, so not runnable over the API in v1) |
 | `pipeline` | *derived per call*: external if any step is | the steps' overrides combined |

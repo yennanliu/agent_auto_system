@@ -124,7 +124,7 @@ if auth.lower().startswith("bearer "):
 
 | File | Change |
 |---|---|
-| `src/automation/spec.py` | `RESERVED_PAYLOAD_KEYS = ("llm_provider", "llm_model")`; `payload_schema(job_type) -> dict \| None` (Field → JSON Schema table, §4.2) that always adds the reserved keys as optional strings; `AutomationSpec.payload_model: type[BaseModel] \| None = None` (hook for Phase 2); `AutomationSpec.summarize: Callable \| None = None` |
+| `src/automation/spec.py` | `payload_schema(job_type) -> dict \| None` (Field → JSON Schema table, §4.2) that always adds the reserved keys (`payload_validation.RESERVED_PAYLOAD_KEYS`: `llm_provider`, `llm_model`, `max_retries`) as optional; `AutomationSpec.payload_model: type[BaseModel] \| None = None` (hook for Phase 2); `AutomationSpec.summarize: Callable \| None = None` |
 | `src/automation/payload_validation.py` *(new)* | `validate_payload(job_type, payload, *, strict) -> list[{path, message}]` using `jsonschema` (Draft 2020-12); strict ⇒ `additionalProperties: false`; schema `None` ⇒ no validation (as today) |
 | `src/custom_automations.py` | `payload_schema_for(slug)` from the declared inputs |
 | `src/routers/jobs.py` | `create_job` / `update_job`: validate; `strict = request.state.api_token is not None`; errors ⇒ `422 {"detail": {"code": "invalid_payload", "errors": [...]}}`; lenient unknown keys ⇒ `logger.warning` |

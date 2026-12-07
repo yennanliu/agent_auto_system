@@ -120,7 +120,7 @@ if auth.lower().startswith("bearer "):
 
 | 檔案 | 變更 |
 |---|---|
-| `src/automation/spec.py` | `RESERVED_PAYLOAD_KEYS = ("llm_provider", "llm_model")`；`payload_schema(job_type) -> dict \| None`（Field → JSON Schema 對照表，§4.2），一律把保留 key 加成選填字串；`AutomationSpec.payload_model: type[BaseModel] \| None = None`（Phase 2 的掛鉤）；`AutomationSpec.summarize: Callable \| None = None` |
+| `src/automation/spec.py` | `payload_schema(job_type) -> dict \| None`（Field → JSON Schema 對照表，§4.2），一律把保留 key（`payload_validation.RESERVED_PAYLOAD_KEYS`：`llm_provider`、`llm_model`、`max_retries`）加成選填；`AutomationSpec.payload_model: type[BaseModel] \| None = None`（Phase 2 的掛鉤）；`AutomationSpec.summarize: Callable \| None = None` |
 | `src/automation/payload_validation.py` *(新)* | `validate_payload(job_type, payload, *, strict) -> list[{path, message}]`，使用 `jsonschema`（Draft 2020-12）；strict ⇒ `additionalProperties: false`；schema 為 `None` ⇒ 不驗證（與現在相同） |
 | `src/custom_automations.py` | `payload_schema_for(slug)`，依宣告的輸入產生 |
 | `src/routers/jobs.py` | `create_job` / `update_job`：驗證；`strict = request.state.api_token is not None`；錯誤 ⇒ `422 {"detail": {"code": "invalid_payload", "errors": [...]}}`；寬鬆模式的未知 key ⇒ `logger.warning` |

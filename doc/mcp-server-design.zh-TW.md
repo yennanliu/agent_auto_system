@@ -5,6 +5,9 @@
 > 移到 Phase 2（§4.4.2、§12）。另外：改用 Alembic migration（§4.5、§5）、副作用表補上
 > `seek_apply`（§4.3）、嚴格驗證允許 `llm_*` key（§4.2）、`DESKTOP_MODE` 注意事項（§8.1）、
 > `Job.source`（§4.7）、投遞類型的專屬摘要（§4.6）、`wait_for_run` 的長時間 run 指引（§6）。
+> **2026-12-07 修訂（review 後）：** `ats_apply` 的安全模式另外要求
+> `create_workday_accounts: false`（§4.3）；`max_retries` 列為保留 key（§4.2）。
+> 實作指南：[mcp-howto.zh-TW.md](mcp-howto.zh-TW.md)。
 > **English version:** [mcp-server-design.md](mcp-server-design.md)
 > **相關文件：** [可行性評估](mcp-server-feasibility.zh-TW.md) ·
 > [實作計畫](mcp-server-implementation.zh-TW.md)
@@ -137,9 +140,10 @@ flow state model 的子集）取得 schema。spec 宣告之前，schema 為 `nul
 - **Token 請求：嚴格模式。** 型別、必填、範圍、enum 錯誤，**以及未知欄位**，都回 `422`，
   附上 `{path, message}` 清單，讓 LLM 能據此修正。
 - **保留 key 一律允許。** UI 與 executor 都把模型選擇放在 payload 裡（`ui/js/jobs.js` 設定
-  `payload.llm_provider` / `payload.llm_model`；`executor.py` 再把它們 pop 出來）。因此
-  `payload_schema()` 會在**每個** schema 加上 `llm_provider` 與 `llm_model`（`string`、選填），
-  嚴格模式才不會拒絕它們。這份清單集中在一個常數 `spec.RESERVED_PAYLOAD_KEYS`。
+  `payload.llm_provider` / `payload.llm_model`；`executor.py` 再把它們 pop 出來），executor 也會
+  讀 payload 裡的 `max_retries`。因此 `payload_schema()` 會在**每個** schema 加上 `llm_provider`、
+  `llm_model`（`string`）與 `max_retries`（`integer ≥ 0`），皆為選填，嚴格模式才不會拒絕它們。
+  這份清單集中在一個常數 `payload_validation.RESERVED_PAYLOAD_KEYS`。
 - **Pipeline 模板。** `pipeline` 步驟的值可能是 `{{steps.N.result…}}` 模板，要到執行時才解析。
   驗證步驟 payload 時，模板字串值不做型別檢查（Phase 2，與 `pipeline` schema 一起做）。
 - **Session 請求：寬鬆模式（只記 warning）。** 所有 schema 錯誤（含未知欄位）都只記 warning，
@@ -162,7 +166,8 @@ safe_overrides: dict | None = None
 
 | job_type | side_effects | safe_overrides |
 |---|---|---|
-| `linkedin_apply`、`tw104_apply`、`tasker_apply`、`greenhouse_apply`、`ats_apply`、`seek_apply` | external | `{"dry_run": true}` |
+| `linkedin_apply`、`tw104_apply`、`tasker_apply`、`greenhouse_apply`、`seek_apply` | external | `{"dry_run": true}` |
+| `ats_apply` | external | `{"dry_run": true, "create_workday_accounts": false}`：Workday adapter 會在任何 dry-run 檢查**之前**就在每個雇主建立求職帳號 |
 | `freelancer_bids` | external | `{"submit_bids": false}` |
 | `email_sender`、`google_form_fill` | external | `None`（沒有安全模式，v1 無法透過 API 執行） |
 | `pipeline` | *每次呼叫時推導*：任一步驟是 external 即為 external | 各步驟 overrides 的組合 |
