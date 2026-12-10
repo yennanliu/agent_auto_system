@@ -1,0 +1,65 @@
+Amazon | Forward Deployed Engineer, AWS SDE Early Career (US) 2027 | New York City, NY, US | https://www.amazon.jobs/en/jobs/10624863/forward-deployed-engineer-aws-sde-early-career-us-2027
+Amazon | Forward Deployed Engineer, AWS SDE Early Career - (US Gov Cleared) 2027 | Arlington, VA, US | https://www.amazon.jobs/en/jobs/10624864/forward-deployed-engineer-aws-sde-early-career-us-gov-cleared-2027
+Amazon | Software Development Engineer | Hyderabad, TS, IN | https://www.amazon.jobs/en/jobs/10624127/software-development-engineer
+Amazon | Software Development Engineer | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10624601/software-development-engineer
+Amazon | Software Development Engineer, Amazon Customer Service | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10624585/software-development-engineer-amazon-customer-service
+Amazon | Software Development Engineer, Amazon MSK | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10624803/software-development-engineer-amazon-msk
+Amazon | Software Development Engineer, AWS Context | Bellevue, WA, US | https://www.amazon.jobs/en/jobs/10625105/software-development-engineer-aws-context
+Amazon | Software Development Engineer, Leo Telemetry Platform | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10624874/software-development-engineer-leo-telemetry-platform
+Amazon | Software Development Engineer, Leo Telemetry Platform | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10624875/software-development-engineer-leo-telemetry-platform
+Amazon | Software Development Engineer, RDS SQL Server, RDS SQL Server | Dublin, D, IE | https://www.amazon.jobs/en/jobs/10624014/software-development-engineer-rds-sql-server-rds-sql-server
+Amazon | Software Engineer I, Ads | San Francisco, CA, US | https://www.amazon.jobs/en/jobs/10621279/software-engineer-i-ads
+Amazon | Software Engineer II - AWS Elastic Block Store (EBS) Performance,  AWS Elastic Block Store (EBS) Performance | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10624153/software-engineer-ii-aws-elastic-block-store-ebs-performance-aws-elastic-block-store-ebs-performance
+Amazon | Software Engineer, DynamoDB Performance | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10625030/software-engineer-dynamodb-performance
+Amazon | Sr. Software Engineer, Power Systems | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10624753/sr-software-engineer-power-systems
+Coinbase | Staff Software Engineer, Data Platform | Remote - USA | https://www.coinbase.com/careers/positions/8243697?gh_jid=8243697
+CoreWeave | Senior Software Engineer I, Inference – Support / FDE | Sunnyvale, CA / Bellevue, WA | https://coreweave.com/careers/job?4735211006&board=coreweave&gh_jid=4735211006
+CoreWeave | Senior Software Engineer II, Inference – Support / FDE | Sunnyvale, CA / Bellevue, WA | https://coreweave.com/careers/job?4735208006&board=coreweave&gh_jid=4735208006
+CoreWeave | Software Engineer, Infrastructure Execute | New York, NY / San Francisco, CA / Bellevue, WA | https://coreweave.com/careers/job?4734118006&board=coreweave&gh_jid=4734118006
+Decagon | Staff Software Engineer, Computer Use Agents | San Francisco | https://jobs.ashbyhq.com/decagon/da8a1da7-2b24-4678-8548-fd2985cd6a18
+Dropbox | Staff Backend Product Software Engineer, Tigris Agent Cloud | Remote - US: All locations | https://jobs.dropbox.com/listing/8443107?gh_jid=8443107
+Dropbox | Staff Backend Product Software Engineer, Tigris Agent Cloud | Remote - Canada: Select locations | https://jobs.dropbox.com/listing/8443111?gh_jid=8443111
+Dropbox | Staff Infrastructure Software Engineer, Tigris Agent Cloud | Remote - Canada: Select locations | https://jobs.dropbox.com/listing/8469726?gh_jid=8469726
+Dropbox | Staff Infrastructure Software Engineer, Tigris Agent Cloud | Remote - Canada: Select locations | https://jobs.dropbox.com/listing/8469718?gh_jid=8469718
+Dropbox | Staff Infrastructure Software Engineer, Tigris Agent Cloud | Remote - US: All locations | https://jobs.dropbox.com/listing/8469714?gh_jid=8469714
+Dropbox | Staff Infrastructure Software Engineer, Tigris Agent Cloud | Remote - US: All locations | https://jobs.dropbox.com/listing/8469722?gh_jid=8469722
+Microsoft | Principal Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393556998598
+Microsoft | Principal Software Engineer - Browser Security & Memory Safety | Barcelona, CT, ES | https://apply.careers.microsoft.com/careers/job/1970393557114491
+Microsoft | Principal Software Engineer - Commerce | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557112970
+Microsoft | Senior and Principal Software Engineer - Purchase Experiences | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557131247
+Microsoft | Senior Applied AI Engineer | Redmond, WA, US; Atlanta, GA, US | https://apply.careers.microsoft.com/careers/job/1970393557027538
+Microsoft | Senior Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557074525
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557108943
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557130666
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557056068
+Microsoft | Senior Software Engineer - Azure Core | US | https://apply.careers.microsoft.com/careers/job/1970393557026909
+Microsoft | Senior Software Engineer - C# + Azure | Hyderabad, TS, IN; Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557000927
+Microsoft | Senior Software Engineer - C++ | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557045507
+Microsoft | Senior Software Engineer - CTJ - Top Secret | Redmond, WA, US; Reston, VA, US | https://apply.careers.microsoft.com/careers/job/1970393557078060
+Microsoft | Software Engineer 2 | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557054138
+Microsoft | Software Engineer II | Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393557113457
+Microsoft | Software Engineer II & Senior Software Engineer - AI Inference and Serving (CoreAI) | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557055973
+Microsoft | Software Engineer II - Backend | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557112994
+Microsoft | Software Engineer II - Full Stack | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557078476
+Microsoft | Software Engineer II/Sr. Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556992027
+MongoDB | Software Engineer 3 | Gurugram | https://www.mongodb.com/careers/job/?gh_jid=8415284
+MongoDB | Software Engineer 3, Billing Platform | New York City | https://www.mongodb.com/careers/job/?gh_jid=8435729
+Netflix | Senior Software Engineer 5 - Change Systems | Warsaw, Poland | https://explore.jobs.netflix.net/careers/job/790319967865
+OpenAI | Principal Software Engineer, Model Serving Platform (Performance) | San Francisco | https://jobs.ashbyhq.com/openai/afbb911e-31db-4cfc-959a-87bbe8912f09
+Reddit | Software Engineer | New York City, NY | https://job-boards.greenhouse.io/reddit/jobs/8460679
+Reddit | Staff Software Engineer, Ads Privacy | San Francisco, CA | https://job-boards.greenhouse.io/reddit/jobs/8460571
+Robinhood | Senior Full Stack Engineer, Credit Cards | Menlo Park, CA; New York, NY | https://boards.greenhouse.io/robinhood/jobs/8438502?t=gh_src=&gh_jid=8438502
+Robinhood | Software Engineer, AI Security | Bellevue, WA; Menlo Park, CA | https://boards.greenhouse.io/robinhood/jobs/8458185?t=gh_src=&gh_jid=8458185
+Rocket Lab | Flight Software Engineer II | Littleton, CO | https://job-boards.greenhouse.io/rocketlab/jobs/8230345003
+Rocket Lab | Senior Flight Software Engineer I | Littleton, CO | https://job-boards.greenhouse.io/rocketlab/jobs/8223598003
+Salesforce | Senior Software Engineer - Management Plane Engineering | 2 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Senior-Software-Engineer---Management-Plane-Engineering_JR369964
+Salesforce | Software Engineer Infrastructure and Distributed Systems | California - San Francisco | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Software-Engineer-Infrastructure-and-Distributed-Systems_JR368687
+Snowflake | Senio Software Engineer | US-CA-Menlo Park | https://jobs.ashbyhq.com/snowflake/0feab5e1-6c73-4fe6-818f-22abfc064c14
+Snowflake | Senior Software Engineer | US-CA-Menlo Park | https://jobs.ashbyhq.com/snowflake/cc7fedac-7dbd-4fc6-a54a-451010726911
+Snowflake | Senior Software Engineer - Database Engineering | US-WA-Bellevue | https://jobs.ashbyhq.com/snowflake/a5363c05-6def-43d1-9491-d7acea0061cf
+Snowflake | Software Development Engineer | US-WA-Bellevue | https://jobs.ashbyhq.com/snowflake/50618cb1-bd34-4b5b-99b1-dd51a4a3c457
+Snowflake | Staff Software Engineer | US-CA-Menlo Park | https://jobs.ashbyhq.com/snowflake/39edc34d-fe15-47f5-a785-f527074362ba
+Snowflake | Staff Software Engineer — AI, Developer Experience | US-WA-Bellevue | https://jobs.ashbyhq.com/snowflake/58937cf4-7faf-4c91-9004-8b68bcb6a733
+SpaceX | AI Software Engineer (Starship Launch Engineering) | Starbase, TX | https://boards.greenhouse.io/spacex/jobs/8979474002?gh_jid=8979474002
+SpaceX | Software Engineer (Thermal & Fluid Analysis) | Starbase, TX | https://boards.greenhouse.io/spacex/jobs/8976476002?gh_jid=8976476002
+Waymo | 2027 Summer Intern, BS, Infrastructure Software Engineer, Simulation | Mountain View, California, United States | https://careers.withwaymo.com/jobs?gh_jid=8465430
