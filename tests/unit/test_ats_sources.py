@@ -14,11 +14,21 @@ from src.automation.tools import ats_sources as src
 from src.automation.tools.ats_router import BoardRef
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
+# Working Nomads /job/go/<id> → Location, as answered live (Dec 2026).
+WN_REDIRECTS = {
+    "2087212": "https://lemon.io/for-developers/?utm_source=workingnomads",
+    "2087194": "https://lemon.io/for-developers/?utm_source=workingnomads",
+    "2087124": "https://lemon.io/for-developers/?utm_source=workingnomads",
+    "2065529": "https://www.workingnomads.com/job/confirm-location/personalized-internet-assessor",
+    "2086785": "https://www.workingnomads.com/job/confirm-location/personalized-internet-assessor-2",
+    "2086726": "https://career.proxify.io/apply?utm_source=workingnomads",
+}
 
 
 class _Resp:
-    def __init__(self, data=None, text="", status=200):
+    def __init__(self, data=None, text="", status=200, headers=None):
         self._data, self.text, self.status_code = data, text, status
+        self.headers = headers or {}
 
     def json(self):
         return self._data
@@ -39,7 +49,7 @@ class _Client:
         self.calls = []
         self.overrides = overrides or {}
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, **_kw):
         self.calls.append((url, params))
         for key, resp in self.overrides.items():
             if key in url:
@@ -60,6 +70,11 @@ class _Client:
             return _Resp(_load("jobicy_jobs.json"))
         if "arbeitnow.com" in url:
             return _Resp(_load("arbeitnow_page1.json"))
+        if "workingnomads.com/api/" in url:
+            return _Resp(_load("workingnomads.json"))
+        if "workingnomads.com/job/go/" in url:                 # where each apply link went, live
+            target = WN_REDIRECTS.get(url.rstrip("/").rsplit("/", 1)[-1])
+            return _Resp(status=302, headers={"location": target}) if target else _Resp(status=404)
         return _Resp({}, status=404)
 
     def post(self, url, json=None):
@@ -227,7 +242,7 @@ def test_collect_merges_dedupes_and_reports_unknown_or_failing_sources():
     assert any("unknown source 'monster'" in w for w in out["warnings"])
     assert any(w.startswith("remotive: source unavailable") for w in out["warnings"])
     assert len(out["refs"]) == len(set(out["refs"]))
-    keys = [m.get("url") or m.get("email") for m in out["manual"]]
+    keys = [(m.get("url") or m.get("email"), m["title"].lower()) for m in out["manual"]]
     assert len(keys) == len(set(keys)) and all(m["status"] == "manual" for m in out["manual"])
 
 
@@ -792,3 +807,66 @@ def test_seek_jobs_are_onsite_unless_they_say_remote():
                       "locations": [{"label": "Melbourne VIC"}]}]}
     jobs = src.parse_seek_jobs(data, "https://www.seek.com.au", "Australia")
     assert [j["onsite"] for j in jobs] == [True, False, False]
+
+
+# ── Working Nomads (part 4) ──────────────────────────────────────────────────
+
+def test_working_nomads_reads_redirects_to_the_employer_page():
+    client = _Client()
+    out = src.workingnomads_source(client, [], [], log=_no_log)
+    leads = {m["url"]: m for m in out["manual"]}
+    assert "https://career.proxify.io/apply?utm_source=workingnomads" in leads
+    proxify = leads["https://career.proxify.io/apply?utm_source=workingnomads"]
+    assert proxify["source_url"] == "https://www.workingnomads.com/job/go/2086726/"
+    assert "employer's page" in proxify["reason"]
+    # A redirect that stays on Working Nomads (confirm-location) keeps the board link.
+    telus = [m for m in out["manual"] if m["company"] == "TELUS Digital"]
+    assert telus and all(m["url"] == m["source_url"] for m in telus)
+    assert "doesn't expose" in telus[0]["reason"]
+    assert len(out["manual"]) == 6 and out["refs"] == []
+    assert out["manual"][0]["remote_scope"][0] == "Europe"
+
+
+def test_working_nomads_routes_an_ats_redirect_and_reads_only_matching_listings(mocker):
+    mocker.patch.dict(WN_REDIRECTS, {"2087124": "https://jobs.lever.co/acme/11111111-1111-1111-1111-111111111111"})
+    client = _Client()
+    out = src.workingnomads_source(client, ["devops"], [], log=_no_log)
+    assert out["refs"] == [BoardRef("lever", "acme", "11111111-1111-1111-1111-111111111111")]
+    redirects = [u for u, _p in client.calls if "/job/go/" in u]
+    assert redirects == ["https://www.workingnomads.com/job/go/2087124/"]   # only the match
+
+
+def test_working_nomads_redirect_budget_and_scope_text(monkeypatch):
+    monkeypatch.setattr(src, "_WN_MAX_REDIRECTS", 2)
+    client = _Client()
+    src.workingnomads_source(client, [], [], log=_no_log)
+    assert len([u for u, _p in client.calls if "/job/go/" in u]) == 2
+    jobs = {j["company"]: j for j in src.parse_working_nomads_jobs(_load("workingnomads.json"))}
+    # "Time zone: CET (+/- 3 hours)" is one scope entry, not split at the slash.
+    assert jobs["Proxify"]["remote_scope"] == ["Time zone: CET (+/- 3 hours)"]
+    assert src.resolve_sources(["Working Nomads"]) == (["workingnomads"], [])
+
+
+def test_collect_keeps_distinct_roles_behind_one_employer_page(mocker):
+    # Three lemon.io roles on Working Nomads all redirect to the same page.
+    def wn(client, keywords, locations, log=_no_log):
+        return {"refs": [], "warnings": [], "manual": [
+            {"source": "workingnomads", "title": t, "url": "https://lemon.io/for-developers/",
+             "source_url": f"https://www.workingnomads.com/job/go/{i}/"}
+            for i, t in enumerate(["Senior Vue Developer", "Senior C++ Developer", "Senior Vue  developer"])]}
+
+    def other(client, keywords, locations, log=_no_log):   # the same role, seen on a second board
+        return {"refs": [], "warnings": [], "manual": [
+            {"source": "remotive", "title": "Senior C++ Developer", "url": "https://lemon.io/for-developers/"}]}
+    mocker.patch.dict(src.SOURCES, {"workingnomads": wn, "remotive": other})
+    out = src.collect(_Client(), ["workingnomads", "remotive"], [], [])
+    assert [m["title"] for m in out["manual"]] == ["Senior Vue Developer", "Senior C++ Developer"]
+
+
+def test_working_nomads_redirect_to_a_whole_ats_board_is_a_link_not_a_board_ref(mocker):
+    mocker.patch.dict(WN_REDIRECTS, {"2087124": "https://jobs.lever.co/acme"})
+    out = src.workingnomads_source(_Client(), ["devops"], [], log=_no_log)
+    assert out["refs"] == []                       # not every Acme job, just this one lead
+    lead = next(m for m in out["manual"] if m["title"] == "Senior DevOps Engineer")
+    assert lead["url"] == "https://jobs.lever.co/acme"
+    assert lead["source_url"] == "https://www.workingnomads.com/job/go/2087124/"

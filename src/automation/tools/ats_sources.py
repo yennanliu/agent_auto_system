@@ -36,6 +36,12 @@ What each source can actually give (verified live, Nov 2026):
     in Germany: its onsite listings get their real location (or "Germany"),
     never the shared matcher's "remote" default.
 
+  * ``workingnomads`` — a JSON feed of the ~40 newest jobs (no search). Its
+    ``/job/go/<id>`` link 302-redirects to the employer; the redirect is read
+    (not followed) for up to 20 matching listings, so an ATS target is routed
+    and any other employer page becomes the lead's ``url``. Live, most targets
+    were staffing agencies (lemon.io, Proxify), not ATS boards.
+
   * ``seek_au`` / ``seek_nz`` / ``jobstreet_sg|my|ph|id`` — Seek's platform
     search API (one per market). Applying is Seek's own logged-in Quick Apply
     and job pages sit behind a challenge, so here every match is a manual lead;
@@ -65,6 +71,7 @@ _REMOTIVE = "https://remotive.com/api/remote-jobs"
 _HIMALAYAS = "https://himalayas.app/jobs/api/search"
 _JOBICY = "https://jobicy.com/api/jobs"
 _ARBEITNOW = "https://www.arbeitnow.com/api/job-board-api"
+_WORKING_NOMADS = "https://www.workingnomads.com/api/exposed_jobs/"
 _WWR_FEEDS = ("https://weworkremotely.com/categories/remote-programming-jobs.rss",
               "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
               "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
@@ -289,10 +296,10 @@ def _board_jobs(name: str, label: str, jobs: list[dict], keywords, locations, lo
             continue
         manual.append({
             "source": name, "company": j["company"], "title": j["title"],
-            "location": j["location"], "url": j["url"], "email": "",
+            "location": j["location"], "url": j.get("employer_url") or j["url"], "email": "",
             "source_url": j["url"],
-            "reason": reason or (f"via {label} — the board doesn't expose the employer's "
-                                 "application link; open url to apply"),
+            "reason": j.get("reason") or reason or (f"via {label} — the board doesn't expose the "
+                                                    "employer's application link; open url to apply"),
             # What the board says about the job, when it says it: its own
             # job-type labels and where a remote hire may live.
             **{k: j[k] for k in _LISTING_EXTRAS if j.get(k)},
@@ -397,7 +404,7 @@ def _scope_list(text) -> list[str]:
     """A board's free-text hire location ("USA, Canada, USA timezones") as a list.
     A bare "Remote" says nothing about where the hire may live, so it is dropped
     (an empty scope = not stated, which every scope filter lets through)."""
-    return [p.strip() for p in re.split(r"[,;/]", text or "")
+    return [p.strip() for p in re.split(r"[,;]", text or "")
             if p.strip() and not _NO_SCOPE.fullmatch(p.strip())]
 
 
@@ -578,6 +585,63 @@ def arbeitnow_source(client, keywords, locations, log: Callable = noop,
     return _board_jobs("arbeitnow", "Arbeitnow", jobs, keywords, locations, log, filters=filters)
 
 
+_WN_MAX_REDIRECTS = 20      # employer links read per run (one GET each, not followed)
+
+
+def parse_working_nomads_jobs(data) -> list[dict]:
+    jobs = []
+    for j in data if isinstance(data, list) else []:
+        url = (j.get("url") or "").strip()
+        if not url:
+            continue
+        scope = _scope_list(j.get("location"))
+        jobs.append({
+            "title": (j.get("title") or "").strip(), "company": (j.get("company_name") or "").strip(),
+            "location": _remote_location(scope), "url": url, "html": j.get("description") or "",
+            "remote_scope": scope,
+        })
+    return jobs
+
+
+def _employer_url(client, url: str) -> str:
+    """Where a Working Nomads ``/job/go/<id>`` link sends you (its Location
+    header, not followed), or "" when it stays on Working Nomads (a
+    confirm-location page) or can't be read."""
+    try:
+        resp = client.get(url, follow_redirects=False)
+    except Exception:  # noqa: BLE001 — the board link still works
+        return ""
+    target = (getattr(resp, "headers", {}) or {}).get("location", "") \
+        if 300 <= getattr(resp, "status_code", 0) < 400 else ""
+    return target if target.startswith("http") and "workingnomads.com" not in target else ""
+
+
+def workingnomads_source(client, keywords, locations, log: Callable = noop,
+                         filters: ListingFilter = NO_FILTER) -> dict:
+    """Working Nomads' feed (its ~40 newest jobs, no search, matched locally).
+    Its apply link redirects to the employer: for up to 20 matching listings the
+    redirect is read (not followed), so an ATS link is applied to and any other
+    employer page becomes the lead's link."""
+    resp = client.get(_WORKING_NOMADS)
+    resp.raise_for_status()
+    jobs = parse_working_nomads_jobs(resp.json())
+    wanted = [j for j in jobs if match_title(j["title"], j["location"], keywords, locations)
+              and not filters.reject(normalize_job_types([], j["title"]), j["remote_scope"])]
+    for j in wanted[:_WN_MAX_REDIRECTS]:
+        target = _employer_url(client, j["url"])
+        if not target:
+            continue
+        j["employer_url"] = target
+        ref = detect_ats(target)
+        if ref and ref.job_id:
+            j["apply_url"] = target           # one ATS job: routed and applied to
+        else:
+            # An employer page, or a whole ATS board: applying to every job on
+            # that board would go well past the one role listed, so it's a link.
+            j["reason"] = "via Working Nomads — url is the employer's page its apply link leads to"
+    return _board_jobs("workingnomads", "Working Nomads", jobs, keywords, locations, log, filters=filters)
+
+
 # ── Seek / JobStreet (one platform, one search API) ──────────────────────────
 
 # name → (site base URL, siteKey, label, country appended to job locations).
@@ -665,11 +729,12 @@ SOURCES: dict[str, Callable] = {
     "himalayas": himalayas_source,
     "jobicy": jobicy_source,
     "arbeitnow": arbeitnow_source,
+    "workingnomads": workingnomads_source,
     **{name: _seek_source(name) for name in SEEK_SITES},
 }
 _ALIASES = {"hackernews": "hn", "hacker_news": "hn", "hn_hiring": "hn", "whoishiring": "hn", "remote_ok": "remoteok",
             "wwr": "weworkremotely", "we_work_remotely": "weworkremotely",
-            "himalayas_app": "himalayas", "arbeit_now": "arbeitnow",
+            "himalayas_app": "himalayas", "arbeit_now": "arbeitnow", "working_nomads": "workingnomads",
             "seek": "seek_au", "seek_australia": "seek_au", "seek_new_zealand": "seek_nz",
             "jobstreet_singapore": "jobstreet_sg", "jobstreet_malaysia": "jobstreet_my",
             "jobstreet_philippines": "jobstreet_ph", "jobstreet_indonesia": "jobstreet_id"}
@@ -706,7 +771,7 @@ def _call_source(fn: Callable, client, keywords, locations, log, filters: Listin
 def collect(client, names: list[str], keywords: list[str], locations: list[str],
             log: Callable = noop, filters: ListingFilter = NO_FILTER) -> dict:
     """Run every named source; merge refs (deduped) and manual leads (deduped
-    by link / e-mail). A failing source becomes a warning, never an error.
+    by link / e-mail and title). A failing source becomes a warning, never an error.
     ``filters`` (job type / remote scope) apply inside each source, before any
     listing is routed; the counts of what they dropped come back as
     ``filtered_by_type`` / ``filtered_by_scope``."""
@@ -714,7 +779,7 @@ def collect(client, names: list[str], keywords: list[str], locations: list[str],
     refs: list[BoardRef] = []
     manual: list[dict] = []
     warnings = [f"unknown source '{n}' (use: {', '.join(SOURCES)})" for n in unknown]
-    seen_manual: set[str] = set()
+    seen_manual: set[tuple[str, str]] = set()
     by_type = by_scope = 0
     for name in known:
         try:
@@ -725,8 +790,12 @@ def collect(client, names: list[str], keywords: list[str], locations: list[str],
             continue
         refs.extend(r for r in out["refs"] if r not in refs)
         for m in out["manual"]:
-            key = m.get("url") or m.get("email") or m.get("source_url")
-            if key and key not in seen_manual:
+            # Link + title: one employer page (a Working Nomads redirect) can
+            # front several roles, while the same role on two boards still
+            # collapses into one lead.
+            link = m.get("url") or m.get("email") or m.get("source_url")
+            key = (link, " ".join((m.get("title") or "").lower().split()))
+            if link and key not in seen_manual:
                 seen_manual.add(key)
                 manual.append({**m, "status": "manual"})
         warnings.extend(out.get("warnings") or [])
