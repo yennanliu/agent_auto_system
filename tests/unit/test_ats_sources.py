@@ -352,6 +352,60 @@ def test_collect_runs_the_new_sources_together():
     assert out["warnings"] == []
 
 
+def test_himalayas_browse_without_keywords_and_skips_listings_without_a_link():
+    data = {"jobs": [{"title": "No link at all", "companyName": "Ghost"},
+                     {"title": "Only an apply link", "companyName": "Acme",
+                      "applicationLink": "https://himalayas.app/companies/acme/jobs/x?utm_source=api"}]}
+    client = _Client({"himalayas.app": _Resp(data)})
+    out = src.himalayas_source(client, [], [], log=_no_log)
+    assert [p for _u, p in client.calls] == [{"page": 1}]                     # browse, one short page
+    assert [m["url"] for m in out["manual"]] == ["https://himalayas.app/companies/acme/jobs/x?utm_source=api"]
+    assert out["manual"][0]["remote_scope"] == ["Worldwide"]
+    assert "job_types" not in out["manual"][0]                               # no type stated: not invented
+
+
+def test_jobicy_accepts_a_string_type_and_unescapes_html_entities():
+    data = {"jobs": [{"url": "https://jobicy.com/jobs/1", "jobTitle": "R&amp;D Engineer",
+                      "companyName": "Smith &amp; Co", "jobType": "Contract", "jobGeo": "Anywhere"}]}
+    (job,) = src.parse_jobicy_jobs(data)
+    assert job["title"] == "R&D Engineer" and job["company"] == "Smith & Co"
+    assert job["job_types"] == ["Contract"] and job["remote_scope"] == ["Anywhere"]
+    assert src.parse_jobicy_jobs({}) == [] and src.parse_jobicy_jobs({"jobs": [{"jobTitle": "x"}]}) == []
+
+
+def test_arbeitnow_remote_job_with_a_city_keeps_it_as_the_scope():
+    data = {"data": [{"url": "https://www.arbeitnow.com/jobs/a", "title": "Dev", "company_name": "A",
+                      "remote": True, "location": "Berlin"}], "links": {"next": None}}
+    (job,) = src.parse_arbeitnow_jobs(data)
+    assert job["location"] == "Remote (Berlin)" and job["remote_scope"] == ["Berlin"]
+    assert src.parse_arbeitnow_jobs({"data": None}) == []
+
+
+def test_a_failing_new_source_is_a_warning_not_an_error():
+    out = src.collect(_Client({"jobicy.com": _Resp(status=503)}), ["himalayas", "jobicy"], [], [],
+                      log=_no_log)
+    assert any(w.startswith("jobicy: source unavailable") for w in out["warnings"])
+    assert {m["source"] for m in out["manual"]} == {"himalayas"}
+
+
+def test_every_source_is_documented_in_the_form_and_smoke_checked():
+    """The spec's help text and the live smoke script name only real sources,
+    and every new board is in both."""
+    import importlib.util
+    from pathlib import Path as _P
+
+    from src.automation.spec import REGISTRY
+    help_text = next(f for f in REGISTRY["ats_apply"].fields if f.name == "sources").help
+    for name in ("himalayas", "jobicy", "arbeitnow"):
+        assert name in help_text
+    path = _P(__file__).resolve().parents[2] / "scripts" / "ats_live_smoke.py"
+    spec = importlib.util.spec_from_file_location("ats_live_smoke", path)
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    known, unknown = src.resolve_sources(list(smoke.DEFAULT_SOURCES))
+    assert unknown == [] and {"himalayas", "jobicy", "arbeitnow"} <= set(known)
+
+
 # ── into run_ats_apply ───────────────────────────────────────────────────────
 
 EXPLICIT = "11111111-1111-1111-1111-111111111111"
