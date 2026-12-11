@@ -786,7 +786,22 @@ register(AutomationSpec(
                         "remotive, weworkremotely, himalayas, jobicy, arbeitnow, seek_au, seek_nz, jobstreet_sg, jobstreet_my, "
                         "jobstreet_ph, jobstreet_id. Links to a supported ATS are applied to (still "
                         "filtered by keywords / location); everything else — careers pages, e-mails, "
-                        "board listings — is returned as manual leads."))
+                        "board listings — is returned as manual leads."),
+             Field("employment_types", "text", "Job Types (discovery sources)",
+                   placeholder="contract, part_time, freelance",
+                   help="Keep only source listings of these types: full_time, part_time, contract, "
+                        "freelance, internship, temporary. Read from the board's own label and the "
+                        "title ('… (Contract)'). Blank = any. Boards you paste are not filtered."),
+             Field("remote_scope", "text", "Remote: Can Hire In (discovery sources)",
+                   placeholder="worldwide, asia, taiwan",
+                   help="Keep only remote listings that may hire where you are. A listing marked "
+                        "worldwide / anywhere, or that doesn't say, always matches; asia also "
+                        "matches APAC, europe matches EU / EMEA. Onsite listings are dropped. "
+                        "Blank = don't check."),
+             Field("include_unknown_type", "checkbox", "Keep listings whose job type is unknown",
+                   default=True,
+                   help="Some boards (Remote OK, We Work Remotely) don't label the type. Off = "
+                        "drop them when Job Types is set."))
             if f.name == "boards" else
             (Field("resume_path", "text", "Resume Path (on server)", placeholder="/path/to/resume.pdf",
                    help="Blank = ATS_RESUME_PATH (or GREENHOUSE_RESUME_PATH) from .env."),)

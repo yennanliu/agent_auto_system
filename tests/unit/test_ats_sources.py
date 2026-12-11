@@ -605,3 +605,128 @@ def test_arbeitnow_reads_links_in_entity_encoded_descriptions():
                                      "11111111-1111-1111-1111-111111111111&quot;&gt;Apply here&lt;/a&gt;&lt;/p&gt;"}]}
     out = src.arbeitnow_source(_Client({"arbeitnow.com": _Resp(data)}), [], [], log=_no_log)
     assert out["refs"] == [BoardRef("lever", "acme", "11111111-1111-1111-1111-111111111111")]
+
+
+# ── job type / remote scope filters (part 2) ─────────────────────────────────
+
+def _f(types="", scope="", unknown=True):
+    from src.automation.tools.ats_common import ListingFilter, parse_employment_types, split_list
+    return ListingFilter(parse_employment_types(types)[0], split_list(scope), unknown)
+
+
+def test_leads_carry_canonical_employment_types():
+    out = src.himalayas_source(_Client(), [], [], log=_no_log)
+    leads = {m["title"]: m for m in out["manual"]}
+    assert leads["Game Developer"]["employment_types"] == ["contract"]
+    assert leads["Fractional CTO"]["employment_types"] == ["part_time"]
+    assert out["filtered"] == {"type": 0, "scope": 0}
+
+
+def test_type_filter_keeps_only_matching_listings_and_counts_the_rest():
+    out = src.himalayas_source(_Client(), [], [], log=_no_log, filters=_f("contract, part-time"))
+    assert {m["title"] for m in out["manual"]} == {"Game Developer", "Fractional CTO"}
+    assert out["filtered"] == {"type": 3, "scope": 0}
+    out = src.jobicy_source(_Client(), [], [], log=_no_log, filters=_f("internship"))
+    assert [m["title"] for m in out["manual"]] == ["Community Intern (Reedsy Learning)"]
+
+
+def test_scope_filter_reads_hire_countries_and_drops_onsite_jobs():
+    out = src.himalayas_source(_Client(), [], [], log=_no_log, filters=_f(scope="asia, taiwan"))
+    # Worldwide (hivex ×2) and the APAC country list naming Taiwan; not US/UK/PH-only.
+    assert {m["title"] for m in out["manual"]} == {
+        "Full Stack Engineer (China)", "Senior Python developer", "Python developer"}
+    assert out["filtered"]["scope"] == 2
+    out = src.arbeitnow_source(_Client(), [], [], log=_no_log, filters=_f(scope="europe"))
+    # Arbeitnow's two remote jobs state no scope (kept); its onsite jobs are not remote.
+    assert {m["title"] for m in out["manual"]} == {"Customer Incident Response Manager",
+                                                   "Strategic Account Manager Public Sector (m/w/d)"}
+
+
+def test_unknown_type_listings_are_kept_unless_switched_off():
+    kept = src.remoteok_source(_Client(), [], [], log=_no_log, filters=_f("contract"))
+    everything = src.remoteok_source(_Client(), [], [], log=_no_log)
+    untyped = [m for m in everything["manual"] if not m["employment_types"]]
+    assert untyped and len(kept["manual"]) >= len(untyped)
+    strict = src.remoteok_source(_Client(), [], [], log=_no_log, filters=_f("contract", unknown=False))
+    assert all("contract" in m["employment_types"] for m in strict["manual"])
+
+
+def test_filter_runs_before_routing_an_ats_link():
+    data = {"jobs": [{"title": "Backend Engineer", "companyName": "Acme", "guid": "https://himalayas.app/x",
+                      "employmentType": "Full Time",
+                      "description": 'To apply, <a href="https://jobs.lever.co/acme/'
+                                     '11111111-1111-1111-1111-111111111111">click here</a>.'}]}
+    out = src.himalayas_source(_Client({"himalayas.app": _Resp(data)}), [], [], log=_no_log,
+                               filters=_f("contract"))
+    assert out["refs"] == [] and out["manual"] == [] and out["filtered"]["type"] == 1
+
+
+def test_remotive_wwr_and_seek_feed_their_type_and_scope():
+    data = {"jobs": [{"title": "Data Engineer", "company_name": "Acme", "url": "https://remotive.com/1",
+                      "job_type": "contract", "candidate_required_location": "USA, Canada"},
+                     {"title": "Data Engineer", "company_name": "Beta", "url": "https://remotive.com/2",
+                      "job_type": "full_time", "candidate_required_location": "Worldwide"}]}
+    out = src.remotive_source(_Client({"remotive.com": _Resp(data)}), [], [], log=_no_log,
+                              filters=_f("contract"))
+    assert [(m["company"], m["remote_scope"]) for m in out["manual"]] == [("Acme", ["USA", "Canada"])]
+    assert all(j["remote_scope"] == ["Anywhere in the World"]
+               for j in src.parse_wwr_feed(_load("weworkremotely.rss")))
+    seek = src.parse_seek_jobs(_load("jobstreet_sg.json"), "https://sg.jobstreet.com", "Singapore")
+    assert seek and all(j["job_types"] for j in seek)
+    assert src.normalize_job_types(seek[0]["job_types"]) == ["full_time"]
+
+
+def test_hn_type_filter_reads_the_post_header():
+    everything = src.hn_source(_Client(), [], [], log=_no_log)
+    contract = src.hn_source(_Client(), [], [], log=_no_log, filters=_f("contract", unknown=False))
+    total = len(everything["refs"]) + len(everything["manual"])
+    assert len(contract["refs"]) + len(contract["manual"]) < total
+    assert contract["filtered"]["type"] > 0
+    assert all("contract" in m["employment_types"] for m in contract["manual"])
+
+
+def test_collect_passes_filters_and_sums_counts_and_keeps_legacy_sources_working(mocker):
+    legacy = lambda client, kw, loc, log: {"refs": [], "manual": [], "warnings": []}  # noqa: E731
+    mocker.patch.dict(src.SOURCES, {"legacy": legacy})
+    out = src.collect(_Client(), ["himalayas", "jobicy", "legacy"], [], [], log=_no_log,
+                      filters=_f("contract"))
+    # Himalayas: part-time + 3 full-time; Jobicy: part-time, internship + 2 full-time.
+    assert out["filtered_by_type"] == 4 + 4 and out["filtered_by_scope"] == 0
+    assert {m["source"] for m in out["manual"]} == {"himalayas", "jobicy"}
+
+
+def test_run_ats_apply_reports_filter_counts_and_bad_input(tmp_path, mocker):
+    mocker.patch.object(src, "SOURCES", {"himalayas": src.himalayas_source})
+    out = ats.run_ats_apply(first_name="A", last_name="B", email="a@b.c", sources="himalayas",
+                            employment_types="contract, gig, xyz", remote_scope="asia",
+                            ledger_path=str(tmp_path / "l.json"), client=_Client(), adapters={})
+    assert out["employment_types"] == ["contract", "freelance"] and out["remote_scope"] == ["asia"]
+    # Type first (part-time + 3 full-time dropped), then scope on what is left:
+    # the contract job hires in AU / CA / IE / NZ / UK / US, not Asia.
+    assert out["filtered_by_type"] == 4 and out["filtered_by_scope"] == 1
+    assert any("job type 'xyz' not recognised" in w for w in out["warnings"])
+    boards_only = ats.run_ats_apply(first_name="A", last_name="B", email="a@b.c", boards="lever:acme",
+                                    employment_types="contract", ledger_path=str(tmp_path / "l.json"),
+                                    client=_Client(), adapters={})
+    assert any("discovery-source listings only" in w for w in boards_only["warnings"])
+
+
+def test_type_filter_is_sent_to_himalayas_and_jobicy():
+    client = _Client()
+    src.himalayas_source(client, ["engineer"], [], log=_no_log, filters=_f("contract, freelance, part-time"))
+    # freelance has no Himalayas label of its own: Contractor, sent once.
+    assert client.calls[0][1] == {"q": "engineer", "page": 1, "employment_type": "Contractor,Part Time"}
+    client = _Client()
+    src.jobicy_source(client, ["engineer"], [], log=_no_log, filters=_f("contract, part-time"))
+    assert [p for _u, p in client.calls] == [{"count": 50, "tag": "engineer", "type": "contract"},
+                                             {"count": 50, "tag": "engineer", "type": "part-time"}]
+    # freelance / temporary have no Jobicy filter (HTTP 400): one extra unfiltered
+    # request covers them (filtered locally); contract is still asked for by name.
+    for other in ("freelance", "temporary"):
+        client = _Client()
+        src.jobicy_source(client, [], [], log=_no_log, filters=_f(f"contract, {other}"))
+        assert [p for _u, p in client.calls] == [{"count": 50, "type": "contract"}, {"count": 50}]
+    # keyword × type pairs share the 5-request budget.
+    client = _Client()
+    out = src.jobicy_source(client, ["a", "b", "c"], [], log=_no_log, filters=_f("contract, part-time"))
+    assert len(client.calls) == 5 and "5 keyword / job-type pairs" in out["warnings"][0]
