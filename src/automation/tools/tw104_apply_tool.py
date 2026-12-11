@@ -441,6 +441,48 @@ def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
 
 # ── orchestration ────────────────────────────────────────────────────────────
 
+class BrowserNotInstalled(RuntimeError):
+    """Neither Playwright's bundled Chromium nor a system Chrome could launch."""
+
+
+_INSTALL_HINT = "uv run playwright install chromium"
+
+
+def _missing_executable(exc: BaseException) -> bool:
+    msg = str(exc)
+    return "Executable doesn't exist" in msg or "playwright install" in msg
+
+
+def _launch_browser(pw, log: Callable[[str], None]):
+    """Launch the headed browser 104 needs.
+
+    104 serves headless browsers an empty result list, so runs report "found 0
+    jobs" while the site has thousands; a visible window renders results
+    reliably. (Headless needs a virtual display, e.g. Xvfb, on a server.)
+
+    Playwright's bundled Chromium is pinned to the installed playwright version,
+    so a `uv sync` that bumps playwright leaves it missing until someone re-runs
+    `playwright install`. Fall back to the system Chrome then, and if that is not
+    there either, raise :class:`BrowserNotInstalled` naming the fix instead of
+    surfacing Playwright's raw banner as the run error."""
+    kwargs = {"headless": False, "args": ["--disable-blink-features=AutomationControlled"]}
+    try:
+        return pw.chromium.launch(**kwargs)
+    except Exception as exc:  # noqa: BLE001 — classified below
+        if not _missing_executable(exc):
+            raise
+        log("⚠ Playwright's Chromium is not installed — falling back to system Chrome "
+            f"(run `{_INSTALL_HINT}` to fix)")
+    try:
+        return pw.chromium.launch(channel="chrome", **kwargs)
+    except Exception as exc:  # noqa: BLE001 — no usable browser at all
+        raise BrowserNotInstalled(
+            "No browser available for 104.com.tw: Playwright's Chromium is not "
+            "installed (or is out of date for the installed playwright) and system "
+            f"Chrome could not start. Run `{_INSTALL_HINT}` and retry."
+        ) from exc
+
+
 def run_tw104_apply(
     *,
     keyword: str,
@@ -483,14 +525,10 @@ def run_tw104_apply(
 
     warnings: list[str] = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(
-            # 104 serves headless browsers an empty result list, so runs report
-            # "found 0 jobs" while the site has thousands. A visible window
-            # renders results reliably. (Headless needs a virtual display, e.g.
-            # Xvfb, on a server.)
-            headless=False,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
+        try:
+            browser = _launch_browser(pw, log)
+        except BrowserNotInstalled as exc:
+            return {**base, "error": str(exc)}
         ctx = browser.new_context(
             storage_state=state_path,
             user_agent=_UA,
