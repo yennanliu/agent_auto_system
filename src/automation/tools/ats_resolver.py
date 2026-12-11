@@ -52,7 +52,7 @@ _NARROW = ("workable", "recruitee", "teamtailor")  # compact token only
 # Leads from these sources are board listings with a real job title; HN posts
 # (a header, not a title) and Seek / JobStreet (applied by seek_apply) are not.
 RESOLVABLE_SOURCES = frozenset({"remoteok", "remotive", "weworkremotely", "himalayas", "jobicy",
-                                "arbeitnow"})
+                                "arbeitnow", "workingnomads"})
 DEFAULT_CACHE_PATH = "data/ats_resolver.json"
 BOARD_CACHE_PATHS = ("data/greenhouse_boards.json", "data/ats_boards.json")
 MAX_COMPANIES = 30          # companies probed live per run (cache answers are free)

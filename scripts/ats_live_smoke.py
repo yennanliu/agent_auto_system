@@ -39,7 +39,7 @@ from src.automation.tools import ats_apply_tool as ats
 
 DEFAULT_BOARDS = ("greenhouse:figma", "lever:palantir", "ashby:openai", "workable:huggingface")
 DEFAULT_SOURCES = ("hn", "remoteok", "remotive", "weworkremotely", "himalayas", "jobicy",
-                   "arbeitnow", "seek_au", "jobstreet_sg")
+                   "arbeitnow", "workingnomads", "seek_au", "jobstreet_sg")
 
 PROFILE = dict(
     first_name="Test", last_name="DryRun", email="dry-run@example.com", phone="+1 415 555 0100",
