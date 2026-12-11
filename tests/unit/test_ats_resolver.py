@@ -193,6 +193,52 @@ def test_no_board_leads_means_no_work(tmp_path):
     assert boards.calls == [] and out["manual"] and not (tmp_path / "resolver.json").exists()
 
 
+def test_save_cache_merges_with_what_another_run_wrote(tmp_path):
+    path = tmp_path / "sub" / "resolver.json"
+    res.save_cache(str(path), {"acme": {"platform": "lever", "at": "2026-12-01"}})
+    res.save_cache(str(path), {"globex": {"platform": None, "at": "2026-12-02"}})
+    data = json.loads(path.read_text())
+    assert set(data) == {"acme", "globex"} and not list(path.parent.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]", ""])
+def test_unreadable_cache_files_are_treated_as_empty(tmp_path, content):
+    path = tmp_path / "resolver.json"
+    path.write_text(content)
+    assert res.load_cache(str(path)) == {}
+    out = _resolve(tmp_path, [_lead("Acme", "Engineer")], _Boards({("lever", "acme"): ["Engineer"]}))
+    assert [r["board"] for r in out["resolved"]] == ["lever:acme"]
+
+
+@pytest.mark.parametrize("entry", [{"platform": "lever", "at": "yesterday"}, {"platform": "lever"},
+                                   "lever", None])
+def test_malformed_cache_entries_are_never_fresh(entry):
+    assert res.cached(entry, TODAY) == (False, None)
+
+
+def test_a_real_http_429_counts_as_a_throttle(tmp_path):
+    import httpx
+    req = httpx.Request("GET", "https://api.lever.co/v0/postings/acme")
+    err = httpx.HTTPStatusError("429", request=req, response=httpx.Response(429, request=req))
+    assert res._status(err) == 429
+
+    def boards(adapter, client, ref):
+        if ref.platform == "lever":
+            raise err
+        raise RuntimeError("no such board")
+    out = _resolve(tmp_path, [_lead("Acme", "Engineer")], boards)
+    assert out["resolved"] == [] and any("lever" in w for w in out["warnings"])
+    # Not a plain miss: Lever is remembered as unasked, so a later run asks it again.
+    assert out["cache"]["acme"]["unasked"] == ["lever"]
+
+
+def test_leads_without_a_company_or_title_pass_through(tmp_path):
+    boards = _Boards({("lever", "acme"): ["Engineer"]})
+    leads = [_lead("", "Engineer"), _lead("Acme", ""), {"source": "himalayas", "url": "u"}]
+    out = _resolve(tmp_path, leads, boards)
+    assert out["resolved"] == [] and len(out["manual"]) == 3 and boards.calls == []
+
+
 # ── inside run_ats_apply ─────────────────────────────────────────────────────
 
 class _Adapter(ats.Adapter):

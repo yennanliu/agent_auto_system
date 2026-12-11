@@ -215,3 +215,62 @@ async def test_manifest_shows_the_filter_fields_with_their_defaults(client):
     fields = {f["name"]: f for f in spec["fields"]}
     assert fields["include_unknown_type"]["default"] is True
     assert not fields["employment_types"].get("default") and not fields["remote_scope"].get("default")
+
+
+# ── part 3: the employer resolver ────────────────────────────────────────────
+
+@pytest.fixture
+def resolver_on(monkeypatch, mocker, tmp_path):
+    """Resolver on, with a temp cache, no scan caches, no browser."""
+    from src.automation.tools import ats_apply_tool as ats
+    from src.automation.tools import ats_resolver as res
+    from src.automation.tools.ats_greenhouse import GreenhouseAdapter
+    monkeypatch.setenv("ATS_RESOLVER_ENABLED", "1")
+    monkeypatch.setenv("ATS_RESOLVER_CACHE", str(tmp_path / "resolver.json"))
+    monkeypatch.setattr(res, "BOARD_CACHE_PATHS", ())
+    monkeypatch.setattr(res, "PROBE_GAP_S", 0)
+    mocker.patch.object(ats, "launch_browser")
+    mocker.patch("playwright.sync_api.sync_playwright")
+    applied = []
+
+    def apply(self, page, job, answers, dry_run, log):
+        applied.append((job["token"], job["job_id"], dry_run))
+        return {**ats.entry_for(job, answers), "status": "prepared", "submitted": False}
+    mocker.patch.object(GreenhouseAdapter, "load_form", lambda self, client, job: {})
+    mocker.patch.object(GreenhouseAdapter, "plan", lambda self, form, job, profile, fn: ([], []))
+    mocker.patch.object(GreenhouseAdapter, "apply", apply)
+    resume = tmp_path / "cv.pdf"
+    resume.write_bytes(b"%PDF-1.4")
+    return {"applied": applied, "cache": tmp_path / "resolver.json", "resume": str(resume)}
+
+
+async def test_a_board_lead_is_resolved_to_the_employers_greenhouse_job(net, run_job, resolver_on):
+    # DataAnnotation's "Game Developer" (on Himalayas) is also on its own Greenhouse board.
+    net.add("boards-api.greenhouse.io/v1/boards/dataannotation/jobs", lambda r: httpx.Response(200, json={
+        "jobs": [{"id": 123, "title": "Game Developer", "location": {"name": "Remote"}},
+                 {"id": 124, "title": "Data Engineer", "location": {"name": "Remote"}}]}))
+    run, result = await run_job({"sources": "himalayas", "employment_types": "contract",
+                                 "resume_path": resolver_on["resume"]})
+    assert run.status == "success", run.error
+    assert result["resolved_count"] == 1
+    assert result["resolved"][0]["board"] == "greenhouse:dataannotation"
+    # Prepared in dry-run only, never submitted; the other job on the board is untouched.
+    assert resolver_on["applied"] == [("dataannotation", "123", True)]
+    assert [a["submitted"] for a in result["applied"]] == [False]
+    assert "Game Developer" not in {m["title"] for m in result["manual"]}
+    cache = json.loads(resolver_on["cache"].read_text())
+    assert cache["dataannotation"]["platform"] == "greenhouse"
+
+
+async def test_unresolved_leads_stay_manual_and_misses_are_cached(net, run_job, resolver_on):
+    run, result = await run_job({"sources": "himalayas", "resume_path": resolver_on["resume"]})
+    assert run.status == "success", run.error
+    assert result["resolved_count"] == 0 and resolver_on["applied"] == []
+    assert {m["source"] for m in result["manual"]} == {"himalayas"}
+    cache = json.loads(resolver_on["cache"].read_text())
+    assert cache and all(not e.get("platform") for e in cache.values())
+    # A second run answers from the cache: no ATS board is asked again.
+    probes = len(net.hits("greenhouse.io")) + len(net.hits("lever.co"))
+    assert probes > 0
+    await run_job({"sources": "himalayas", "resume_path": resolver_on["resume"]})
+    assert len(net.hits("greenhouse.io")) + len(net.hits("lever.co")) == probes
