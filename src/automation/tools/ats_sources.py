@@ -629,8 +629,15 @@ def workingnomads_source(client, keywords, locations, log: Callable = noop,
               and not filters.reject(normalize_job_types([], j["title"]), j["remote_scope"])]
     for j in wanted[:_WN_MAX_REDIRECTS]:
         target = _employer_url(client, j["url"])
-        if target:
-            j["apply_url"] = j["employer_url"] = target
+        if not target:
+            continue
+        j["employer_url"] = target
+        ref = detect_ats(target)
+        if ref and ref.job_id:
+            j["apply_url"] = target           # one ATS job: routed and applied to
+        else:
+            # An employer page, or a whole ATS board: applying to every job on
+            # that board would go well past the one role listed, so it's a link.
             j["reason"] = "via Working Nomads — url is the employer's page its apply link leads to"
     return _board_jobs("workingnomads", "Working Nomads", jobs, keywords, locations, log, filters=filters)
 

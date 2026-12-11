@@ -861,3 +861,12 @@ def test_collect_keeps_distinct_roles_behind_one_employer_page(mocker):
     mocker.patch.dict(src.SOURCES, {"workingnomads": wn, "remotive": other})
     out = src.collect(_Client(), ["workingnomads", "remotive"], [], [])
     assert [m["title"] for m in out["manual"]] == ["Senior Vue Developer", "Senior C++ Developer"]
+
+
+def test_working_nomads_redirect_to_a_whole_ats_board_is_a_link_not_a_board_ref(mocker):
+    mocker.patch.dict(WN_REDIRECTS, {"2087124": "https://jobs.lever.co/acme"})
+    out = src.workingnomads_source(_Client(), ["devops"], [], log=_no_log)
+    assert out["refs"] == []                       # not every Acme job, just this one lead
+    lead = next(m for m in out["manual"] if m["title"] == "Senior DevOps Engineer")
+    assert lead["url"] == "https://jobs.lever.co/acme"
+    assert lead["source_url"] == "https://www.workingnomads.com/job/go/2087124/"
