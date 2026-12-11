@@ -1,0 +1,130 @@
+{
+  "links": {
+    "first": "https://www.arbeitnow.com/api/job-board-api?page=1",
+    "last": null,
+    "prev": null,
+    "next": "https://www.arbeitnow.com/api/job-board-api?page=2"
+  },
+  "meta": {
+    "current_page": 1,
+    "per_page": 300,
+    "terms": "This is a free public API for jobs, please do not abuse. I would appreciate linking back to the site. By using the API, you agree to the terms of service present on Arbeitnow.com. For commercial use, please get in touch and propose a monthly fee in €. In general, donations are welcome: https://paypal.me/adithyasri"
+  },
+  "data": [
+    {
+      "slug": "remote-customer-incident-response-manager-313067",
+      "company_name": "ElevenLabs",
+      "title": "Customer Incident Response Manager",
+      "description": "<h2>About ElevenLabs</h2><p style=\"min-height:1.5em\">ElevenLabs is an AI research and product company transforming how we interact with technology.</p><p style=\"min-height:1.5em\">We launched in January 2023 with the first human-like AI voice model. Today, we serve millions of users and thousands of businesses - from fast-growing startups to large enterprises like Deutsche Telekom and Meta. Our inv",
+      "remote": true,
+      "url": "https://www.arbeitnow.com/jobs/companies/elevenlabs/remote-customer-incident-response-manager-313067",
+      "tags": [
+        "Revenue"
+      ],
+      "job_types": [
+        "Full Time"
+      ],
+      "location": "Remote",
+      "created_at": 1796960418
+    },
+    {
+      "slug": "remote-strategic-account-manager-public-sector-karlsruhe-174480",
+      "company_name": "virtual7 GmbH",
+      "title": "Strategic Account Manager Public Sector (m/w/d)",
+      "description": "<p><span style=\"color:#5a5f72\">Als IT-Dienstleister treiben wir die Digitalisierung des öffentlichen Sektors voran und schaffen echten Mehrwert für Millionen Menschen in Deutschland. Wir können vieles richtig gut, aber eben noch nicht alles. Darum suchen wir immer wieder neue Kolleg:innen, die mit ihren Ideen, ihrem Können und Engagement etwas bewegen wollen. Fühlst du dich angesprochen? Dann gest",
+      "remote": true,
+      "url": "https://www.arbeitnow.com/jobs/companies/virtual7-gmbh/remote-strategic-account-manager-public-sector-karlsruhe-174480",
+      "tags": [
+        "Core Cluster Sales",
+        "Remote"
+      ],
+      "job_types": [
+        "Experienced",
+        "fulltime permanent"
+      ],
+      "location": "Homeoffice",
+      "created_at": 1796959896
+    },
+    {
+      "slug": "security-consulting-architect-public-sector-83589",
+      "company_name": "Elastic",
+      "title": "Security Consulting Architect (Public sector)",
+      "description": "&lt;div class=&quot;content-intro&quot;&gt;&lt;p&gt;Elastic, the Search AI Company, enables everyone to find the answers they need in real time, using all their data, at scale — unleashing the potential of businesses and people. The Elastic Search AI Platform, used by more than 50% of the Fortune 500, brings together the precision of search and the intelligence of AI to enable everyone to accelera",
+      "remote": false,
+      "url": "https://www.arbeitnow.com/jobs/companies/elastic/security-consulting-architect-public-sector-83589",
+      "tags": [
+        "Consulting - EMEA"
+      ],
+      "job_types": [],
+      "location": "",
+      "created_at": 1796961324
+    },
+    {
+      "slug": "sachbearbeiter-schadenmanagement-berlin-30437",
+      "company_name": "Ralph",
+      "title": "Sachbearbeiter Schadenmanagement (m/w/d)",
+      "description": "<p style=\"min-height:1.5em\">Ralph baut das Operating System für Wohnimmobilien. Der Markt ist riesig, und er läuft noch größtenteils auf Aktenordnern, Outlook und USB-Sticks. Wir sind der erste AI Property Manager, der auf einem eigenen Operating System läuft, und betreiben Gebäude damit End-to-End. Ralph OS automatisiert Zahlungen, Buchhaltung, Compliance und Kommunikation. AI-Agenten bereiten di",
+      "remote": false,
+      "url": "https://www.arbeitnow.com/jobs/companies/ralph/sachbearbeiter-schadenmanagement-berlin-30437",
+      "tags": [
+        "Operations"
+      ],
+      "job_types": [
+        "Full Time"
+      ],
+      "location": "Berlin HQ",
+      "created_at": 1796960413
+    },
+    {
+      "slug": "werkstudent-influencer-marketing-berlin-169385",
+      "company_name": "Rosental Organics GmbH",
+      "title": "Werkstudent Influencer Marketing (m/w/d)",
+      "description": "<p><span style=\"color:#121317\">Influencer Marketing ist für Rosental Organics ein wichtiger Kanal, um Menschen von wirksamer, organischer Hautpflege zu überzeugen. In dieser Rolle unterstützt du unser Influencer-Marketing-Team im Tagesgeschäft und sorgst dafür, dass Partnerschaften, Codes und Tracking reibungslos laufen. Den Kanal lernst du von Grund auf kennen und übernimmst schnell eigene Themen",
+      "remote": false,
+      "url": "https://www.arbeitnow.com/jobs/companies/rosental-organics-gmbh/werkstudent-influencer-marketing-berlin-169385",
+      "tags": [
+        "Social Media & Influencer Marketing"
+      ],
+      "job_types": [
+        "Student college",
+        "parttime fixed term"
+      ],
+      "location": "Berlin, Berlin, Deutschland",
+      "created_at": 1796938308
+    },
+    {
+      "slug": "senior-ict-system-spezialist-genesys-engage-betrieb-ops-refnr-48546-zurich-285455",
+      "company_name": "Wavestone Germany AG",
+      "title": "Senior ICT-System-Spezialist (m/w/d) - Genesys Engage Betrieb & OPS (Ref.Nr.: 48546)",
+      "description": "Für ein langfristiges Projekt bei unserem Kunden in Bern (mit Remote-Anteil), suchen wir einen Senior ICT-System-Spezialist (m/w/d) - Genesys Engage Betrieb & OPS.\n<br><br><strong>Key Facts</strong><br>Start: 01.02.2027<br>Dauer: Nicht bekannt<br>Auslastung: 100 %<br>Einsatzart: <br>Einsatzort: Kanton Zürich<br>Einsatzland: Schweiz<p><br></p><p>Ihre Aufgaben<br><br>• Den stabilen Betrieb von Genes",
+      "remote": false,
+      "url": "https://www.arbeitnow.ch/jobs/companies/wavestone-germany-ag/senior-ict-system-spezialist-genesys-engage-betrieb-ops-refnr-48546-zurich-285455",
+      "tags": [
+        "System and Network Administration"
+      ],
+      "job_types": [
+        "Selbstständiger / freelancer",
+        "freelance",
+        "berufserfahren"
+      ],
+      "location": "Zürich",
+      "created_at": 1796918446
+    },
+    {
+      "slug": "director-sales-maidstone-united-kingdom-484813",
+      "company_name": "Caseware",
+      "title": "Director Sales",
+      "description": "munication from us will come from email addresses ending in ----- and our open positions are always listed on reputable job boards and on our website </span><a rel=\"noreferrer noopener\" href=\"https://jobs.lever.co/caseware\"><span data-ccp-charstyle=\"Hyperlink\">https://job",
+      "remote": false,
+      "url": "https://www.arbeitnow.co.uk/jobs/companies/caseware/director-sales-maidstone-united-kingdom-484813",
+      "tags": [
+        "QBRs"
+      ],
+      "job_types": [
+        "Full Time - Permanent"
+      ],
+      "location": "Maidstone, United Kingdom",
+      "created_at": 1796958420
+    }
+  ]
+}

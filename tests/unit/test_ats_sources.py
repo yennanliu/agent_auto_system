@@ -54,6 +54,12 @@ class _Client:
             return _Resp(_load("remotive.json"))
         if "weworkremotely.com" in url:
             return _Resp(text=_load("weworkremotely.rss"))
+        if "himalayas.app" in url:
+            return _Resp(_load("himalayas_search.json"))
+        if "jobicy.com" in url:
+            return _Resp(_load("jobicy_jobs.json"))
+        if "arbeitnow.com" in url:
+            return _Resp(_load("arbeitnow_page1.json"))
         return _Resp({}, status=404)
 
     def post(self, url, json=None):
@@ -228,6 +234,122 @@ def test_collect_merges_dedupes_and_reports_unknown_or_failing_sources():
 def test_resolve_sources_aliases():
     assert src.resolve_sources(["Hacker News", "wwr", "remote-ok", "x"]) == (
         ["hn", "weworkremotely", "remoteok"], ["x"])
+    assert src.resolve_sources(["Himalayas", "jobicy", "Arbeit Now"]) == (
+        ["himalayas", "jobicy", "arbeitnow"], [])
+
+
+# ── Himalayas / Jobicy / Arbeitnow (captured Dec 2026) ───────────────────────
+
+def _no_log(_m):
+    pass
+
+
+def test_himalayas_parses_type_scope_and_marks_unrestricted_jobs_worldwide():
+    jobs = {j["title"]: j for j in src.parse_himalayas_jobs(_load("himalayas_search.json"))}
+    game = jobs["Game Developer"]
+    assert game["job_types"] == ["Contractor"] and game["company_slug"] == "dataannotation"
+    assert "Canada" in game["remote_scope"] and game["location"].startswith("Remote (Australia, Canada")
+    assert jobs["Fractional CTO"]["job_types"] == ["Part Time"]
+    # An empty locationRestrictions list is Himalayas' "hire from anywhere".
+    assert jobs["Python developer"]["remote_scope"] == ["Worldwide"]
+    assert jobs["Python developer"]["location"] == "Remote (Worldwide)"
+    assert all(j["url"].startswith("https://himalayas.app/companies/") for j in jobs.values())
+
+
+def test_himalayas_source_searches_each_keyword_and_keeps_type_on_the_lead():
+    client = _Client()
+    out = src.himalayas_source(client, ["developer", "cto"], [], log=_no_log)
+    # One page per keyword: a short page (< 20) means there is no next page.
+    assert [p for _u, p in client.calls] == [{"q": "developer", "page": 1}, {"q": "cto", "page": 1}]
+    leads = {m["title"]: m for m in out["manual"]}
+    assert set(leads) == {"Game Developer", "Fractional CTO", "Senior Python developer", "Python developer"}
+    assert leads["Fractional CTO"]["job_types"] == ["Part Time"]
+    assert leads["Fractional CTO"]["remote_scope"] == ["Philippines"]
+    assert leads["Game Developer"]["company_slug"] == "dataannotation"
+    assert all(m["source"] == "himalayas" and m["source_url"] == m["url"] for m in out["manual"])
+    assert out["refs"] == [] and out["warnings"] == []
+
+
+def test_himalayas_location_filter_reads_the_hire_countries():
+    out = src.himalayas_source(_Client(), [], ["taiwan"], log=_no_log)
+    assert [m["title"] for m in out["manual"]] == ["Full Stack Engineer (China)"]
+    out = src.himalayas_source(_Client(), [], ["worldwide"], log=_no_log)
+    assert {m["title"] for m in out["manual"]} == {"Senior Python developer", "Python developer"}
+
+
+def test_himalayas_pages_until_a_short_page_and_caps_keywords():
+    full = {"jobs": [{"title": f"Engineer {i}", "guid": f"https://himalayas.app/j/{i}"} for i in range(20)]}
+    client = _Client({"himalayas.app": _Resp(full)})
+    out = src.himalayas_source(client, [], [], log=_no_log)
+    assert [p for _u, p in client.calls] == [{"page": 1}, {"page": 2}]      # max 2 pages
+    assert len(out["manual"]) == 20                                          # same page twice: deduped
+    many = src.himalayas_source(_Client(), [f"k{i}" for i in range(7)], [], log=_no_log)
+    assert many["warnings"] == ["himalayas: searched only the first 5 keywords"]
+
+
+def test_jobicy_parses_type_and_splits_the_geo_list():
+    jobs = {j["title"]: j for j in src.parse_jobicy_jobs(_load("jobicy_jobs.json"))}
+    assert jobs["Senior GTM Engineer"]["job_types"] == ["Contract"]
+    intern = jobs["Community Intern (Reedsy Learning)"]
+    assert intern["remote_scope"] == ["Canada", "France", "Netherlands", "Spain", "UK", "USA"]
+    assert intern["location"] == "Remote (Canada, France, Netherlands, Spain, UK, USA)"
+    assert intern["company_slug"] == "reedsy"
+
+
+def test_jobicy_source_sends_one_tag_per_keyword():
+    client = _Client()
+    out = src.jobicy_source(client, ["engineer"], [], log=_no_log)
+    assert client.calls == [(src._JOBICY, {"count": 50, "tag": "engineer"})]
+    titles = {m["title"] for m in out["manual"]}
+    assert {"Senior GTM Engineer", "Staff Corporate IT Engineer"} <= titles
+    assert all(m["url"].startswith("https://jobicy.com/jobs/") for m in out["manual"])
+    browse = _Client()
+    src.jobicy_source(browse, [], [], log=_no_log)
+    assert browse.calls == [(src._JOBICY, {"count": 50})]
+
+
+def test_arbeitnow_never_calls_an_onsite_job_remote():
+    jobs = {j["title"]: j for j in src.parse_arbeitnow_jobs(_load("arbeitnow_page1.json"))}
+    assert jobs["Customer Incident Response Manager"]["location"] == "Remote"
+    assert jobs["Strategic Account Manager Public Sector (m/w/d)"]["location"] == "Remote"   # "Homeoffice"
+    onsite = jobs["Security Consulting Architect (Public sector)"]                         # empty location
+    assert onsite["location"] == "Germany" and onsite["remote_scope"] == []
+    assert jobs["Sachbearbeiter Schadenmanagement (m/w/d)"]["location"] == "Berlin HQ"
+    assert jobs["Werkstudent Influencer Marketing (m/w/d)"]["job_types"] == ["Student college",
+                                                                           "parttime fixed term"]
+    out = src.arbeitnow_source(_Client(), [], ["remote"], log=_no_log)
+    assert {m["title"] for m in out["manual"]} == {"Customer Incident Response Manager",
+                                                   "Strategic Account Manager Public Sector (m/w/d)"}
+
+
+def test_arbeitnow_reads_two_pages_and_does_not_route_a_footer_ats_link():
+    client = _Client()
+    out = src.arbeitnow_source(client, [], [], log=_no_log)
+    assert [p for _u, p in client.calls] == [{"page": 1}, {"page": 2}]
+    assert len(out["manual"]) == 7                                           # page 2 repeated: deduped
+    # Caseware's only Lever link sits in an anti-fraud footer, not an apply line.
+    assert out["refs"] == []
+    assert any(m["company"] == "Caseware" for m in out["manual"])
+    last = {**_load("arbeitnow_page1.json"), "links": {"next": None}}
+    one = _Client({"arbeitnow.com": _Resp(last)})
+    src.arbeitnow_source(one, [], [], log=_no_log)
+    assert len(one.calls) == 1
+
+
+def test_new_boards_route_an_apply_link_in_the_listing_text():
+    data = {"jobs": [{"title": "Backend Engineer", "companyName": "Acme", "guid": "https://himalayas.app/x",
+                      "employmentType": "Contractor",
+                      "description": 'To apply, <a href="https://jobs.lever.co/acme/'
+                                     '11111111-1111-1111-1111-111111111111">click here</a>.'}]}
+    out = src.himalayas_source(_Client({"himalayas.app": _Resp(data)}), [], [], log=_no_log)
+    assert out["refs"] == [BoardRef("lever", "acme", "11111111-1111-1111-1111-111111111111")]
+    assert out["manual"] == []
+
+
+def test_collect_runs_the_new_sources_together():
+    out = src.collect(_Client(), ["himalayas", "jobicy", "arbeitnow"], [], [], log=_no_log)
+    assert {m["source"] for m in out["manual"]} == {"himalayas", "jobicy", "arbeitnow"}
+    assert out["warnings"] == []
 
 
 # ── into run_ats_apply ───────────────────────────────────────────────────────

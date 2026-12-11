@@ -14,7 +14,8 @@ Usage:
     uv run python scripts/ats_live_smoke.py --headed              # watch it fill
     uv run python scripts/ats_live_smoke.py --boards "" --sources hn   # one discovery source
 
-Each discovery source (hn, remoteok, remotive, weworkremotely) is checked the
+Each discovery source (hn, remoteok, remotive, weworkremotely, himalayas, jobicy,
+arbeitnow, …) is checked the
 same way with keywords="engineer": it must return jobs or manual leads, and any
 ATS job it routes must fill cleanly.
 
@@ -37,7 +38,8 @@ from pathlib import Path
 from src.automation.tools import ats_apply_tool as ats
 
 DEFAULT_BOARDS = ("greenhouse:figma", "lever:palantir", "ashby:openai", "workable:huggingface")
-DEFAULT_SOURCES = ("hn", "remoteok", "remotive", "weworkremotely", "seek_au", "jobstreet_sg")
+DEFAULT_SOURCES = ("hn", "remoteok", "remotive", "weworkremotely", "himalayas", "jobicy",
+                   "arbeitnow", "seek_au", "jobstreet_sg")
 
 PROFILE = dict(
     first_name="Test", last_name="DryRun", email="dry-run@example.com", phone="+1 415 555 0100",
