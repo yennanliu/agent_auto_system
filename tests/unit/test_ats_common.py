@@ -881,6 +881,11 @@ def test_parse_employment_types_accepts_shorthand_and_reports_the_rest():
     (["Russia"], ["us"], False),                             # whole words only
     (["United States"], ["us"], True), (["Taiwan", "Japan"], ["taiwan"], True),
     (["Philippines"], ["asia"], False),                      # no per-country presets
+    # Regions are not "anywhere" (live scope strings, Dec 2026)
+    (["Asia"], ["europe"], False), (["APAC"], ["latam"], False), (["Asia Only"], ["americas"], False),
+    (["Europe Only"], ["asia"], False), (["LATAM"], ["europe"], False),
+    (["Asia Only"], ["asia"], True), (["Latin America & the Caribbean"], ["latam"], True),
+    (["European timezones"], ["europe"], True),
     (["USA"], [], True),                                     # no filter
 ])
 def test_scope_matches(scope, wanted, ok):

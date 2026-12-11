@@ -191,7 +191,8 @@ def parse_employment_types(text: str) -> tuple[list[str], list[str]]:
 # Scope words that mean "hire from anywhere", and the region names boards use
 # for the same place. A wanted entry matches a scope entry when it, or one of
 # its aliases, appears there as a whole word.
-_ANYWHERE = re.compile(r"\b(worldwide|anywhere|global|globally|international)\b", re.I)
+# (Not ``_ANYWHERE``: that name is the answer rules' region pattern further down.)
+_SCOPE_ANYWHERE = re.compile(r"\b(worldwide|anywhere|global|globally|international)\b", re.I)
 _SCOPE_ALIASES = {
     "asia": ("asia", "apac", "asia pacific", "asia-pacific"),
     "apac": ("apac", "asia", "asia pacific", "asia-pacific"),
@@ -213,7 +214,7 @@ def scope_matches(scope: list[str], wanted: list[str]) -> bool:
     if not wanted or not scope:
         return True
     text = " | ".join(scope).lower()
-    if _ANYWHERE.search(text):
+    if _SCOPE_ANYWHERE.search(text):
         return True
     for w in wanted:
         w = w.strip().lower()
