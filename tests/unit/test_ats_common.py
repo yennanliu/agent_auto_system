@@ -816,3 +816,89 @@ def test_submitting_twice_keeps_ownership(tmp_path):
     with ac.ledger_claim(path, "acme/1") as claim:
         assert claim.submitting() and claim.submitting()        # re-assert after unconfirmed
     assert ac.load_ledger(path)["acme/1"]["status"] == "pending"
+
+
+# ── job type / remote scope (board listings) ────────────────────────────────
+
+@pytest.mark.parametrize("label, types", [
+    # Himalayas / Jobicy / Remotive / Seek, as returned live (Dec 2026)
+    ("Full Time", ["full_time"]), ("Part Time", ["part_time"]), ("Contractor", ["contract"]),
+    ("Temporary", ["temporary"]), ("Intern", ["internship"]), ("Volunteer", ["other"]),
+    ("Other", ["other"]), ("full-time", ["full_time"]), ("part-time", ["part_time"]),
+    ("contract", ["contract"]), ("freelance", ["freelance"]), ("internship", ["internship"]),
+    ("full_time", ["full_time"]), ("Contract/Temp", ["contract", "temporary"]),
+    ("Casual/Vacation", ["part_time"]),
+    # Arbeitnow's free-text labels (EN / DE / FR)
+    ("fulltime permanent", ["full_time"]), ("Full Time - Permanent", ["full_time"]),
+    ("Perm - Full-time", ["full_time"]), ("Employee / Full-Time", ["full_time"]),
+    ("fulltime fixed term", ["full_time", "contract"]),
+    ("parttime fixed term", ["part_time", "contract"]), ("parttime permanent", ["part_time"]),
+    ("Unbefristeter arbeitsvertrag", ["full_time"]),
+    ("Indefinite contract (unbefristeter arbeitsvertrag)", ["full_time"]),
+    ("Cdi - contrat à durée indéterminée", ["full_time"]), ("befristet", ["contract"]),
+    ("Werkstudent", ["part_time"]), ("working student", ["part_time"]),
+    ("Selbstständiger / freelancer", ["freelance"]), ("apprenticeship", ["internship"]),
+    # seniority-only labels say nothing about the type
+    ("Experienced", []), ("berufserfahren", []), ("Mid", []), ("Student college", []), ("teamleitung", []),
+])
+def test_board_job_type_labels_normalise(label, types):
+    assert ac.normalize_job_types([label]) == types
+
+
+@pytest.mark.parametrize("title, types", [
+    ("Inside Sales Contractor", ["contract"]),               # Remotive labelled this full_time
+    ("Backend Engineer (Contract)", ["contract"]),
+    ("Technical Support Engineer Contract", ["contract"]),
+    ("Senior Engineer | Contract | Remote", ["contract"]),
+    ("Contract Manager", []),                                # the job is managing contracts
+    ("Fractional CTO - Part-time", ["part_time"]),
+    ("Freelance Designer", ["freelance"]),
+    ("Software Engineering Intern", ["internship"]),
+    ("Internal Tools Engineer", []),
+])
+def test_title_words_add_a_job_type(title, types):
+    assert ac.normalize_job_types([], title) == types
+
+
+def test_labels_and_title_combine_in_canonical_order():
+    assert ac.normalize_job_types(["Full Time", "Experienced"], "Data Engineer (Contract)") == [
+        "full_time", "contract"]
+    assert ac.normalize_job_types(None) == []
+
+
+def test_parse_employment_types_accepts_shorthand_and_reports_the_rest():
+    assert ac.parse_employment_types("contract, Part-time, FT, freelancer, gig, xyz") == (
+        ["contract", "part_time", "full_time", "freelance"], ["xyz"])
+    assert ac.parse_employment_types("") == ([], [])
+
+
+@pytest.mark.parametrize("scope, wanted, ok", [
+    (["Worldwide"], ["taiwan"], True), (["Anywhere in the World"], ["asia"], True),
+    ([], ["asia"], True),                                    # not stated: kept
+    (["APAC"], ["asia"], True), (["Asia-Pacific"], ["asia"], True),
+    (["EMEA"], ["europe"], True), (["EU"], ["europe"], True),
+    (["USA", "Canada"], ["asia", "taiwan"], False),
+    (["Russia"], ["us"], False),                             # whole words only
+    (["United States"], ["us"], True), (["Taiwan", "Japan"], ["taiwan"], True),
+    (["Philippines"], ["asia"], False),                      # no per-country presets
+    # Regions are not "anywhere" (live scope strings, Dec 2026)
+    (["Asia"], ["europe"], False), (["APAC"], ["latam"], False), (["Asia Only"], ["americas"], False),
+    (["Europe Only"], ["asia"], False), (["LATAM"], ["europe"], False),
+    (["Asia Only"], ["asia"], True), (["Latin America & the Caribbean"], ["latam"], True),
+    (["European timezones"], ["europe"], True),
+    (["USA"], [], True),                                     # no filter
+])
+def test_scope_matches(scope, wanted, ok):
+    assert ac.scope_matches(scope, wanted) is ok
+
+
+def test_listing_filter_reject_reasons():
+    f = ac.ListingFilter(["contract"], ["asia"])
+    assert f.active and ac.NO_FILTER.active is False
+    assert f.reject(["contract"], ["APAC"]) == ""
+    assert f.reject(["full_time"], ["APAC"]) == "type"
+    assert f.reject([], ["APAC"]) == ""                       # unknown type kept by default
+    assert ac.ListingFilter(["contract"], include_unknown_type=False).reject([], []) == "type"
+    assert f.reject(["contract"], ["USA"]) == "scope"
+    assert f.reject(["contract"], [], onsite=True) == "scope"  # onsite is never remote
+    assert ac.ListingFilter(["contract"]).reject(["contract"], [], onsite=True) == ""

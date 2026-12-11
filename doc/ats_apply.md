@@ -65,6 +65,31 @@ lead as a manual link.
 The job boards' API terms ask for a link back and credit. Every lead keeps the board's own
 job URL and names the board in `reason`.
 
+### Job type and remote scope (`employment_types`, `remote_scope`)
+
+Two optional filters for **source listings** (boards you paste are not filtered by them):
+
+| Field | Example | Keeps |
+|---|---|---|
+| `employment_types` | `contract, part_time` | listings of any of these types: `full_time`, `part_time`, `contract`, `freelance`, `internship`, `temporary` (`pt`, `ft`, `contractor`, `gig`… are accepted) |
+| `remote_scope` | `worldwide, asia, taiwan` | remote listings that may hire there. A listing that says worldwide / anywhere, or doesn't say, always matches. `asia` also matches `APAC`, `europe` matches `EU` / `EMEA`, `us` matches `USA` / `United States`; there are no per-country presets (`asia` doesn't match `Philippines`). A bare "Remote" location counts as not stated. Onsite listings are dropped: Arbeitnow's onsite jobs, HN posts whose header says onsite / hybrid and never remote, and Seek / JobStreet jobs that don't say remote or work from home. A remote Arbeitnow job shows its office city in the location but states no scope |
+| `include_unknown_type` | on (default) | with `employment_types` set, also listings whose type nobody states (Remote OK, We Work Remotely) |
+
+The type comes from the board's own label, normalised by `ats_common.normalize_job_types`:
+Himalayas `Contractor`, Jobicy `part-time`, Remotive `job_type`, Seek / JobStreet
+`workTypes`, Arbeitnow's English / German / French labels (`parttime fixed term` = part-time
++ contract, `Unbefristeter arbeitsvertrag` = full-time, `Werkstudent` = part-time). Title
+words add a type: `Contractor`, `Freelance`, `Part-time`, `Intern(ship)`, and `Contract` when
+set apart (`… (Contract)`, `… | Contract`, a trailing `Contract`; not `Contract Manager`).
+HN posts are typed from their header (`Acme | Engineer | Contract | Remote`). The filter
+runs before a listing's ATS link is routed, so a full-time job never reaches the adapters
+on a contract-only run. Himalayas (`employment_type=`, comma-separated) and Jobicy (`type=`,
+one request per type; it has no `freelance` / `temporary` filter, so those get one
+unfiltered request) filter on their side too, so the request budget goes to jobs of the
+wanted type. Every lead carries `employment_types` (`[]` = unknown) and, where
+the board says, `job_types` (its own labels) and `remote_scope`. The result reports
+`filtered_by_type` / `filtered_by_scope`.
+
 **Not built:** **Built In** only shows the employer link to signed-in users (`applyUrl` is
 empty when signed out), and its Apply button opens a login popup. **Google Jobs** has no
 official API, and the usual route (SerpAPI) needs a paid key, so it couldn't be tested

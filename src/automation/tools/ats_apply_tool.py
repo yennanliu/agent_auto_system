@@ -32,6 +32,8 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel
 
 from src.automation.tools.ats_common import (
+    EMPLOYMENT_TYPES,
+    ListingFilter,
     build_profile,
     first_visible,
     interleave,
@@ -40,6 +42,7 @@ from src.automation.tools.ats_common import (
     match_title,
     noop,
     off_loop,
+    parse_employment_types,
     record_applied,
     split_list,
     url_path_has,
@@ -388,6 +391,9 @@ def run_ats_apply(
     reason_for_leaving: str = "",
     has_criminal_record: bool = False,
     sources: str = "",
+    employment_types: str = "",
+    remote_scope: str = "",
+    include_unknown_type: bool = True,
     max_applications: int = 5,
     max_per_board: int = 0,
     max_scans_per_board: int = 0,
@@ -428,9 +434,19 @@ def run_ats_apply(
         refs.append(ref)
 
     source_list = split_list(sources)
+    wanted_types, bad_types = parse_employment_types(employment_types)
+    warnings.extend(f"job type '{t}' not recognised (use: {', '.join(EMPLOYMENT_TYPES)})"
+                    for t in bad_types)
+    listing_filter = ListingFilter(wanted_types, split_list(remote_scope), include_unknown_type)
+    if listing_filter.active and not source_list:
+        warnings.append("job type / remote scope filters apply to discovery-source listings "
+                        "only — boards you paste are not filtered by them")
     base = {"boards": board_list, "sources": source_list, "keywords": keywords,
             "location": location, "dry_run": dry_run, "applied": [], "skipped": [],
             "manual": [], "warnings": warnings}
+    if listing_filter.active:
+        base.update(employment_types=wanted_types, remote_scope=list(listing_filter.remote_scope),
+                    filtered_by_type=0, filtered_by_scope=0)
     if not refs and not source_list:
         return {**base, "error": "No usable boards or sources given. Paste board URLs, use "
                                  f"platform:token with one of: {', '.join(SUPPORTED)}, or pick "
@@ -446,8 +462,12 @@ def run_ats_apply(
         if source_list:
             from src.automation.tools.ats_sources import collect
             log(f"Collecting jobs from discovery sources: {', '.join(source_list)}...")
-            found = collect(client, source_list, split_list(keywords), split_list(location), log)
+            found = collect(client, source_list, split_list(keywords), split_list(location), log,
+                            filters=listing_filter)
             warnings.extend(found["warnings"])
+            if listing_filter.active:
+                base.update(filtered_by_type=found["filtered_by_type"],
+                            filtered_by_scope=found["filtered_by_scope"])
             source_manual = found["manual"]
             for ref in found["refs"]:
                 if ref not in refs:
