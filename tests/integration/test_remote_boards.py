@@ -12,6 +12,7 @@ import httpx
 import pytest
 from sqlmodel import Session
 
+from src.automation import cancellation
 from src.models import Job, Run
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
@@ -81,6 +82,9 @@ def run_job(test_engine, mocker, tmp_path, monkeypatch):
             s.commit()
             s.refresh(run)
             run_id = run.id
+        # registry.register does this for a real launch: SQLite reuses run ids,
+        # and an earlier test may have cancelled one with this id.
+        cancellation.clear(run_id)
         await execute_run(run_id, "ats_apply", payload)
         with Session(test_engine) as s:
             run = s.get(Run, run_id)
