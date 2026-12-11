@@ -65,6 +65,31 @@ lead as a manual link.
 The job boards' API terms ask for a link back and credit. Every lead keeps the board's own
 job URL and names the board in `reason`.
 
+### Finding board leads on the employer's own ATS (`resolve_employers`)
+
+The remote boards rarely expose the employer's form, so their listings are manual leads.
+With `resolve_employers` on (the default; `ATS_RESOLVER_ENABLED=0` turns it off server-wide),
+`tools/ats_resolver.py` looks each lead's company up on **Greenhouse, Lever, Ashby,
+Workable, Recruitee and Teamtailor** with the adapters' own read-only `discover()`, and
+turns it into a job ref **only when that board lists the same job title** (normalised).
+A token match alone can be a different company with the same name, so it is never
+applied to. Resolved jobs go through every filter, the ledger and the answer rules like
+any sourced job, and are listed in `resolved[]` (`resolved_count`).
+
+| Step | How |
+|---|---|
+| Tokens | The board's `company_slug`, else the name: `grafanalabs`, then `grafana-labs` |
+| Cache | `data/ats_resolver.json` (git-ignored; `ATS_RESOLVER_CACHE`): hits for 7 days, misses for 30 |
+| Scan caches | A token in `data/greenhouse_boards.json` / `data/ats_boards.json` names its platform, with no probing |
+| Probe | Both spellings on Greenhouse / Lever / Ashby, the compact one on Workable / Recruitee / Teamtailor. 404 or a connection error = miss |
+| Budget | ≤ 30 companies and ≤ 120 lookups a run, 0.3 s apart (≈ 2 min worst case); companies with the most leads first |
+| Throttle | 403 / 429 skips that platform for the rest of the run. The miss is cached with the platforms it couldn't ask (`unasked`), and the next run asks only those |
+
+Live (Dec 2026, Himalayas + Jobicy + Remotive + Remote OK, keywords `software engineer,
+developer, python`): 142 leads from 114 companies. Run 1 resolved **21 (15 %)**; run 2,
+reusing the cache, **29 (20 %)**. Most resolved boards are on Greenhouse. Workable
+throttles (HTTP 429) after a few dozen probes in every run.
+
 ### Job type and remote scope (`employment_types`, `remote_scope`)
 
 Two optional filters for **source listings** (boards you paste are not filtered by them):

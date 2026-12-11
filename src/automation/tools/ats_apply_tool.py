@@ -48,6 +48,8 @@ from src.automation.tools.ats_common import (
     url_path_has,
     visible_text,
 )
+from src.automation.tools.ats_resolver import enabled as resolver_enabled
+from src.automation.tools.ats_resolver import resolve_employers as find_employer_boards
 from src.automation.tools.ats_router import SUPPORTED, BoardRef, parse_board_ref
 from src.automation.tools.resume_tailor import Tailor, bind_tailor
 
@@ -394,6 +396,7 @@ def run_ats_apply(
     employment_types: str = "",
     remote_scope: str = "",
     include_unknown_type: bool = True,
+    resolve_employers: bool = True,
     max_applications: int = 5,
     max_per_board: int = 0,
     max_scans_per_board: int = 0,
@@ -469,7 +472,17 @@ def run_ats_apply(
                 base.update(filtered_by_type=found["filtered_by_type"],
                             filtered_by_scope=found["filtered_by_scope"])
             source_manual = found["manual"]
-            for ref in found["refs"]:
+            found_refs = list(found["refs"])
+            if resolve_employers and source_manual and resolver_enabled():
+                # Board leads whose employer posts the same job on a public ATS
+                # board become job refs (still filtered like any sourced ref).
+                res = find_employer_boards(client, source_manual, adapters, discover_with_hint, log=log)
+                warnings.extend(res["warnings"])
+                source_manual = res["manual"]
+                found_refs += res["refs"]
+                base["resolved"] = res["resolved"][:100]
+                base["resolved_count"] = len(res["resolved"])
+            for ref in found_refs:
                 if ref not in refs:
                     refs.append(ref)
                     sourced.add(ref)

@@ -21,6 +21,7 @@ class ATSApplyState(GreenhouseApplyState):
     employment_types: str = ""      # e.g. "contract, part_time"; blank = any (source listings only)
     remote_scope: str = ""          # e.g. "worldwide, asia, taiwan"; blank = don't check
     include_unknown_type: bool = True
+    resolve_employers: bool = True   # look up board leads on the employer's own ATS board
     create_workday_accounts: bool = False
 
 
@@ -49,7 +50,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
         result = run_ats_apply(
             boards=st.boards, sources=st.sources, keywords=st.keywords, location=st.location,
             employment_types=st.employment_types, remote_scope=st.remote_scope,
-            include_unknown_type=st.include_unknown_type,
+            include_unknown_type=st.include_unknown_type, resolve_employers=st.resolve_employers,
             first_name=st.first_name, last_name=st.last_name, email=st.email, phone=st.phone,
             resume_path=st.resume_path, current_location=st.current_location,
             linkedin_url=st.linkedin_url, github_url=st.github_url, website_url=st.website_url,
