@@ -273,3 +273,38 @@ PR 標題依照系列格式：`remote boards - part <n> - <summary>`。
 | 2 | PR 3 解析器支援的平台 | **Greenhouse、Lever、Ashby、Workable、Recruitee、Teamtailor**，全部透過既有 adapter 的 `discover()`（§5.1）。 |
 | 3 | `remote_scope` 預設值 | **以容易實作為主：** 預設**空白**（不檢查）。比對只用子字串 + 一張小的內建別名表（§4.3：`worldwide`／`anywhere`／`global` 一律符合；`asia`↔`APAC`；`europe`↔`EU`／`EMEA`；`americas`↔`LATAM`／`North America`）。不做各國預設組合。表單提示文字顯示 `worldwide, asia, taiwan`。 |
 | 4 | Canary | **不寫新的 canary 程式**（§7）。靠來源警告、fixture 測試和即時 smoke 案例。 |
+
+---
+
+## 10. 實作狀態（2026-12-11）
+
+| 部分 | PR | 狀態 |
+|---|---|---|
+| 1. 來源：Himalayas、Jobicy、Arbeitnow | #167 | 待審 |
+| 2. 職務類型 + 遠端範圍篩選 | #168（疊在 #167 上） | 待審 |
+| 3. 雇主解析器 | #169（疊在 #168 上） | 待審 |
+| 4. Working Nomads | #170（疊在 #169 上） | 待審 |
+
+**跟設計不同的地方與原因**（都是實際打 API 測試時發現的）：
+
+| 項目 | 設計 | 實作 |
+|---|---|---|
+| Jobicy endpoint | `/api/v2/remote-jobs` | `/api/jobs`：v2 現在會回傳「legacy，請遷移」的通知 |
+| 伺服器端類型篩選 | 只有 Himalayas、只送一種類型 | Himalayas（`employment_type=`，逗號分隔）**和** Jobicy（`type=`，每種類型一次請求）。Jobicy 對 `freelance`／`temporary` 回 HTTP 400，所以這兩種改用一次不篩選的請求，再在本地篩選。實測：Himalayas 的約聘／兼職名單從 19 筆變 75 筆，Jobicy 從 5 筆變 34 筆 |
+| 名單內容 | `employment_types` | 同時保留網站原本的標籤（`job_types`，原文）與正規化的 `employment_types`（`[]` = 不明）。Seek／JobStreet 的 `workTypes` 和 HN 貼文標題也會判斷類型 |
+| 解析器預算 | 30 家公司、180 次查詢 | 30 家公司、**120 次查詢**（最差約 2 分鐘），名單最多的公司先查 |
+| 解析器探測方式 | 所有 token × 6 個平台 | Greenhouse／Lever／Ashby 試兩種拼法，Workable／Recruitee／Teamtailor 只試緊湊拼法（沒中時 9 次查詢，而不是 12 次） |
+| 限流 | 整次執行停止探測 | 只在本次執行中**跳過該平台**。**每次實測 Workable 都會限流（HTTP 429）**，全部停止的話什麼都解析不到。沒中的結果會連同沒問到的平台（`unasked`）一起快取，下次只問那些平台 |
+| Working Nomads | 讀取轉址 | 每次最多讀 20 筆符合的職缺。不是 ATS 的雇主頁面會變成名單的 `url` |
+| 測試 | 解析器開啟 | 測試時**關閉解析器**（`tests/conftest.py`），所以沒有測試會連網或寫入 `data/` |
+
+**實測結果：**
+
+- **解析器：** 142 筆名單、114 家公司（Himalayas + Jobicy + Remotive + Remote OK，軟體類關鍵字）。第 1 次解析出 **21 筆（15 %）**；第 2 次沿用快取，**29 筆（20 %）**。找到的求職頁大多在 Greenhouse（光 Canonical 就解析了 7 筆）。
+- **遠端約聘／兼職職缺大多只限一個國家**（通常是美國），所以 `remote_scope` 會大幅縮小結果。
+- **Working Nomads：** 轉址導向的是人力派遣公司，不是 ATS（40 筆中 0 筆）。
+
+**過程中發現並修正的 bug（#168）：** `ats_common.py` 檔案後面本來就有一個模組層級的
+`_ANYWHERE`（回答規則用的地區規則，包含 `apac|asia`），它蓋掉了遠端範圍比對自己的版本，
+導致 Asia／APAC 的職缺符合任何 `remote_scope`。已改名為 `_SCOPE_ANYWHERE`，並用實測的
+範圍字串加上回歸測試。
