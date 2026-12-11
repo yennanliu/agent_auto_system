@@ -1,0 +1,156 @@
+"""Remote job boards in ats_apply, end to end (doc/remote-boards-apply-design.md).
+
+A run goes through the real executor → ATSApplyFlow → run_ats_apply →
+discovery sources (and, in later parts, the filters and the employer
+resolver). Only the network is fake: an ``httpx.MockTransport`` serves the
+trimmed real responses in tests/fixtures/ats/. No browser is opened.
+"""
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlmodel import Session
+
+from src.automation import cancellation
+from src.models import Job, Run
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
+_REAL_CLIENT = httpx.Client
+
+
+def _fixture(name):
+    return json.loads((FIX / name).read_text(encoding="utf-8"))
+
+
+class Net:
+    """Routes a request URL to a canned response; records every request."""
+
+    def __init__(self):
+        self.requests: list[httpx.Request] = []
+        self.routes: list[tuple[str, object]] = [
+            ("himalayas.app/jobs/api", lambda r: httpx.Response(200, json=_fixture("himalayas_search.json"))),
+            ("jobicy.com/api/jobs", lambda r: httpx.Response(200, json=_fixture("jobicy_jobs.json"))),
+            ("arbeitnow.com/api/job-board-api", lambda r: httpx.Response(200, json=_fixture("arbeitnow_page1.json"))),
+        ]
+
+    def add(self, fragment, handler):
+        self.routes.insert(0, (fragment, handler))
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        for fragment, handler in self.routes:
+            if fragment in str(request.url):
+                return handler(request)
+        return httpx.Response(404, json={"error": "not found"})
+
+    def hits(self, fragment):
+        return [r for r in self.requests if fragment in str(r.url)]
+
+
+@pytest.fixture
+def net(mocker):
+    """Every httpx.Client the run creates talks to ``Net`` instead of the internet."""
+    n = Net()
+
+    def client(*args, **kwargs):
+        kwargs.pop("transport", None)
+        return _REAL_CLIENT(*args, transport=httpx.MockTransport(n), **kwargs)
+
+    mocker.patch("httpx.Client", side_effect=client)
+    return n
+
+
+@pytest.fixture
+def run_job(test_engine, mocker, tmp_path, monkeypatch):
+    """Create an ats_apply job + run in the test DB and execute it for real."""
+    mocker.patch("src.automation.executor.get_engine", return_value=test_engine)
+    mocker.patch("src.database.get_engine", return_value=test_engine)    # run log lines
+    monkeypatch.setenv("ATS_LEDGER", str(tmp_path / "ledger.json"))
+
+    async def _run(payload: dict) -> tuple[Run, dict]:
+        from src.automation.executor import execute_run
+        payload = {"first_name": "Test", "last_name": "User", "email": "t@example.com",
+                   "dry_run": True, "max_retries": 0, **payload}
+        with Session(test_engine) as s:
+            job = Job(name="remote boards", job_type="ats_apply", payload=json.dumps(payload))
+            s.add(job)
+            s.commit()
+            s.refresh(job)
+            run = Run(job_id=job.id, status="pending")
+            s.add(run)
+            s.commit()
+            s.refresh(run)
+            run_id = run.id
+        # registry.register does this for a real launch: SQLite reuses run ids,
+        # and an earlier test may have cancelled one with this id.
+        cancellation.clear(run_id)
+        await execute_run(run_id, "ats_apply", payload)
+        with Session(test_engine) as s:
+            run = s.get(Run, run_id)
+            return run, json.loads(run.result or "{}")
+    return _run
+
+
+# ── part 1: the new discovery sources ────────────────────────────────────────
+
+async def test_run_collects_leads_from_the_new_boards(net, run_job):
+    run, result = await run_job({"sources": "himalayas, jobicy, arbeitnow"})
+    assert run.status == "success", run.error
+    by_source = {}
+    for m in result["manual"]:
+        by_source.setdefault(m["source"], []).append(m)
+    assert set(by_source) == {"himalayas", "jobicy", "arbeitnow"}
+    # Each lead links back to the board it came from, with what the board said.
+    game = next(m for m in by_source["himalayas"] if m["title"] == "Game Developer")
+    assert game["source_url"].startswith("https://himalayas.app/") and game["job_types"] == ["Contractor"]
+    assert all(m["url"].startswith("https://jobicy.com/jobs/") for m in by_source["jobicy"])
+    # Arbeitnow's onsite jobs are not presented as remote.
+    assert next(m for m in by_source["arbeitnow"] if m["company"] == "Elastic")["location"] == "Germany"
+    assert result["applied"] == [] and net.hits("himalayas.app") and net.hits("arbeitnow.com")
+    # The flow really ran: its own log lines are on the run.
+    logs = "\n".join(e["msg"] for e in json.loads(run.log or "[]"))
+    assert "himalayas: " in logs and "ATS apply run complete" in logs
+
+
+async def test_a_board_that_is_down_does_not_fail_the_run(net, run_job):
+    net.add("jobicy.com", lambda r: httpx.Response(503))
+    run, result = await run_job({"sources": "himalayas, jobicy"})
+    assert run.status == "success", run.error
+    assert any(w.startswith("jobicy: source unavailable") for w in result["warnings"])
+    assert {m["source"] for m in result["manual"]} == {"himalayas"}
+
+
+async def test_token_clients_can_create_a_dry_run_with_the_new_sources(anon_client, test_engine, mocker):
+    from unittest.mock import AsyncMock
+
+    from src import api_tokens, rate_limit
+    from src.auth import hash_password
+    from src.models import User
+    mocker.patch("src.automation.launcher._run_in_background", new=AsyncMock())
+    rate_limit.reset()
+    with Session(test_engine) as s:
+        u = User(username="bob", password_hash=hash_password("password123"), is_active=True,
+                 allowed_automations="*")
+        s.add(u)
+        s.commit()
+        s.refresh(u)
+        _, token = api_tokens.create(s, u, "t", "read,run")
+    h = {"Authorization": f"Bearer {token}"}
+    payload = {"sources": "himalayas, jobicy, arbeitnow", "first_name": "A", "last_name": "B",
+               "email": "a@example.com", "dry_run": True, "create_workday_accounts": False}
+    resp = await anon_client.post("/api/jobs", headers=h, json={"name": "rb", "job_type": "ats_apply",
+                                                               "payload": payload})
+    assert resp.status_code == 201, resp.text
+    resp = await anon_client.post(f"/api/jobs/{resp.json()['id']}/run", headers=h)
+    assert resp.status_code == 202, resp.text
+    rate_limit.reset()
+
+
+async def test_manifest_lists_the_new_sources_in_the_form(client):
+    resp = await client.get("/api/automations/manifest")
+    assert resp.status_code == 200
+    spec = next(a for a in resp.json()["automations"] if a["job_type"] == "ats_apply")
+    sources = next(f for f in spec["fields"] if f["name"] == "sources")
+    for name in ("himalayas", "jobicy", "arbeitnow"):
+        assert name in sources["help"]

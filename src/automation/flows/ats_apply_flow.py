@@ -15,7 +15,7 @@ from src.automation.tools.ats_apply_tool import run_ats_apply
 class ATSApplyState(GreenhouseApplyState):
     """``boards`` takes board / job URLs on any supported ATS, or
     ``platform:token`` shorthand (``lever:palantir``); ``sources`` names
-    discovery sources (``hn, remoteok, remotive, weworkremotely``). At least
+    discovery sources (``hn, remoteok, remotive, weworkremotely, himalayas, jobicy, arbeitnow``…). At least
     one of the two is required."""
     sources: str = ""
     create_workday_accounts: bool = False

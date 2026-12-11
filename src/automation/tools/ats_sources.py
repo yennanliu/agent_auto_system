@@ -26,6 +26,16 @@ What each source can actually give (verified live, Nov 2026):
     whose text contains an ATS link is routed; the rest are manual, linked back
     to the board as its API terms require.
 
+  * ``himalayas`` / ``jobicy`` / ``arbeitnow`` — free public JSON APIs with
+    no key (checked live, Dec 2026). Each labels the job type ("Contractor",
+    "part-time", "parttime fixed term"…) and Himalayas / Jobicy say where a
+    remote hire may live; both are kept on the lead (``job_types``,
+    ``remote_scope``). None of them exposes the employer's link (Himalayas'
+    job pages also refuse scripts), so most listings are manual leads, linked
+    back to the board as their API terms ask. Arbeitnow is mostly onsite jobs
+    in Germany: its onsite listings get their real location (or "Germany"),
+    never the shared matcher's "remote" default.
+
   * ``seek_au`` / ``seek_nz`` / ``jobstreet_sg|my|ph|id`` — Seek's platform
     search API (one per market). Applying is Seek's own logged-in Quick Apply
     and job pages sit behind a challenge, so here every match is a manual lead;
@@ -46,6 +56,9 @@ _HN_SEARCH = "https://hn.algolia.com/api/v1/search_by_date"
 _HN_ITEM = "https://hn.algolia.com/api/v1/items/{id}"
 _REMOTEOK = "https://remoteok.com/api"
 _REMOTIVE = "https://remotive.com/api/remote-jobs"
+_HIMALAYAS = "https://himalayas.app/jobs/api/search"
+_JOBICY = "https://jobicy.com/api/jobs"
+_ARBEITNOW = "https://www.arbeitnow.com/api/job-board-api"
 _WWR_FEEDS = ("https://weworkremotely.com/categories/remote-programming-jobs.rss",
               "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
               "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
@@ -215,6 +228,13 @@ def hn_source(client, keywords: list[str], locations: list[str], log: Callable =
 
 # ── remote job boards (discovery only; employer links are hidden) ────────────
 
+# Optional listing keys a board may fill, copied onto its manual leads:
+#   job_types     the board's own job-type labels, verbatim ("Contractor", "part-time")
+#   remote_scope  where a remote hire may live, as the board lists it ([] = not stated)
+#   company_slug  the board's id for the employer (used to find its ATS board)
+_LISTING_EXTRAS = ("job_types", "remote_scope", "company_slug")
+
+
 def _board_jobs(name: str, label: str, jobs: list[dict], keywords, locations, log,
                 reason: str = "") -> dict:
     """Shared tail for the remote boards: filter, route any ATS link found in
@@ -238,6 +258,9 @@ def _board_jobs(name: str, label: str, jobs: list[dict], keywords, locations, lo
             "source_url": j["url"],
             "reason": reason or (f"via {label} — the board doesn't expose the employer's "
                                  "application link; open url to apply"),
+            # What the board says about the job, when it says it: its own
+            # job-type labels and where a remote hire may live.
+            **{k: j[k] for k in _LISTING_EXTRAS if j.get(k)},
         })
     log(f"{name}: {len(jobs)} listing(s), {len(refs)} routed to an ATS, {len(manual)} manual")
     return {"refs": refs, "manual": manual, "warnings": []}
@@ -312,6 +335,159 @@ def weworkremotely_source(client, keywords, locations, log: Callable = noop) -> 
     out = _board_jobs("weworkremotely", "We Work Remotely", jobs, keywords, locations, log)
     out["warnings"] = warnings
     return out
+
+
+# ── Himalayas / Jobicy / Arbeitnow (free public JSON APIs, no key) ───────────
+
+_BOARD_MAX_SEARCHES = 5     # one search per keyword alternative, like Remotive
+_HIMALAYAS_MAX_PAGES = 2    # 20 jobs a page
+_JOBICY_COUNT = 50
+_ARBEITNOW_MAX_PAGES = 2    # 300 jobs a page; the API has no search parameter
+
+
+def _remote_location(scope: list[str]) -> str:
+    """A remote job's location text for the shared matcher: "Remote" plus where
+    the hire may live, so a "remote" filter and a country filter both match."""
+    return f"Remote ({', '.join(scope)})" if scope else "Remote"
+
+
+def _keyword_queries(keywords: list[str], name: str) -> tuple[list[str], list[str]]:
+    """(queries, warnings): one per keyword alternative, capped; [""] = browse."""
+    warnings = [f"{name}: searched only the first {_BOARD_MAX_SEARCHES} keywords"] \
+        if len(keywords) > _BOARD_MAX_SEARCHES else []
+    return keywords[:_BOARD_MAX_SEARCHES] or [""], warnings
+
+
+def parse_himalayas_jobs(data: dict) -> list[dict]:
+    jobs = []
+    for j in data.get("jobs") or []:
+        url = j.get("guid") or j.get("applicationLink") or ""
+        if not url:
+            continue
+        # An empty restriction list is how Himalayas marks a worldwide job.
+        scope = [c for c in j.get("locationRestrictions") or [] if c] or ["Worldwide"]
+        jobs.append({
+            "title": (j.get("title") or "").strip(), "company": (j.get("companyName") or "").strip(),
+            "company_slug": (j.get("companySlug") or "").strip(),
+            "location": _remote_location(scope), "url": url,
+            "apply_url": j.get("applicationLink") or "", "html": j.get("description") or "",
+            "job_types": [j["employmentType"]] if j.get("employmentType") else [],
+            "remote_scope": scope,
+        })
+    return jobs
+
+
+def himalayas_source(client, keywords, locations, log: Callable = noop) -> dict:
+    """Himalayas' search API (``q`` = one keyword, 20 a page, ``page=`` for more).
+    Its apply link points back at Himalayas and its job pages refuse scripts, so
+    a listing is routed only when its text names an ATS link."""
+    queries, warnings = _keyword_queries(keywords, "himalayas")
+    jobs: list[dict] = []
+    seen: set[str] = set()
+    for q in queries:
+        for page in range(1, _HIMALAYAS_MAX_PAGES + 1):
+            params = {"q": q, "page": page} if q else {"page": page}
+            resp = client.get(_HIMALAYAS, params=params)
+            resp.raise_for_status()
+            data = resp.json()
+            batch = parse_himalayas_jobs(data)
+            for j in batch:
+                if j["url"] not in seen:
+                    seen.add(j["url"])
+                    jobs.append(j)
+            if len(data.get("jobs") or []) < 20:     # raw count: a URL-less job isn't the end
+                break
+    out = _board_jobs("himalayas", "Himalayas", jobs, keywords, locations, log)
+    out["warnings"] = warnings
+    return out
+
+
+def parse_jobicy_jobs(data: dict) -> list[dict]:
+    jobs = []
+    for j in data.get("jobs") or []:
+        url = j.get("url") or ""
+        if not url:
+            continue
+        # jobGeo is one comma-separated string: "Canada,  France,  UK" / "Anywhere".
+        scope = [g.strip() for g in (j.get("jobGeo") or "").split(",") if g.strip()]
+        types = j.get("jobType") or []
+        jobs.append({
+            "title": html.unescape(j.get("jobTitle") or "").strip(),
+            "company": html.unescape(j.get("companyName") or "").strip(),
+            "company_slug": (j.get("companySlug") or "").strip(),
+            "location": _remote_location(scope), "url": url,
+            "html": j.get("jobDescription") or "",
+            "job_types": [types] if isinstance(types, str) else [t for t in types if t],
+            "remote_scope": scope,
+        })
+    return jobs
+
+
+def jobicy_source(client, keywords, locations, log: Callable = noop) -> dict:
+    """Jobicy's jobs API (``tag`` = one keyword, up to 50). Jobicy asks that
+    applications go through the job URL it gives, so unrouted listings link
+    back to it."""
+    queries, warnings = _keyword_queries(keywords, "jobicy")
+    jobs: list[dict] = []
+    seen: set[str] = set()
+    for q in queries:
+        params = {"count": _JOBICY_COUNT, **({"tag": q} if q else {})}
+        resp = client.get(_JOBICY, params=params)
+        resp.raise_for_status()
+        for j in parse_jobicy_jobs(resp.json()):
+            if j["url"] not in seen:
+                seen.add(j["url"])
+                jobs.append(j)
+    out = _board_jobs("jobicy", "Jobicy", jobs, keywords, locations, log)
+    out["warnings"] = warnings
+    return out
+
+
+def _decoded_html(text: str) -> str:
+    """Some Arbeitnow descriptions come entity-encoded (``&lt;a href=…&gt;``);
+    decode those so links are read as anchors, with their anchor text."""
+    return html.unescape(text) if "&lt;" in text else text
+
+
+def parse_arbeitnow_jobs(data: dict) -> list[dict]:
+    jobs = []
+    for j in data.get("data") or []:
+        url = j.get("url") or ""
+        if not url:
+            continue
+        where = (j.get("location") or "").strip()
+        if j.get("remote"):
+            scope = [where] if where and where.lower() not in ("remote", "homeoffice") else []
+            location = _remote_location(scope)
+        else:
+            # Onsite. Never let an empty location fall through to the shared
+            # matcher's "remote" default: Arbeitnow is a German board.
+            scope, location = [], where or "Germany"
+        jobs.append({
+            "title": (j.get("title") or "").strip(), "company": (j.get("company_name") or "").strip(),
+            "location": location, "url": url, "html": _decoded_html(j.get("description") or ""),
+            "job_types": [t for t in j.get("job_types") or [] if t],
+            "remote_scope": scope,
+        })
+    return jobs
+
+
+def arbeitnow_source(client, keywords, locations, log: Callable = noop) -> dict:
+    """Arbeitnow's job-board API: the newest pages (no search parameter), matched
+    locally. Mostly onsite jobs in Germany / Europe, some remote."""
+    jobs: list[dict] = []
+    seen: set[str] = set()
+    for page in range(1, _ARBEITNOW_MAX_PAGES + 1):
+        resp = client.get(_ARBEITNOW, params={"page": page})
+        resp.raise_for_status()
+        data = resp.json()
+        for j in parse_arbeitnow_jobs(data):
+            if j["url"] not in seen:
+                seen.add(j["url"])
+                jobs.append(j)
+        if not (data.get("links") or {}).get("next"):
+            break
+    return _board_jobs("arbeitnow", "Arbeitnow", jobs, keywords, locations, log)
 
 
 # ── Seek / JobStreet (one platform, one search API) ──────────────────────────
@@ -394,10 +570,14 @@ SOURCES: dict[str, Callable] = {
     "remoteok": remoteok_source,
     "remotive": remotive_source,
     "weworkremotely": weworkremotely_source,
+    "himalayas": himalayas_source,
+    "jobicy": jobicy_source,
+    "arbeitnow": arbeitnow_source,
     **{name: _seek_source(name) for name in SEEK_SITES},
 }
 _ALIASES = {"hackernews": "hn", "hacker_news": "hn", "hn_hiring": "hn", "whoishiring": "hn", "remote_ok": "remoteok",
             "wwr": "weworkremotely", "we_work_remotely": "weworkremotely",
+            "himalayas_app": "himalayas", "arbeit_now": "arbeitnow",
             "seek": "seek_au", "seek_australia": "seek_au", "seek_new_zealand": "seek_nz",
             "jobstreet_singapore": "jobstreet_sg", "jobstreet_malaysia": "jobstreet_my",
             "jobstreet_philippines": "jobstreet_ph", "jobstreet_indonesia": "jobstreet_id"}
