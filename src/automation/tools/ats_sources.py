@@ -389,12 +389,13 @@ def himalayas_source(client, keywords, locations, log: Callable = noop) -> dict:
             params = {"q": q, "page": page} if q else {"page": page}
             resp = client.get(_HIMALAYAS, params=params)
             resp.raise_for_status()
-            batch = parse_himalayas_jobs(resp.json())
+            data = resp.json()
+            batch = parse_himalayas_jobs(data)
             for j in batch:
                 if j["url"] not in seen:
                     seen.add(j["url"])
                     jobs.append(j)
-            if len(batch) < 20:
+            if len(data.get("jobs") or []) < 20:     # raw count: a URL-less job isn't the end
                 break
     out = _board_jobs("himalayas", "Himalayas", jobs, keywords, locations, log)
     out["warnings"] = warnings
@@ -442,6 +443,12 @@ def jobicy_source(client, keywords, locations, log: Callable = noop) -> dict:
     return out
 
 
+def _decoded_html(text: str) -> str:
+    """Some Arbeitnow descriptions come entity-encoded (``&lt;a href=…&gt;``);
+    decode those so links are read as anchors, with their anchor text."""
+    return html.unescape(text) if "&lt;" in text else text
+
+
 def parse_arbeitnow_jobs(data: dict) -> list[dict]:
     jobs = []
     for j in data.get("data") or []:
@@ -458,7 +465,7 @@ def parse_arbeitnow_jobs(data: dict) -> list[dict]:
             scope, location = [], where or "Germany"
         jobs.append({
             "title": (j.get("title") or "").strip(), "company": (j.get("company_name") or "").strip(),
-            "location": location, "url": url, "html": j.get("description") or "",
+            "location": location, "url": url, "html": _decoded_html(j.get("description") or ""),
             "job_types": [t for t in j.get("job_types") or [] if t],
             "remote_scope": scope,
         })

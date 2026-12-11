@@ -586,3 +586,22 @@ def test_seek_source_caps_searches_and_has_every_market():
 def test_seek_aliases():
     assert src.resolve_sources(["Seek", "jobstreet-singapore", "jobsdb_hk"]) == (
         ["seek_au", "jobstreet_sg"], ["jobsdb_hk"])                         # JobsDB is blocked: unknown
+
+
+def test_himalayas_keeps_paging_when_a_full_page_has_a_job_without_a_url():
+    page = _load("himalayas_search.json")
+    full = {**page, "jobs": (page["jobs"] * 4)[:19] + [{"title": "no link"}]}
+    full["jobs"] = [{**j, "guid": f"https://himalayas.app/j/{i}"} if j.get("guid") else j
+                    for i, j in enumerate(full["jobs"])]
+    client = _Client({"himalayas.app": _Resp(full)})
+    src.himalayas_source(client, ["engineer"], [], log=_no_log)
+    assert [p["page"] for _u, p in client.calls] == [1, 2]
+
+
+def test_arbeitnow_reads_links_in_entity_encoded_descriptions():
+    data = {"data": [{"slug": "x", "url": "https://www.arbeitnow.com/jobs/x", "title": "Engineer",
+                      "company_name": "Acme", "remote": True, "location": "Berlin", "job_types": [],
+                      "description": "&lt;p&gt;&lt;a href=&quot;https://jobs.lever.co/acme/"
+                                     "11111111-1111-1111-1111-111111111111&quot;&gt;Apply here&lt;/a&gt;&lt;/p&gt;"}]}
+    out = src.arbeitnow_source(_Client({"arbeitnow.com": _Resp(data)}), [], [], log=_no_log)
+    assert out["refs"] == [BoardRef("lever", "acme", "11111111-1111-1111-1111-111111111111")]
