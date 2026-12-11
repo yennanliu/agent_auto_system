@@ -126,7 +126,7 @@ them with no UI code):
 | Field | Example | Meaning |
 |---|---|---|
 | `employment_types` | `contract, part_time` | Keep a listing if **any** of its types is in the list. Blank = any type. |
-| `remote_scope` | `worldwide, asia, taiwan` | Keep a listing if it can hire there (see below). Blank = don't check. |
+| `remote_scope` | `worldwide, asia, taiwan` | Keep a listing if it can hire there (see below). **Default blank = don't check**; the example is only a placeholder. |
 | `include_unknown_type` | checkbox, default **on** | Keep listings whose type is unknown. Off = drop them. |
 
 **Remote scope check.** A listing's scope comes from Himalayas `locationRestrictions`,
@@ -184,9 +184,11 @@ that board and check it really has **this** job.
    else the name lower-cased with non-alphanumerics dropped (`Grafana Labs` → `grafanalabs`).
 2. **Local cache first:** look the token up in the board caches the scan scripts already
    write (`data/ats_boards.json`, `data/greenhouse_boards.json`). No network.
-3. **Live probe** if it's not cached: `GET` the public job-list API of Greenhouse, Lever and
-   Ashby for that token. **404 = no board.** These are the same read-only calls the
-   adapters' `discover()` makes.
+3. **Live probe** if it's not cached: call the existing adapter's `discover()` for that
+   token on **Greenhouse, Lever, Ashby, Workable, Recruitee and Teamtailor**, in that order,
+   stopping at the first board found. Each one already raises on **404 = no board**, and a
+   connection error (an unknown `<token>.recruitee.com` / `.teamtailor.com` subdomain) also
+   counts as a miss. No new HTTP code: these are the same read-only calls `ats_apply` makes.
 4. **Corroborate:** accept the board only if it lists a job whose **normalised title equals**
    the listing's title. Then emit a **job-scoped** `BoardRef(platform, token, job_id)`.
    Otherwise the lead stays manual.
@@ -212,14 +214,14 @@ number is about zero.
 
 ### 5.4 Budgets and caching
 
-- At most **30 companies probed per run** (≤ 90 GETs), 0.3 s apart, stopping early on
+- At most **30 companies probed per run** (≤ 180 GETs over 6 platforms), 0.3 s apart, stopping early on
   429 / 403 (that's a throttle, not drift).
 - Results are kept in a small **resolver cache** (`data/ats_resolver.json`, git-ignored):
   hits for 7 days, misses for 30 days. A later run never re-probes a known miss.
 - Kill switch: payload field `resolve_employers` (checkbox, default on) and env
   `ATS_RESOLVER_ENABLED=0`.
-- Later, if needed: more platforms (Workable, Recruitee, Teamtailor, SmartRecruiters), and
-  name variants (`-inc`, `hq`, `labs`).
+- Later, if needed: SmartRecruiters / Workday (their tokens rarely match a company name),
+  and name variants (`-inc`, `hq`, `labs`).
 
 ---
 
@@ -250,9 +252,11 @@ number is about zero.
   appears in `ats_apply` candidates; a full-time one is filtered out by `employment_types`.
 - **Live:** `scripts/ats_live_smoke.py` gets a `--sources himalayas,jobicy` dry-run case
   (never submits).
-- **Canary:** each new source answers a read-only HTTP probe. A spec declares one canary
-  today, so either add a light source-probe list to `scripts/run_canaries.py`, or rely on
-  the source warnings plus fixtures. To decide in PR 1.
+- **Canary (decided: keep it simple).** No new canary code in this series. The existing
+  `ats_apply` canary (Lever apply form) stays as it is. A changed board API shows up as
+  (a) a `"<source>: source unavailable"` warning in the run result, (b) a failing fixture
+  test when the parser is updated, and (c) the `--sources` case in `ats_live_smoke.py`.
+  Revisit only if a source breaks silently, i.e. returns 0 jobs with no error.
 
 ---
 
@@ -271,12 +275,11 @@ PRs 1 and 2 can be merged together if review prefers. PR 3 is independent of PR 
 
 ---
 
-## 9. Open questions
+## 9. Decisions (2026-12-11)
 
-1. Should `include_unknown_type` default **on** (more jobs, some noise) or **off** (strict)?
-   Proposed: on.
-2. Should the resolver also try **Workable / Recruitee / Teamtailor** in PR 3, or wait for
-   the hit-rate numbers?
-3. Default `remote_scope` for a candidate based in Taiwan: proposed
-   `worldwide, asia, apac, taiwan`, as a placeholder only (users set their own).
-4. Canary approach (§7): a source-probe list, or warnings plus fixtures only?
+| # | Question | Decision |
+|---|---|---|
+| 1 | `include_unknown_type` default | **On.** Listings with no known type are kept and shown as `unknown`. |
+| 2 | Resolver platforms in PR 3 | **Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor**, all through the existing adapters' `discover()` (§5.1). |
+| 3 | Default `remote_scope` | **Keep it easy to build:** default **blank** (no check). The matcher is a substring match plus one small built-in alias table (§4.3: `worldwide`/`anywhere`/`global` always match; `asia`↔`APAC`; `europe`↔`EU`/`EMEA`; `americas`↔`LATAM`/`North America`). No per-country presets. The form placeholder shows `worldwide, asia, taiwan`. |
+| 4 | Canary | **No new canary code** (§7). Rely on source warnings, fixture tests and the live smoke case. |

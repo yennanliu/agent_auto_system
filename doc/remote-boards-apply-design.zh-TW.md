@@ -124,7 +124,7 @@ full_time | part_time | contract | freelance | internship | temporary | other
 | 欄位 | 範例 | 意思 |
 |---|---|---|
 | `employment_types` | `contract, part_time` | 職缺的類型**任一個**在清單中就保留。空白 = 不限類型。 |
-| `remote_scope` | `worldwide, asia, taiwan` | 職缺能在這些地方雇用才保留（見下方）。空白 = 不檢查。 |
+| `remote_scope` | `worldwide, asia, taiwan` | 職缺能在這些地方雇用才保留（見下方）。**預設空白 = 不檢查**；範例只是欄位提示。 |
 | `include_unknown_type` | 勾選框，預設**開** | 保留類型不明的職缺。關閉 = 丟掉。 |
 
 **遠端範圍檢查。** 職缺的範圍取自 Himalayas `locationRestrictions`、Jobicy `jobGeo`、
@@ -178,8 +178,11 @@ Remotive `candidate_required_location`，以及 Remote OK／Arbeitnow／Working 
    轉小寫並去掉非英數字（`Grafana Labs` → `grafanalabs`）。
 2. **先查本地快取**：在掃描腳本已經產生的求職頁快取（`data/ats_boards.json`、
    `data/greenhouse_boards.json`）裡找這個 token。不用連網。
-3. **快取沒有就即時探測**：用這個 token `GET` Greenhouse、Lever、Ashby 的公開職缺清單 API。
-   **404 = 沒有求職頁。** 這跟 adapter 的 `discover()` 用的是同樣的唯讀呼叫。
+3. **快取沒有就即時探測**：用這個 token 依序呼叫既有 adapter 的 `discover()`：
+   **Greenhouse、Lever、Ashby、Workable、Recruitee、Teamtailor**，找到第一個求職頁就停。
+   每個 adapter 遇到 **404 = 沒有求職頁** 本來就會報錯；連線錯誤（不存在的
+   `<token>.recruitee.com`／`.teamtailor.com` 子網域）也算沒中。不用寫新的 HTTP 程式：這些
+   就是 `ats_apply` 本來就在用的唯讀呼叫。
 4. **交叉確認**：只有當求職頁上有一個職缺的**正規化職稱完全相同**時才採用，然後產生
    **指定職缺**的 `BoardRef(platform, token, job_id)`。否則名單維持手動。
 5. 這個 ref 以 `sourced` 身分加進 `refs`，所以仍會經過關鍵字與地點篩選、已應徵紀錄，以及
@@ -202,14 +205,14 @@ Remotive `candidate_required_location`，以及 Remote OK／Arbeitnow／Working 
 
 ### 5.4 預算與快取
 
-- 每次執行**最多探測 30 家公司**（≤ 90 次 GET），間隔 0.3 秒，遇到 429／403 就提早停止
+- 每次執行**最多探測 30 家公司**（6 個平台，≤ 180 次 GET），間隔 0.3 秒，遇到 429／403 就提早停止
   （那是限流，不是網站改版）。
 - 結果存在一個小的**解析快取**（`data/ats_resolver.json`，已被 git 忽略）：命中保留 7 天，
   沒中保留 30 天。之後的執行不會重新探測已知沒中的公司。
 - 關閉開關：payload 欄位 `resolve_employers`（勾選框，預設開），以及環境變數
   `ATS_RESOLVER_ENABLED=0`。
-- 之後如果需要：加更多平台（Workable、Recruitee、Teamtailor、SmartRecruiters），以及名稱
-  變體（`-inc`、`hq`、`labs`）。
+- 之後如果需要：SmartRecruiters／Workday（它們的 token 很少等於公司名），以及名稱變體
+  （`-inc`、`hq`、`labs`）。
 
 ---
 
@@ -239,9 +242,11 @@ Remotive `candidate_required_location`，以及 Remote OK／Arbeitnow／Working 
   `ats_apply` 候選中；一筆全職職缺被 `employment_types` 濾掉。
 - **即時測試：** `scripts/ats_live_smoke.py` 新增 `--sources himalayas,jobicy` 的 dry-run
   案例（絕不送出）。
-- **Canary：** 每個新來源都要能回應唯讀的 HTTP 探測。目前一個 spec 只宣告一個 canary，所以
-  要嘛在 `scripts/run_canaries.py` 加一個輕量的來源探測清單，要嘛只靠來源警告 + fixture。
-  在 PR 1 決定。
+- **Canary（已決定：保持簡單）。** 這個系列不寫新的 canary 程式，既有的 `ats_apply` canary
+  （Lever 應徵表單）維持不變。求職網 API 改版時會從三個地方看出來：(a) 執行結果出現
+  `"<source>: source unavailable"` 警告；(b) 更新解析器時 fixture 測試會失敗；(c)
+  `ats_live_smoke.py` 的 `--sources` 案例。只有在某個來源「默默壞掉」（回傳 0 筆卻沒有
+  錯誤）時才重新考慮。
 
 ---
 
@@ -260,10 +265,11 @@ PR 標題依照系列格式：`remote boards - part <n> - <summary>`。
 
 ---
 
-## 9. 待決定的問題
+## 9. 決定事項（2026-12-11）
 
-1. `include_unknown_type` 預設要**開**（職缺較多、有些雜訊）還是**關**（嚴格）？建議：開。
-2. 解析器要在 PR 3 就嘗試 **Workable／Recruitee／Teamtailor**，還是等看到命中率數字再說？
-3. 人在台灣的求職者，`remote_scope` 的預設值：建議 `worldwide, asia, apac, taiwan`，只當
-   預設參考（使用者自己設定）。
-4. Canary 的做法（§7）：來源探測清單，還是只靠警告 + fixture？
+| # | 問題 | 決定 |
+|---|---|---|
+| 1 | `include_unknown_type` 預設值 | **開。** 類型不明的職缺保留，顯示為 `unknown`。 |
+| 2 | PR 3 解析器支援的平台 | **Greenhouse、Lever、Ashby、Workable、Recruitee、Teamtailor**，全部透過既有 adapter 的 `discover()`（§5.1）。 |
+| 3 | `remote_scope` 預設值 | **以容易實作為主：** 預設**空白**（不檢查）。比對只用子字串 + 一張小的內建別名表（§4.3：`worldwide`／`anywhere`／`global` 一律符合；`asia`↔`APAC`；`europe`↔`EU`／`EMEA`；`americas`↔`LATAM`／`North America`）。不做各國預設組合。表單提示文字顯示 `worldwide, asia, taiwan`。 |
+| 4 | Canary | **不寫新的 canary 程式**（§7）。靠來源警告、fixture 測試和即時 smoke 案例。 |
