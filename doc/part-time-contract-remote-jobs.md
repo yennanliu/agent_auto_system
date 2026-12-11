@@ -1,5 +1,7 @@
 # Part-time, Contract & Remote Jobs — Worldwide Sites and an Automation Plan
 
+**English** · [繁體中文](part-time-contract-remote-jobs.zh-TW.md)
+
 > **Status:** proposal / research doc. No code changes yet.
 > **Scope:** where to find **part-time**, **contract / freelance** and **remote** work
 > **worldwide** (not only Taiwan), and how to automate applying by **reusing what this repo
@@ -225,6 +227,9 @@ remote_scope:     "worldwide, apac, asia"    # optional; blank = don't check
   | Greenhouse | No standard field. Fall back to the title / `metadata` / text keywords ("Contract", "Part-time", "Freelance") |
   | Remotive / Jobicy / Himalayas / Arbeitnow | `job_type` / `jobType` / `employmentType` / `job_types` |
   | LinkedIn / Seek / 104 | Filter on the server side through the search URL (§6.3) |
+
+  > These field names haven't each been checked yet. Confirm them against a real response
+  > from each platform when implementing.
 
 - When a job has **no known type**, keep it and flag it `employment_type: "unknown"`, so
   a partly known feed never drops everything. A `strict_employment_type` flag can drop it
