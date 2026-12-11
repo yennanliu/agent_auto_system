@@ -55,6 +55,21 @@ def test_any_real_failure_among_throttles_is_still_failed(run):
     assert outcome == "FAILED" and "500" in detail
 
 
+def test_a_throttled_listing_does_not_hide_a_failed_form(run):
+    # One routed board throttles its listing, another board's form fails to load.
+    out = {"warnings": [WORKABLE_429], "total_listed": 3,
+           "skipped": [{"job_id": "gh-1", "status": "failed", "reason": "form definition: HTTP 500"}]}
+    outcome, detail = run(out, source="hn")
+    assert outcome == "FAILED" and "gh-1" in detail
+
+
+def test_a_real_failure_after_three_throttles_is_still_failed(run):
+    throttled = [{"job_id": f"w-{i}", "status": "failed", "reason": "HTTP 429"} for i in range(3)]
+    real = {"job_id": "gh-9", "status": "failed", "reason": "form definition: HTTP 500"}
+    outcome, detail = run({"total_listed": 4, "skipped": throttled + [real]}, board="greenhouse:acme")
+    assert outcome == "FAILED" and detail.endswith("(+1 more)")
+
+
 def test_unrelated_warnings_do_not_hide_or_cause_a_failure(run):
     # A resolver throttle warning next to a healthy source: still ok.
     out = {"warnings": ["resolver: workable throttled us (HTTP 429); skipped workable"],

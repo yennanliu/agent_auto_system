@@ -69,10 +69,15 @@ def _throttled(message: str) -> bool:
     return any(int(code) in TRANSIENT_STATUSES for code in _STATUS_RE.findall(message or ""))
 
 
-def _failed(messages: list[str]) -> tuple[str, str]:
-    """FAILED, or ``blocked`` when every failure is a throttle / bot wall."""
+def _failed(messages: list[str], shown: int = 3) -> tuple[str, str]:
+    """FAILED, or ``blocked`` when every failure is a throttle / bot wall.
+
+    Every message decides the outcome; only the first ``shown`` go in the detail."""
     outcome = "blocked" if messages and all(_throttled(m) for m in messages) else "FAILED"
-    return outcome, "; ".join(messages)
+    detail = "; ".join(messages[:shown])
+    if len(messages) > shown:
+        detail += f" (+{len(messages) - shown} more)"
+    return outcome, detail
 
 
 def check_board(board: str, workdir: Path, scans: int, source: str = "") -> tuple[str, str]:
@@ -92,23 +97,23 @@ def check_board(board: str, workdir: Path, scans: int, source: str = "") -> tupl
         if any(w.startswith(f"{source}: source unavailable") or "unknown source" in w
                for w in out.get("warnings", [])):
             return _failed([w for w in out["warnings"] if w.startswith(f"{source}: source unavailable")
-                            or "unknown source" in w][:2])
+                            or "unknown source" in w], shown=2)
         if not (out.get("total_listed") or out.get("manual")):
             return "FAILED", "the source returned no jobs and no leads"
     if out.get("error"):
         return "FAILED", out["error"]
-    listing = [w for w in out.get("warnings", []) if "could not list jobs" in w or "not supported" in w]
-    if listing:
-        return _failed(listing[:3])
-    if not source and not out.get("total_listed"):
-        return "FAILED", "listing API returned no jobs"
     if out.get("submitted_count") or ledger.exists():
         return "FAILED", "something was submitted or ledgered during a dry run"
-    # Any job that failed — including a form definition that could not be
-    # loaded — is drift; only unanswerable required questions are a skip.
-    failed = [e for e in out.get("skipped", []) if e.get("status") == "failed"]
-    if failed:
-        return _failed([f"{e['job_id']}: {e.get('reason', '')[:120]}" for e in failed[:3]])
+    # Listing errors and failed jobs (including a form definition that could
+    # not be loaded) are judged together: one real failure among throttles is
+    # still drift. Only unanswerable required questions are a skip.
+    listing = [w for w in out.get("warnings", []) if "could not list jobs" in w or "not supported" in w]
+    failed = [f"{e['job_id']}: {e.get('reason', '')[:120]}"
+              for e in out.get("skipped", []) if e.get("status") == "failed"]
+    if listing or failed:
+        return _failed(listing + failed)
+    if not source and not out.get("total_listed"):
+        return "FAILED", "listing API returned no jobs"
     if out.get("applied"):
         e = out["applied"][0]
         return "ok", f"{e['job_id']} prepared ({len(e.get('answers', []))} answers), not sent"
