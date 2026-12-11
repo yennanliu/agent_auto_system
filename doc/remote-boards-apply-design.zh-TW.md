@@ -280,10 +280,13 @@ PR 標題依照系列格式：`remote boards - part <n> - <summary>`。
 
 | 部分 | PR | 狀態 |
 |---|---|---|
-| 1. 來源：Himalayas、Jobicy、Arbeitnow | #167 | 待審 |
-| 2. 職務類型 + 遠端範圍篩選 | #168（疊在 #167 上） | 待審 |
-| 3. 雇主解析器 | #169（疊在 #168 上） | 待審 |
-| 4. Working Nomads | #170（疊在 #169 上） | 待審 |
+| 1. 來源：Himalayas、Jobicy、Arbeitnow | #167 | 已合併 |
+| 2. 職務類型 + 遠端範圍篩選 | #168 | 已合併 |
+| 3. 雇主解析器 | #169 | 已合併 |
+| 4. Working Nomads | #170 | 已合併 |
+
+四個 PR 已於 2026-12-11 依序合併進 `main`。每個都有單元測試，也有端對端整合測試
+（`tests/integration/test_remote_boards.py`：用真的 executor 和 flow，只有網路是假的）。
 
 **跟設計不同的地方與原因**（都是實際打 API 測試時發現的）：
 
@@ -308,3 +311,29 @@ PR 標題依照系列格式：`remote boards - part <n> - <summary>`。
 `_ANYWHERE`（回答規則用的地區規則，包含 `apac|asia`），它蓋掉了遠端範圍比對自己的版本，
 導致 Asia／APAC 的職缺符合任何 `remote_scope`。已改名為 `_SCOPE_ANYWHERE`，並用實測的
 範圍字串加上回歸測試。
+
+**合併前在 code review 中修正的問題**（CodeRabbit、coldtea-pr-lens 與 Claude Code review）：
+
+| 部分 | 問題 | 修正 |
+|---|---|---|
+| 1 | Himalayas 一頁 20 筆裡只要有一筆沒網址，就不會抓下一頁 | 改用原始的每頁筆數判斷 |
+| 1 | 部分 Arbeitnow 職缺描述是編碼過的 HTML（`&lt;a href=…&gt;`），讀不到裡面的申請連結 | 先解碼再找連結 |
+| 2 | 地點只寫 `Remote` 時會變成 `remote_scope=["Remote"]`，任何範圍篩選都把它刪掉 | 只寫 remote 的地點視為「沒寫」 |
+| 2 | Himalayas 只篩 `freelance` 會一筆都沒有：送出的是 `Contractor`，回來後又被本地篩選刪掉 | 網站沒有的類型就不在伺服器端篩，改在本地篩 |
+| 2 | 要進辦公室的 HN 貼文和 Seek／JobStreet 職缺，反而通過了遠端範圍篩選 | HN 標題寫 onsite／hybrid、又沒寫 remote 的視為到場；Seek 職缺除非寫 remote／work from home，否則視為到場 |
+| 2 | Arbeitnow 遠端職缺的公司所在城市被當成可受雇的地區 | 城市只放在地點文字裡 |
+| 3 | 被解析到雇主頁面的職缺，如果雇主那邊沒選上（列表失敗或地點不符），會從結果裡整個消失 | 放回 `manual[]`，並寫明原因 |
+| 3 | 快取裡一筆壞資料（`"at": null`）會讓整個 run 失敗；同一個 process 跑兩個 run 可能把快取檔寫壞 | 改成警告；暫存檔名加上 thread id |
+| 3 | 探測期間完全沒有 log，按中止要等整個預算跑完 | 每查一間公司寫一行 log |
+| 4 | 同一個雇主頁面（人力派遣公司）背後的多個職缺被合併成一筆 | 改用「連結 + 職稱」去重 |
+| 4 | 轉址到雇主整個招募頁面時，會把上面所有符合的職缺都排進去申請 | 只申請轉址到單一職缺的情況 |
+
+**合併後的實測（2026-12-11，dry run，沒有送出任何申請）：**
+
+- `scripts/ats_live_smoke.py`：四個新來源都正常（Himalayas 40 筆、Jobicy 18 筆、Arbeitnow 100 筆、Working Nomads 11 筆）。Greenhouse、Lever、Ashby 的表單都能準備好。三個失敗在這次之前就存在：Workable 回 HTTP 429（HN 失敗也是因為它的職缺在 Workable 上），JobStreet SG 回 HTTP 403（被擋爬蟲）。
+- **解析器端對端實測，用真的瀏覽器**（Himalayas + Jobicy + Remotive + Remote OK，軟體類關鍵字，`max_applications=3`）：
+  - **192** 筆名單中有 **27** 筆（14 %）在雇主自己的 ATS 找到：Greenhouse（Canonical、Affirm、GitLab、Twilio、PubNub、Cloudbeds）、Lever（Xsolla）、Ashby（Fin）、Recruitee（Kodland）。共查詢 120 次，約 2 分鐘；Workable 回 429 後就跳過了。
+  - 27 筆都走正常的申請流程。**用真的瀏覽器準備好 2 份申請**（都在 Ashby，Fin 的職缺），**沒有送出任何一份**。
+  - 另外 25 筆被跳過。大多是因為有回答規則答不出來的必填題，這符合「答不出就跳過、不亂猜」的原則；另有 1 筆已經在 Greenhouse 的申請紀錄裡。
+  - **結論：** 解析器可以用。現在限制自動申請數量的是「答得出多少題」，而不是找不找得到職缺。
+

@@ -290,10 +290,14 @@ PRs 1 and 2 can be merged together if review prefers. PR 3 is independent of PR 
 
 | Part | PR | Status |
 |---|---|---|
-| 1. Sources: Himalayas, Jobicy, Arbeitnow | #167 | Open |
-| 2. Job-type + remote-scope filters | #168 (on #167) | Open |
-| 3. Employer resolver | #169 (on #168) | Open |
-| 4. Working Nomads | #170 (on #169) | Open |
+| 1. Sources: Himalayas, Jobicy, Arbeitnow | #167 | Merged |
+| 2. Job-type + remote-scope filters | #168 | Merged |
+| 3. Employer resolver | #169 | Merged |
+| 4. Working Nomads | #170 | Merged |
+
+All four were merged into `main` on 2026-12-11, in order. Each has unit tests and an
+end-to-end integration test (`tests/integration/test_remote_boards.py`: the real executor
+and flow, with only the network faked).
 
 **What changed from the design, and why** (all found while testing against the live APIs):
 
@@ -318,3 +322,29 @@ PRs 1 and 2 can be merged together if review prefers. PR 3 is independent of PR 
 `_ANYWHERE` (the answer rules' region pattern, which includes `apac|asia`) further down the
 file. It replaced the scope matcher's own, so Asia / APAC listings matched every
 `remote_scope`. Renamed to `_SCOPE_ANYWHERE`, with regression cases from live scope strings.
+
+**Fixed in code review before merging** (CodeRabbit, coldtea-pr-lens and a Claude Code review):
+
+| Part | Problem | Fix |
+|---|---|---|
+| 1 | Himalayas stopped paging when a full page had one job without a URL | Decide on the raw page length |
+| 1 | Some Arbeitnow descriptions are entity-encoded (`&lt;a href=…&gt;`), so their apply links were missed | Decode them before reading links |
+| 2 | A bare `Remote` location became `remote_scope=["Remote"]`, so every `remote_scope` filter dropped it | Bare remote words count as "not stated" |
+| 2 | `freelance` on Himalayas returned nothing: it was sent as `Contractor`, which the local filter then rejected | A type the board can't name means an unfiltered request, filtered locally |
+| 2 | Onsite HN posts and Seek / JobStreet jobs passed the scope filter | HN headers that say onsite / hybrid (and never remote) are onsite; Seek jobs are onsite unless they say remote / work from home |
+| 2 | A remote Arbeitnow job's office city became its hire scope | The city stays in the location text only |
+| 3 | A resolved lead whose ATS job wasn't picked (listing failed, location filtered) vanished from the result | It goes back to `manual[]` with the reason |
+| 3 | A malformed cache entry (`"at": null`) failed the run; two runs in one process could clobber the cache file | Caught as a warning; temp file named per thread |
+| 3 | No log while probing, so Abort waited for the whole budget | One log line per company looked up |
+| 4 | Roles behind one employer page (a staffing agency) collapsed into one lead | Dedup on link + title |
+| 4 | A redirect to a whole ATS board queued every matching job on it | Only a redirect to one ATS job is applied to |
+
+**Live check after merging (2026-12-11, dry run, nothing submitted):**
+
+- `scripts/ats_live_smoke.py`: all four new sources are OK (Himalayas 40 leads, Jobicy 18, Arbeitnow 100, Working Nomads 11). Greenhouse, Lever and Ashby forms were prepared. The three failures were already there before this work: Workable answered HTTP 429 (also the cause of the HN failure, whose jobs are on Workable), and JobStreet SG answered HTTP 403 (bot wall).
+- **Resolver, end to end with a real browser** (Himalayas + Jobicy + Remotive + Remote OK, software keywords, `max_applications=3`):
+  - **192** board leads, of which **27** (14 %) were found on the employer's own ATS: Greenhouse (Canonical, Affirm, GitLab, Twilio, PubNub, Cloudbeds), Lever (Xsolla), Ashby (Fin) and Recruitee (Kodland). It took 120 lookups in about 2 minutes, and Workable was skipped after HTTP 429.
+  - All 27 went through the normal funnel. **2 applications were prepared in a real browser** (both on Ashby, at Fin) and **none were submitted**.
+  - The other 25 were skipped. Most had required questions the answer rules can't answer, which is the "skip rather than guess" policy. One was already in the Greenhouse ledger.
+  - **Conclusion:** the resolver works. What limits automatic applications now is answer coverage, not discovery.
+
