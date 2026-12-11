@@ -274,3 +274,35 @@ async def test_unresolved_leads_stay_manual_and_misses_are_cached(net, run_job, 
     assert probes > 0
     await run_job({"sources": "himalayas", "resume_path": resolver_on["resume"]})
     assert len(net.hits("greenhouse.io")) + len(net.hits("lever.co")) == probes
+
+
+# ── part 4: Working Nomads ───────────────────────────────────────────────────
+
+_WN_TARGETS = {
+    "2086726": "https://career.proxify.io/apply?utm_source=workingnomads",
+    "2087124": "https://job-boards.greenhouse.io/acme/jobs/555",
+}
+
+
+def _wn_redirect(request):
+    target = _WN_TARGETS.get(str(request.url).rstrip("/").rsplit("/", 1)[-1])
+    return httpx.Response(302, headers={"location": target}) if target else httpx.Response(404)
+
+
+async def test_working_nomads_redirects_become_employer_links_and_ats_jobs(net, run_job, resolver_on):
+    net.add("workingnomads.com/api/exposed_jobs", lambda r: httpx.Response(200, json=_fixture("workingnomads.json")))
+    net.add("workingnomads.com/job/go/", _wn_redirect)
+    net.add("boards-api.greenhouse.io/v1/boards/acme/jobs", lambda r: httpx.Response(200, json={
+        "jobs": [{"id": 555, "title": "Senior DevOps Engineer", "location": {"name": "Remote"}}]}))
+    run, result = await run_job({"sources": "workingnomads", "resolve_employers": False,
+                                 "resume_path": resolver_on["resume"]})
+    assert run.status == "success", run.error
+    # The redirect that lands on an ATS job is prepared (dry run) like any board ref.
+    assert resolver_on["applied"] == [("acme", "555", True)]
+    # The redirect to an employer's own page replaces the board link on the lead.
+    leads = {m["company"]: m for m in result["manual"]}
+    assert leads["Proxify"]["url"].startswith("https://career.proxify.io/")
+    assert leads["Proxify"]["source_url"] == "https://www.workingnomads.com/job/go/2086726/"
+    # Redirects are read, never followed: one request per listing, nothing on the employer's site.
+    assert not net.hits("career.proxify.io") and not net.hits("job-boards.greenhouse.io")
+    assert len(net.hits("workingnomads.com/job/go/")) == 6
