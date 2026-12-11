@@ -727,3 +727,50 @@ def test_tw104_job_page_still_blocked_is_flagged_not_called_closed(mocker):
     assert entry["status"] == "skipped" and entry["bot_check"] is True
     assert "bot check" in entry["reason"] and "job closed" not in entry["reason"]
     assert warnings == ["j1: job page blocked by 104's bot check"]
+
+
+# ── browser launch: missing Playwright Chromium ──────────────────────────────
+
+_MISSING = ("BrowserType.launch: Executable doesn't exist at /x/chromium-1217/Google Chrome "
+            "for Testing\nLooks like Playwright was just installed or updated.\n"
+            "    playwright install")
+
+
+def test_launch_falls_back_to_system_chrome_when_chromium_missing(mocker):
+    import src.automation.tools.tw104_apply_tool as T
+
+    pw = mocker.MagicMock()
+    chrome = object()
+    pw.chromium.launch.side_effect = [Exception(_MISSING), chrome]
+    logs = []
+    assert T._launch_browser(pw, logs.append) is chrome
+    assert pw.chromium.launch.call_args_list[1].kwargs["channel"] == "chrome"
+    assert pw.chromium.launch.call_args_list[1].kwargs["headless"] is False
+    assert any("playwright install chromium" in line for line in logs)
+
+
+def test_launch_other_errors_are_not_swallowed(mocker):
+    import pytest
+
+    import src.automation.tools.tw104_apply_tool as T
+
+    pw = mocker.MagicMock()
+    pw.chromium.launch.side_effect = Exception("Target page, context or browser has been closed")
+    with pytest.raises(Exception, match="has been closed"):
+        T._launch_browser(pw, lambda _m: None)
+    assert pw.chromium.launch.call_count == 1
+
+
+def test_run_with_no_browser_returns_actionable_error(mocker, tmp_path):
+    import src.automation.tools.tw104_apply_tool as T
+
+    state = tmp_path / "state.json"
+    state.write_text("{}")
+    pw = mocker.patch("playwright.sync_api.sync_playwright")
+    pw.return_value.__enter__.return_value.chromium.launch.side_effect = [
+        Exception(_MISSING), Exception("Chromium distribution 'chrome' is not found")]
+    out = T.run_tw104_apply(keyword="後端", state_path=str(state),
+                            ledger_path=str(tmp_path / "l.json"))
+    assert out["applied"] == []
+    assert "uv run playwright install chromium" in out["error"]
+    assert "Executable doesn't exist" not in out["error"]
