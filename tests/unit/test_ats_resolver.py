@@ -211,6 +211,7 @@ def test_unreadable_cache_files_are_treated_as_empty(tmp_path, content):
 
 
 @pytest.mark.parametrize("entry", [{"platform": "lever", "at": "yesterday"}, {"platform": "lever"},
+                                   {"platform": None, "at": None}, {"platform": "lever", "at": 123},
                                    "lever", None])
 def test_malformed_cache_entries_are_never_fresh(entry):
     assert res.cached(entry, TODAY) == (False, None)
@@ -245,11 +246,13 @@ class _Adapter(ats.Adapter):
     def __init__(self, platform, boards):
         self.platform, self.label, self.boards, self.applied = platform, platform, boards, []
 
+    location = "Remote"
+
     def discover(self, client, ref):
         if ref.company not in self.boards:
             raise RuntimeError("no such board")
         return [{"platform": self.platform, "token": ref.company, "job_id": f"{ref.company}-{i}", "title": t,
-                 "company": ref.company, "location": "Remote", "url": "u", "apply_url": "a"}
+                 "company": ref.company, "location": self.location, "url": "u", "apply_url": "a"}
                 for i, t in enumerate(self.boards[ref.company])]
 
     def load_form(self, client, job):
@@ -307,3 +310,28 @@ def test_resolver_can_be_switched_off(run, monkeypatch):
     monkeypatch.setenv("ATS_RESOLVER_ENABLED", "0")
     out = run()
     assert run.lever.applied == [] and "resolved_count" not in out
+
+
+def test_a_resolved_lead_the_ats_listing_filters_out_goes_back_to_manual(run):
+    # On Himalayas the job is remote; on the employer's Lever board it says New York.
+    run.lever.location = "New York, NY"
+    out = run(employment_types="contract", location="remote")
+    assert run.lever.applied == [] and out["resolved_count"] == 0 and out["resolved"] == []
+    back = next(m for m in out["manual"] if m["title"] == "Game Developer")
+    assert "lever:dataannotation" in back["reason"] and back["source"] == "himalayas"
+
+
+def test_a_failing_resolver_is_a_warning_not_a_failed_run(run, mocker):
+    mocker.patch.object(ats, "find_employer_boards", side_effect=TypeError("bad cache"))
+    out = run(employment_types="contract")
+    assert "error" not in out and out["resolved_count"] == 0
+    assert any("resolver: failed (bad cache)" in w for w in out["warnings"])
+    assert "Game Developer" in {m["title"] for m in out["manual"]}
+
+
+def test_each_company_probed_gets_a_log_line(tmp_path):
+    lines = []
+    _resolve(tmp_path, [_lead("Acme", "Engineer"), _lead("Globex", "Engineer")],
+             _Boards({("lever", "acme"): ["Engineer"]}), log=lines.append)
+    assert [ln for ln in lines if "looking up" in ln] == ["resolver: looking up Acme's ATS board",
+                                                          "resolver: looking up Globex's ATS board"]

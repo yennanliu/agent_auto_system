@@ -39,6 +39,7 @@ import datetime
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
 
@@ -103,7 +104,7 @@ def save_cache(path: str, entries: dict) -> None:
     replace it atomically."""
     merged = {**load_cache(path), **entries}
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"   # two runs in one process
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(merged, f, ensure_ascii=False, indent=0, sort_keys=True)
     os.replace(tmp, path)
@@ -115,7 +116,7 @@ def cached(entry: dict | None, today: datetime.date) -> tuple[bool, str | None]:
         return False, None
     try:
         age = (today - datetime.date.fromisoformat(entry.get("at", ""))).days
-    except ValueError:
+    except (TypeError, ValueError):                    # hand-edited / half-written entry
         return False, None
     platform = entry.get("platform") or None
     return age < (HIT_TTL_DAYS if platform else MISS_TTL_DAYS), platform
@@ -209,6 +210,9 @@ class _Run:
         if not (unknown or partial) or self.companies >= MAX_COMPANIES or self._spent():
             return None
         self.companies += 1
+        # One line per company: progress for the user and, as every log line
+        # is, a point where an aborted run stops.
+        self.log(f"resolver: looking up {company}'s ATS board")
         plan = [(p, t) for p in _WIDE if p in self.platforms for t in unknown]
         if unknown:
             plan += [(p, unknown[0]) for p in _NARROW if p in self.platforms]
@@ -241,13 +245,14 @@ def resolve_employers(client, leads: list[dict], adapters: dict, discover: Calla
 
     ``discover(adapter, client, ref)`` lists a board (``ats_apply_tool``'s
     ``discover_with_hint``). Returns ``{"refs", "resolved", "manual",
-    "warnings"}``: the job refs to add as sourced refs, one record per resolved
-    lead, the leads still to apply by hand, and any warnings."""
+    "warnings", "leads"}``: the job refs to add as sourced refs, one record per
+    resolved lead, the leads still to apply by hand, any warnings, and the
+    lead behind each ref (to give back if the ref picks no job)."""
     cache_path = cache_path or os.getenv("ATS_RESOLVER_CACHE", DEFAULT_CACHE_PATH)
     candidates = [m for m in leads if m.get("source") in RESOLVABLE_SOURCES
                   and m.get("company") and m.get("title")]
     if not candidates:
-        return {"refs": [], "resolved": [], "manual": list(leads), "warnings": []}
+        return {"refs": [], "resolved": [], "manual": list(leads), "warnings": [], "leads": {}}
     run = _Run(client, adapters, discover, load_cache(cache_path), load_board_caches(board_cache_paths),
                log, sleep, today or datetime.date.today())
 
@@ -266,6 +271,7 @@ def resolve_employers(client, leads: list[dict], adapters: dict, discover: Calla
     for key in sorted(first, key=lambda k: -counts[k]):
         boards[key] = run.board(first[key]["company"], first[key].get("company_slug", ""))
     refs: list[BoardRef] = []
+    lead_for: dict[BoardRef, dict] = {}
     resolved: list[dict] = []
     manual: list[dict] = []
     wanted = {id(m) for m in candidates}
@@ -286,6 +292,7 @@ def resolve_employers(client, leads: list[dict], adapters: dict, discover: Calla
         if ref in refs:
             continue                                           # same job listed twice
         refs.append(ref)
+        lead_for[ref] = lead
         resolved.append({"source": lead["source"], "company": lead["company"], "title": lead["title"],
                          "source_url": lead.get("source_url") or lead.get("url", ""),
                          "board": f"{platform}:{token}", "job_id": ref.job_id,
@@ -298,4 +305,5 @@ def resolve_employers(client, leads: list[dict], adapters: dict, discover: Calla
             run.warnings.append(f"resolver: could not save its cache ({exc})")
     log(f"resolver: {len(resolved)} of {len(candidates)} board lead(s) found on the employer's ATS "
         f"({run.requests} lookup(s))")
-    return {"refs": refs, "resolved": resolved, "manual": manual, "warnings": run.warnings}
+    return {"refs": refs, "resolved": resolved, "manual": manual, "warnings": run.warnings,
+            "leads": lead_for}

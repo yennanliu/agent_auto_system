@@ -299,6 +299,26 @@ def pick_autocomplete(page, input_locator, typed: str, option_selector: str,
 
 # ── orchestration ────────────────────────────────────────────────────────────
 
+def _unresolve(resolved_leads: dict, candidates: list[dict], manual: list[dict], base: dict) -> list[dict]:
+    """A resolved lead whose ATS job wasn't picked (the listing failed, or the
+    job's own location fails the filter) goes back to the manual leads rather
+    than vanishing from the result."""
+    picked = {(c["platform"], c.get("token"), str(c.get("job_id"))) for c in candidates}
+    lost = {ref for ref in resolved_leads if (ref.platform, ref.company, ref.job_id) not in picked}
+    if not lost:
+        return manual
+    back = [{**resolved_leads[ref], "reason": f"also on {ref.platform}:{ref.company}, but that job "
+             "wasn't picked there (its listing failed or its location doesn't match)"}
+            for ref in resolved_leads if ref in lost]
+    lost_ids = {(ref.platform, ref.company, ref.job_id) for ref in lost}
+    base["resolved"] = [r for r in base.get("resolved", [])
+                        if (r["board"].split(":", 1)[0], r["board"].split(":", 1)[1], r["job_id"]) not in lost_ids]
+    base["resolved_count"] -= len(lost)
+    manual = manual + back
+    base["manual"] = manual[:100]
+    return manual
+
+
 def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
               locations: list[str], log: Callable, warnings: list,
               sourced: set | frozenset = frozenset()) -> tuple[list[dict], int]:
@@ -461,6 +481,7 @@ def run_ats_apply(
     cover_tmp = None
     try:
         source_manual: list[dict] = []
+        resolved_leads: dict[BoardRef, dict] = {}
         sourced: set[BoardRef] = set()
         if source_list:
             from src.automation.tools.ats_sources import collect
@@ -476,10 +497,16 @@ def run_ats_apply(
             if resolve_employers and source_manual and resolver_enabled():
                 # Board leads whose employer posts the same job on a public ATS
                 # board become job refs (still filtered like any sourced ref).
-                res = find_employer_boards(client, source_manual, adapters, discover_with_hint, log=log)
+                try:
+                    res = find_employer_boards(client, source_manual, adapters, discover_with_hint,
+                                               log=log)
+                except Exception as exc:  # noqa: BLE001 — a lookup aid, never a run failure
+                    res = {"refs": [], "resolved": [], "manual": source_manual, "leads": {},
+                           "warnings": [f"resolver: failed ({exc}); its leads stay manual"]}
                 warnings.extend(res["warnings"])
                 source_manual = res["manual"]
                 found_refs += res["refs"]
+                resolved_leads = res["leads"]
                 base["resolved"] = res["resolved"][:100]
                 base["resolved_count"] = len(res["resolved"])
             for ref in found_refs:
@@ -490,6 +517,8 @@ def run_ats_apply(
         log("Discovering jobs via each ATS's public API...")
         candidates, total_listed = _discover(client, refs, adapters, split_list(keywords),
                                              split_list(location), log, warnings, sourced)
+        if resolved_leads:
+            source_manual = _unresolve(resolved_leads, candidates, source_manual, base)
         # A résumé is only needed when something can actually be auto-applied
         # to — not for a run whose matches are all manual leads.
         if any(adapters[c["platform"]].manual_reason_for(c, {"email": email}) is None

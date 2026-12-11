@@ -74,7 +74,9 @@ Workable, Recruitee and Teamtailor** with the adapters' own read-only `discover(
 turns it into a job ref **only when that board lists the same job title** (normalised).
 A token match alone can be a different company with the same name, so it is never
 applied to. Resolved jobs go through every filter, the ledger and the answer rules like
-any sourced job, and are listed in `resolved[]` (`resolved_count`).
+any sourced job, and are listed in `resolved[]` (`resolved_count`). If the employer's
+listing then fails or its own location fails your filter, the lead goes back to `manual[]`
+with that reason. A resolver error is a warning; its leads stay manual.
 
 | Step | How |
 |---|---|
