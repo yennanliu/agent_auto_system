@@ -378,17 +378,22 @@ _JOBICY_COUNT = 50
 _ARBEITNOW_MAX_PAGES = 2    # 300 jobs a page; the API has no search parameter
 
 
+_NO_SCOPE = re.compile(r"(?:fully |100% ?)?remote(?: only| job)?", re.I)
+
+
 def _scope_list(text) -> list[str]:
-    """A board's free-text hire location ("USA, Canada, USA timezones") as a list."""
-    return [p.strip() for p in re.split(r"[,;/]", text or "") if p.strip()]
+    """A board's free-text hire location ("USA, Canada, USA timezones") as a list.
+    A bare "Remote" says nothing about where the hire may live, so it is dropped
+    (an empty scope = not stated, which every scope filter lets through)."""
+    return [p.strip() for p in re.split(r"[,;/]", text or "")
+            if p.strip() and not _NO_SCOPE.fullmatch(p.strip())]
 
 
 # Canonical job type → the board's own filter value (checked live, Dec 2026).
-# Himalayas has no "freelance"; its contractors are the nearest. Jobicy answers
-# type=freelance / temporary with HTTP 400, so those are filtered locally.
+# Himalayas has no "freelance" label and Jobicy answers type=freelance /
+# temporary with HTTP 400: a type a board can't filter on is filtered locally.
 _HIMALAYAS_TYPES = {"full_time": "Full Time", "part_time": "Part Time", "contract": "Contractor",
-                    "freelance": "Contractor", "temporary": "Temporary", "internship": "Intern",
-                    "other": "Other,Volunteer"}
+                    "temporary": "Temporary", "internship": "Intern", "other": "Other,Volunteer"}
 _JOBICY_TYPES = {"full_time": "full-time", "part_time": "part-time", "contract": "contract",
                  "internship": "internship"}
 
@@ -433,7 +438,11 @@ def himalayas_source(client, keywords, locations, log: Callable = noop,
     queries, warnings = _keyword_queries(keywords, "himalayas")
     # The job-type filter runs on Himalayas' side too (comma-separated labels),
     # so the 2-page budget is spent on jobs of the wanted type.
-    wanted = list(dict.fromkeys(_HIMALAYAS_TYPES[t] for t in filters.employment_types))
+    # A type Himalayas can't name (freelance) means asking unfiltered: a
+    # server-side filter would hide every listing that could still match.
+    types = filters.employment_types
+    wanted = ([] if any(t not in _HIMALAYAS_TYPES for t in types)
+              else list(dict.fromkeys(_HIMALAYAS_TYPES[t] for t in types)))
     type_param = {"employment_type": ",".join(wanted)} if wanted else {}
     jobs: list[dict] = []
     seen: set[str] = set()

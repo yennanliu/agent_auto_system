@@ -713,8 +713,7 @@ def test_run_ats_apply_reports_filter_counts_and_bad_input(tmp_path, mocker):
 
 def test_type_filter_is_sent_to_himalayas_and_jobicy():
     client = _Client()
-    src.himalayas_source(client, ["engineer"], [], log=_no_log, filters=_f("contract, freelance, part-time"))
-    # freelance has no Himalayas label of its own: Contractor, sent once.
+    src.himalayas_source(client, ["engineer"], [], log=_no_log, filters=_f("contract, part-time, contract"))
     assert client.calls[0][1] == {"q": "engineer", "page": 1, "employment_type": "Contractor,Part Time"}
     client = _Client()
     src.jobicy_source(client, ["engineer"], [], log=_no_log, filters=_f("contract, part-time"))
@@ -753,3 +752,20 @@ def test_blank_scope_entries_are_ignored_and_unknown_type_switch_reaches_the_run
     strict = ats.run_ats_apply(**kw, include_unknown_type=False)
     assert len(strict["manual"]) < len(kept["manual"])
     assert strict["filtered_by_type"] > kept["filtered_by_type"]
+
+
+def test_a_type_himalayas_cannot_name_is_filtered_locally_not_server_side():
+    # Himalayas has no "freelance" label: asking for Contractor would hide the
+    # rest, so the request goes unfiltered and the listing filter decides.
+    client = _Client()
+    out = src.himalayas_source(client, [], [], log=_no_log, filters=_f("freelance, contract"))
+    assert "employment_type" not in client.calls[0][1]
+    assert out["manual"] and all("contract" in m["employment_types"] for m in out["manual"])
+
+
+@pytest.mark.parametrize("text", ["Remote", "remote", "Fully remote", "100% Remote", "Remote only"])
+def test_a_bare_remote_location_is_no_hire_scope(text):
+    assert src._scope_list(text) == []
+    assert src._scope_list(f"{text}, Canada") == ["Canada"]
+    from src.automation.tools.ats_common import ListingFilter
+    assert ListingFilter([], ["asia"]).reject([], src._scope_list(text), False) == ""
