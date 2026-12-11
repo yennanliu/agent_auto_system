@@ -554,7 +554,8 @@ def test_ats_apply_registered_with_shared_fields():
     from src.automation.spec import REGISTRY
     spec, gh = REGISTRY["ats_apply"], REGISTRY["greenhouse_apply"]
     names = [f.name for f in spec.fields]
-    after_boards = ("boards", "sources", "employment_types", "remote_scope", "include_unknown_type")
+    after_boards = ("boards", "sources", "employment_types", "remote_scope", "include_unknown_type",
+                    "resolve_employers")
     assert names == [n for f in gh.fields for n in (after_boards if f.name == "boards" else (f.name,))]
     assert not next(f for f in spec.fields if f.name == "boards").required   # boards or sources
     assert "lever:palantir" in next(f for f in spec.fields if f.name == "boards").placeholder

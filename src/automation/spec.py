@@ -801,7 +801,13 @@ register(AutomationSpec(
              Field("include_unknown_type", "checkbox", "Keep listings whose job type is unknown",
                    default=True,
                    help="Some boards (Remote OK, We Work Remotely) don't label the type. Off = "
-                        "drop them when Job Types is set."))
+                        "drop them when Job Types is set."),
+             Field("resolve_employers", "checkbox", "Find board leads on the employer's own ATS",
+                   default=True,
+                   help="Remote boards rarely link the employer's form. When on, a lead is looked "
+                        "up on the employer's Greenhouse / Lever / Ashby / Workable / Recruitee / "
+                        "Teamtailor board (read-only) and applied to only if that board lists the "
+                        "same job title; otherwise it stays a manual lead."))
             if f.name == "boards" else
             (Field("resume_path", "text", "Resume Path (on server)", placeholder="/path/to/resume.pdf",
                    help="Blank = ATS_RESUME_PATH (or GREENHOUSE_RESUME_PATH) from .env."),)
