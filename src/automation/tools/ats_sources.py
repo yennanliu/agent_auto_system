@@ -197,6 +197,15 @@ def parse_hn_post(post: dict) -> dict:
             "text": text, "links": _links(raw), "emails": _emails(text)}
 
 
+_REMOTE_TEXT = re.compile(r"\bremote\b|work from home|\bwfh\b|telecommut", re.I)
+_ONSITE_TEXT = re.compile(r"\bon-?site\b|\bin[- ]office\b|\bhybrid\b", re.I)
+
+
+def _onsite_text(text: str) -> bool:
+    """A free-text post that says onsite / hybrid and never remote."""
+    return bool(_ONSITE_TEXT.search(text or "")) and not _REMOTE_TEXT.search(text or "")
+
+
 def hn_source(client, keywords: list[str], locations: list[str], log: Callable = noop,
               filters: ListingFilter = NO_FILTER) -> dict:
     thread_id, title = latest_hn_thread(client)
@@ -205,7 +214,8 @@ def hn_source(client, keywords: list[str], locations: list[str], log: Callable =
     posts = [p for p in resp.json().get("children") or [] if p.get("text")]
     refs: list[BoardRef] = []
     manual: list[dict] = []
-    matched = dropped = 0
+    matched = 0
+    dropped = {"type": 0, "scope": 0}
     for p in map(parse_hn_post, posts):
         # A post usually lists several roles: match keywords against the whole
         # post and locations against it too (the header is often abbreviated).
@@ -215,8 +225,9 @@ def hn_source(client, keywords: list[str], locations: list[str], log: Callable =
             continue  # "UPDATE: no longer hiring"
         # The header's pipe-separated parts often name the type: "| Contract |".
         types = normalize_job_types(p["header"].split("|"), p["header"])
-        if filters.reject(types, []):
-            dropped += 1
+        why = filters.reject(types, [], onsite=_onsite_text(p["header"]))
+        if why:
+            dropped[why] += 1
             continue
         matched += 1
         ats_refs, other = _route(p["links"])
@@ -236,8 +247,9 @@ def hn_source(client, keywords: list[str], locations: list[str], log: Callable =
         })
     log(f"hn: '{title}' — {len(posts)} posts, {matched} matching, "
         f"{len(refs)} ATS link(s), {len(manual)} manual lead(s)"
-        + (f", {dropped} other job type(s)" if filters.active else ""))
-    return {"refs": refs, "manual": manual, "warnings": [], "filtered": {"type": dropped, "scope": 0}}
+        + (f", {dropped['type']} other job type(s), {dropped['scope']} outside the remote scope"
+           if filters.active else ""))
+    return {"refs": refs, "manual": manual, "warnings": [], "filtered": dropped}
 
 
 # ── remote job boards (discovery only; employer links are hidden) ────────────
@@ -529,8 +541,10 @@ def parse_arbeitnow_jobs(data: dict) -> list[dict]:
             continue
         where = (j.get("location") or "").strip()
         if j.get("remote"):
-            scope = [where] if where and where.lower() not in ("remote", "homeoffice") else []
-            location = _remote_location(scope)
+            # A remote job's location is the employer's office, not where the
+            # hire may live: shown in the location text, but no hire scope.
+            scope = []
+            location = f"Remote ({where})" if where and where.lower() not in ("remote", "homeoffice") else "Remote"
         else:
             # Onsite. Never let an empty location fall through to the shared
             # matcher's "remote" default: Arbeitnow is a German board.
@@ -598,6 +612,8 @@ def parse_seek_jobs(data: dict, base: str, country: str) -> list[dict]:
             "url": f"{base}/job/{jid}", "html": "",
             "job_types": [t for t in j.get("workTypes") or [] if isinstance(t, str)],
             "teaser": (j.get("teaser") or "").strip(),
+            # Seek / JobStreet jobs are onsite unless they say otherwise.
+            "onsite": not _REMOTE_TEXT.search(f"{where} {j.get('title') or ''} {j.get('teaser') or ''}"),
         })
     return jobs
 

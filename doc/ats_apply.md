@@ -72,7 +72,7 @@ Two optional filters for **source listings** (boards you paste are not filtered 
 | Field | Example | Keeps |
 |---|---|---|
 | `employment_types` | `contract, part_time` | listings of any of these types: `full_time`, `part_time`, `contract`, `freelance`, `internship`, `temporary` (`pt`, `ft`, `contractor`, `gig`… are accepted) |
-| `remote_scope` | `worldwide, asia, taiwan` | remote listings that may hire there. A listing that says worldwide / anywhere, or doesn't say, always matches. `asia` also matches `APAC`, `europe` matches `EU` / `EMEA`, `us` matches `USA` / `United States`; there are no per-country presets (`asia` doesn't match `Philippines`). Onsite listings (Arbeitnow) are dropped |
+| `remote_scope` | `worldwide, asia, taiwan` | remote listings that may hire there. A listing that says worldwide / anywhere, or doesn't say, always matches. `asia` also matches `APAC`, `europe` matches `EU` / `EMEA`, `us` matches `USA` / `United States`; there are no per-country presets (`asia` doesn't match `Philippines`). A bare "Remote" location counts as not stated. Onsite listings are dropped: Arbeitnow's onsite jobs, HN posts whose header says onsite / hybrid and never remote, and Seek / JobStreet jobs that don't say remote or work from home. A remote Arbeitnow job shows its office city in the location but states no scope |
 | `include_unknown_type` | on (default) | with `employment_types` set, also listings whose type nobody states (Remote OK, We Work Remotely) |
 
 The type comes from the board's own label, normalised by `ats_common.normalize_job_types`:

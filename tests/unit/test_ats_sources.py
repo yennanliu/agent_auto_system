@@ -373,11 +373,12 @@ def test_jobicy_accepts_a_string_type_and_unescapes_html_entities():
     assert src.parse_jobicy_jobs({}) == [] and src.parse_jobicy_jobs({"jobs": [{"jobTitle": "x"}]}) == []
 
 
-def test_arbeitnow_remote_job_with_a_city_keeps_it_as_the_scope():
+def test_arbeitnow_remote_job_with_a_city_shows_it_but_states_no_scope():
     data = {"data": [{"url": "https://www.arbeitnow.com/jobs/a", "title": "Dev", "company_name": "A",
                       "remote": True, "location": "Berlin"}], "links": {"next": None}}
     (job,) = src.parse_arbeitnow_jobs(data)
-    assert job["location"] == "Remote (Berlin)" and job["remote_scope"] == ["Berlin"]
+    # The city is the office, not a hire region: shown, but no scope.
+    assert job["location"] == "Remote (Berlin)" and job["remote_scope"] == []
     assert src.parse_arbeitnow_jobs({"data": None}) == []
 
 
@@ -769,3 +770,25 @@ def test_a_bare_remote_location_is_no_hire_scope(text):
     assert src._scope_list(f"{text}, Canada") == ["Canada"]
     from src.automation.tools.ats_common import ListingFilter
     assert ListingFilter([], ["asia"]).reject([], src._scope_list(text), False) == ""
+
+
+@pytest.mark.parametrize("header, onsite", [
+    ("Acme | Engineer | NYC | Onsite | Full-time", True),
+    ("Acme | Engineer | Berlin (hybrid)", True),
+    ("Acme | Engineer | Onsite or Remote (US)", False),
+    ("Acme | Engineer | REMOTE", False),
+    ("Acme | Engineer | Taipei", False),            # not stated: kept
+])
+def test_hn_posts_that_say_onsite_fail_a_remote_scope_filter(header, onsite):
+    assert src._onsite_text(header) is onsite
+    from src.automation.tools.ats_common import ListingFilter
+    assert (ListingFilter([], ["taiwan"]).reject([], [], src._onsite_text(header)) == "scope") is onsite
+
+
+def test_seek_jobs_are_onsite_unless_they_say_remote():
+    data = {"data": [{"id": 1, "title": "Engineer", "locations": [{"label": "Sydney NSW"}]},
+                     {"id": 2, "title": "Engineer (Remote)", "locations": [{"label": "Sydney NSW"}]},
+                     {"id": 3, "title": "Engineer", "teaser": "Work from home role",
+                      "locations": [{"label": "Melbourne VIC"}]}]}
+    jobs = src.parse_seek_jobs(data, "https://www.seek.com.au", "Australia")
+    assert [j["onsite"] for j in jobs] == [True, False, False]
