@@ -730,3 +730,26 @@ def test_type_filter_is_sent_to_himalayas_and_jobicy():
     client = _Client()
     out = src.jobicy_source(client, ["a", "b", "c"], [], log=_no_log, filters=_f("contract, part-time"))
     assert len(client.calls) == 5 and "5 keyword / job-type pairs" in out["warnings"][0]
+
+
+def test_seek_and_arbeitnow_listings_are_filtered_by_their_own_type_labels():
+    client = _Client({"jobstreet.com": _Resp(_load("jobstreet_sg.json"))})
+    everything = src.SOURCES["jobstreet_sg"](client, [], [], log=_no_log)
+    part_time = src.SOURCES["jobstreet_sg"](client, [], [], log=_no_log, filters=_f("part-time", unknown=False))
+    assert everything["manual"] and all(m["employment_types"] for m in everything["manual"])
+    assert all("part_time" in m["employment_types"] for m in part_time["manual"])
+    assert part_time["filtered"]["type"] == len(everything["manual"]) - len(part_time["manual"])
+    out = src.arbeitnow_source(_Client(), [], [], log=_no_log, filters=_f("part_time, freelance", unknown=False))
+    assert {m["title"][:20] for m in out["manual"]} == {"Werkstudent Influenc", "Senior ICT-System-Sp"}
+
+
+def test_blank_scope_entries_are_ignored_and_unknown_type_switch_reaches_the_run(tmp_path, mocker):
+    from src.automation.tools.ats_common import ListingFilter
+    assert ListingFilter([], ["", "  "]).active is False
+    mocker.patch.object(src, "SOURCES", {"remoteok": src.remoteok_source})
+    kw = dict(first_name="A", last_name="B", email="a@b.c", sources="remoteok", employment_types="contract",
+              ledger_path=str(tmp_path / "l.json"), client=_Client(), adapters={})
+    kept = ats.run_ats_apply(**kw)
+    strict = ats.run_ats_apply(**kw, include_unknown_type=False)
+    assert len(strict["manual"]) < len(kept["manual"])
+    assert strict["filtered_by_type"] > kept["filtered_by_type"]

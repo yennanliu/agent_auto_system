@@ -154,3 +154,64 @@ async def test_manifest_lists_the_new_sources_in_the_form(client):
     sources = next(f for f in spec["fields"] if f["name"] == "sources")
     for name in ("himalayas", "jobicy", "arbeitnow"):
         assert name in sources["help"]
+
+
+# ── part 2: employment-type and remote-scope filters ─────────────────────────
+
+async def test_type_filter_limits_the_leads_and_reaches_the_boards(net, run_job):
+    run, result = await run_job({"sources": "himalayas, jobicy, arbeitnow", "keywords": "developer",
+                                 "employment_types": "contract, part_time", "include_unknown_type": False})
+    assert run.status == "success", run.error
+    assert result["employment_types"] == ["contract", "part_time"]
+    assert result["filtered_by_type"] > 0
+    assert result["manual"] and all({"contract", "part_time"} & set(m["employment_types"])
+                                    for m in result["manual"])
+    # The boards that can filter server-side were asked to.
+    assert all("employment_type" in r.url.params for r in net.hits("himalayas.app"))
+    assert {r.url.params.get("type") for r in net.hits("jobicy.com")} >= {"contract", "part-time"}
+
+
+async def test_scope_filter_drops_listings_outside_the_wanted_region(net, run_job):
+    everything = (await run_job({"sources": "himalayas, arbeitnow"}))[1]
+    run, result = await run_job({"sources": "himalayas, arbeitnow", "remote_scope": "worldwide"})
+    assert run.status == "success", run.error
+    assert result["filtered_by_scope"] > 0
+    assert len(result["manual"]) == len(everything["manual"]) - result["filtered_by_scope"]
+    # Arbeitnow's onsite German jobs are never "remote anywhere".
+    assert not any(m["source"] == "arbeitnow" and m["location"] == "Germany" for m in result["manual"])
+
+
+async def test_token_payload_accepts_the_filters_and_rejects_typos(anon_client, test_engine, mocker):
+    from unittest.mock import AsyncMock
+
+    from src import api_tokens, rate_limit
+    from src.auth import hash_password
+    from src.models import User
+    mocker.patch("src.automation.launcher._run_in_background", new=AsyncMock())
+    rate_limit.reset()
+    with Session(test_engine) as s:
+        u = User(username="eve", password_hash=hash_password("password123"), is_active=True,
+                 allowed_automations="*")
+        s.add(u)
+        s.commit()
+        s.refresh(u)
+        _, token = api_tokens.create(s, u, "t", "read,run")
+    h = {"Authorization": f"Bearer {token}"}
+    payload = {"sources": "himalayas", "first_name": "A", "last_name": "B", "email": "a@example.com",
+               "dry_run": True, "create_workday_accounts": False, "employment_types": "contract",
+               "remote_scope": "worldwide, europe", "include_unknown_type": False}
+    ok = await anon_client.post("/api/jobs", headers=h, json={"name": "f", "job_type": "ats_apply",
+                                                             "payload": payload})
+    assert ok.status_code == 201, ok.text
+    bad = await anon_client.post("/api/jobs", headers=h, json={
+        "name": "f", "job_type": "ats_apply", "payload": {**payload, "employment_type": "contract"}})
+    assert bad.status_code == 422, bad.text
+    rate_limit.reset()
+
+
+async def test_manifest_shows_the_filter_fields_with_their_defaults(client):
+    resp = await client.get("/api/automations/manifest")
+    spec = next(a for a in resp.json()["automations"] if a["job_type"] == "ats_apply")
+    fields = {f["name"]: f for f in spec["fields"]}
+    assert fields["include_unknown_type"]["default"] is True
+    assert not fields["employment_types"].get("default") and not fields["remote_scope"].get("default")

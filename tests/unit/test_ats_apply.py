@@ -515,6 +515,34 @@ def test_flow_passes_profile_and_llm_callbacks(mocker):
     assert json.loads(out) == {"applied": [], "jobs_found": 0}
 
 
+def test_flow_passes_the_job_type_and_remote_scope_filters(mocker):
+    from src.automation.flows.ats_apply_flow import ATSApplyFlow
+    run = mocker.patch("src.automation.flows.ats_apply_flow.run_ats_apply",
+                       return_value={"applied": [], "jobs_found": 0})
+    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
+    ATSApplyFlow().kickoff(inputs={"sources": "himalayas", "first_name": "Ada", "last_name": "L",
+                                   "email": "a@b.c", "employment_types": "contract, part_time",
+                                   "remote_scope": "worldwide, asia", "include_unknown_type": False})
+    kw = run.call_args.kwargs
+    assert kw["employment_types"] == "contract, part_time" and kw["remote_scope"] == "worldwide, asia"
+    assert kw["include_unknown_type"] is False
+    # Defaults when the payload doesn't say: no filter, unknown types kept.
+    ATSApplyFlow().kickoff(inputs={"sources": "himalayas", "first_name": "Ada", "last_name": "L",
+                                   "email": "a@b.c"})
+    kw = run.call_args.kwargs
+    assert (kw["employment_types"], kw["remote_scope"], kw["include_unknown_type"]) == ("", "", True)
+
+
+def test_filter_fields_declare_their_types_and_defaults():
+    from src.automation.spec import REGISTRY
+    fields = {f.name: f for f in REGISTRY["ats_apply"].fields}
+    assert fields["employment_types"].type == "text" and not fields["employment_types"].required
+    assert fields["remote_scope"].type == "text" and not fields["remote_scope"].default
+    assert fields["include_unknown_type"].type == "checkbox" and fields["include_unknown_type"].default is True
+    # greenhouse_apply has no discovery sources, so no source filters either.
+    assert "employment_types" not in {f.name for f in REGISTRY["greenhouse_apply"].fields}
+
+
 def test_flow_requires_boards_and_contact(mocker):
     from src.automation.flows.ats_apply_flow import ATSApplyFlow
     mocker.patch("src.automation.flows.ats_apply_flow.append_log")
