@@ -1,0 +1,282 @@
+# Remote Job Boards (Global): Design & Implementation Plan
+
+**English** · [繁體中文](remote-boards-apply-design.zh-TW.md)
+
+> **Status:** design, ready to implement. No code changes in this PR.
+> **Parent doc:** [part-time-contract-remote-jobs.md](part-time-contract-remote-jobs.md),
+> where this is the first step (§3.1 "Remote job boards", PRs 1–2 of its §7).
+> **Goal:** find **remote, part-time and contract** jobs on the global remote boards, and
+> auto-apply to as many as possible **through the existing `ats_apply` funnel**.
+
+---
+
+## 1. Why start here
+
+- **Easy to read.** Every board in scope has a free public JSON API with no key and no login.
+- **Little new code.** `ats_apply` already has a discovery-source plug-in point
+  (`tools/ats_sources.py`) and the adapters that apply. A new board is one function.
+- **Covers all three job types.** These boards label each job full-time, part-time,
+  contract or freelance, so the part-time / contract filter comes almost for free.
+- **Global.** Not tied to one country, unlike 104, Seek or JobStreet.
+
+---
+
+## 2. What the boards actually return (checked live, 2026-12-11)
+
+| Board | Endpoint | Paging | Job type field (values seen) | Where-can-hire field | Apply link |
+|---|---|---|---|---|---|
+| **Himalayas** *(new)* | `GET himalayas.app/jobs/api/search?q=…&employment_type=…&worldwide=…` | `page=` (20 / page) | `employmentType`: `Full Time`, `Part Time`, `Contractor`, `Temporary`, `Intern`, `Volunteer`, `Other` | `locationRestrictions` (countries), `timezoneRestrictions` (UTC offsets) | Back to Himalayas only. Job pages answer **403** to scripts |
+| **Jobicy** *(new)* | `GET jobicy.com/api/jobs?count=…&tag=…&geo=…` (`/api/v2/remote-jobs` is now "legacy") | `nextCursor` | `jobType` / `jobTypeSlugs`: `full-time`, `part-time`, `contract`, `freelance`, `internship` | `jobGeo` (`UK`, `Anywhere`, …) | Back to Jobicy |
+| **Arbeitnow** *(new)* | `GET arbeitnow.com/api/job-board-api?page=…` | `page=` (300 / page, refreshed hourly) | `job_types`: free text in EN / DE / FR (see §4.2) | `remote` (true / false), `location` | Back to Arbeitnow. **~2 %** of descriptions name an ATS |
+| **Working Nomads** *(new, later)* | `GET workingnomads.com/api/exposed_jobs/` | none (≈40 latest) | none | `location` (free text) | `/job/go/<id>` **302-redirects to the employer**: 0 of 40 were an ATS, most were staffing agencies |
+| **Remotive** *(existing)* | `GET remotive.com/api/remote-jobs?search=…` | none | `job_type`: `full_time`, `part_time`, `contract`, `freelance`, … (**not used today**) | `candidate_required_location` (`Worldwide`, …) | Back to Remotive |
+| **Remote OK** *(existing)* | `GET remoteok.com/api` | none | none (no type tags seen) | `location` | `apply_url` back to Remote OK |
+
+**What this means:** the remote boards are good at **finding** jobs and **labelling their
+type**, but they almost never give the employer's application link. Today all of those jobs
+end up as `manual[]` leads. §5 adds a way to resolve the employer, so many of them become
+auto-apply candidates.
+
+**Terms the boards set** (from their API responses):
+
+- link back to the listing and name the board as the source (all boards);
+- don't repost the jobs to other job sites (Remotive, Himalayas);
+- Jobicy: application buttons should point to the original job URL;
+- Arbeitnow: a free API, "please do not abuse"; commercial use needs a paid agreement.
+
+We only use the listings to apply for one user, never to republish them. Every manual lead
+keeps `source_url` pointing at the board.
+
+---
+
+## 3. Scope
+
+**In:**
+
+1. New discovery sources `himalayas`, `jobicy`, `arbeitnow` (then `workingnomads`).
+2. A normalised **job type** and **remote scope** on every source listing.
+3. Two new `ats_apply` filters: `employment_types` and `remote_scope`.
+4. An **employer resolver**: turn a board listing into the same job on the employer's ATS.
+
+**Out (later steps of the parent doc):** LinkedIn `f_JT`, Seek work-type, the Upwork
+proposal flow, contract-specific screening answers, drafting e-mail applications.
+
+**No new job type.** Everything lands in `ats_apply`, which is already
+`side_effects="external"` with `safe_overrides={"dry_run": True, …}`, so MCP / token runs
+stay dry-run only.
+
+---
+
+## 4. Design
+
+### 4.1 Where it fits
+
+```
+ats_apply payload: sources="himalayas, jobicy, remotive"  employment_types="contract, part_time"
+                   remote_scope="worldwide, asia"          keywords / location (unchanged)
+        │
+        ▼
+ats_sources.collect()                               ← existing
+  ├─ himalayas_source / jobicy_source / arbeitnow_source / remotive_source / …
+  │     └─ parse → Listing{title, company, company_slug, location, url, html,
+  │                        apply_url, employment_types[], remote_scope[]}
+  ├─ _board_jobs(): keyword + location match        ← existing
+  │                + employment_types + remote_scope   ← NEW (§4.3)
+  │                + route ATS links in the text     ← existing
+  └─ resolve_employers(manual leads)                ← NEW (§5)
+        ├─ hit  → BoardRef(platform, token, job_id) → refs   (auto-apply)
+        └─ miss → stays in manual[] (with type + scope)
+        │
+        ▼
+ats_apply_tool._discover() → adapters → plan → fill → submit (dry_run by default)   ← existing
+```
+
+### 4.2 The normalised job type
+
+One set of values, defined in `ats_common.py` next to `ROLE_ALIASES`:
+
+```
+full_time | part_time | contract | freelance | internship | temporary | other
+```
+
+| Board value (as seen live) | → |
+|---|---|
+| Himalayas `Full Time` · Jobicy `full-time` · Remotive `full_time` · Arbeitnow `Full Time`, `Full-time`, `fulltime permanent`, `Perm - Full-time`, `Employee / Full-Time`, `Unbefristeter arbeitsvertrag`, `Cdi - …` | `full_time` |
+| Himalayas `Part Time` · Jobicy `part-time` · Remotive `part_time` · Arbeitnow `Part Time`, `parttime permanent`, `parttime fixed term`, `Werkstudent`, `working student` | `part_time` |
+| Himalayas `Contractor` · Jobicy `contract` · Remotive `contract` · Arbeitnow `Contract`, `fulltime fixed term`, `parttime fixed term` | `contract` |
+| Jobicy `freelance` · Remotive `freelance` · Arbeitnow `freelance`, `Selbstständiger / freelancer` | `freelance` |
+| Himalayas `Intern` · Jobicy `internship` · Arbeitnow `internship`, `Intern`, `apprenticeship` | `internship` |
+| Himalayas `Temporary` | `temporary` |
+| Arbeitnow seniority-only labels (`Entry`, `Experienced`, `berufserfahren`, `Mid`, `Manager`, `teamleitung`, `Student college`) | ignored (not a type) |
+
+Rules:
+
+- A listing can have **several** types (Arbeitnow `parttime fixed term` = part-time and contract).
+- **Title words add a type** when the board has none or gets it wrong: `Contract`,
+  `Contractor`, `Freelance`, `Part-time`, `Part Time`, `Internship` in the title. (Remotive
+  labelled "Inside Sales Contractor" `full_time`.)
+- **No type known** (Remote OK, Working Nomads, some Arbeitnow): `employment_types=[]`,
+  shown as `unknown`.
+
+### 4.3 The two new filters
+
+New `ats_apply` payload fields (declared as `Field`s in `spec.py`, so the generic form shows
+them with no UI code):
+
+| Field | Example | Meaning |
+|---|---|---|
+| `employment_types` | `contract, part_time` | Keep a listing if **any** of its types is in the list. Blank = any type. |
+| `remote_scope` | `worldwide, asia, taiwan` | Keep a listing if it can hire there (see below). Blank = don't check. |
+| `include_unknown_type` | checkbox, default **on** | Keep listings whose type is unknown. Off = drop them. |
+
+**Remote scope check.** A listing's scope comes from Himalayas `locationRestrictions`,
+Jobicy `jobGeo`, Remotive `candidate_required_location`, and Remote OK / Arbeitnow / Working
+Nomads `location`. It matches when:
+
+- the scope is empty or says `Worldwide`, `Anywhere` or `Global` (always a match), **or**
+- any `remote_scope` entry is a substring of it, after aliases: `asia` matches `APAC`,
+  `Asia-Pacific`; `europe` matches `EU`, `EMEA`; `americas` matches `LATAM`, `North America`.
+
+The filters run **inside `_board_jobs()`**, so every existing source gets them too. They
+apply to **source listings only**. A board or job URL the user pastes is not filtered by
+type (ATS-side job types are a later step).
+
+> **Fix needed along the way.** `_board_jobs()` matches with `j["location"] or "remote"`, so
+> a listing with an empty location counts as "remote". Arbeitnow has many **onsite** jobs
+> with an empty location (287 of 300 had `remote: false`). The Arbeitnow parser must set the
+> location itself: `"Remote"` only when `remote` is true, otherwise the real location or
+> `"Germany"`.
+
+### 4.4 The new sources
+
+Each one is about 30 lines plus its parser, registered in `SOURCES` and `_ALIASES`.
+
+| Source | Requests per run | Search |
+|---|---|---|
+| `himalayas` | ≤ 5 keywords × ≤ 2 pages (20 each). With exactly one `employment_types` value, it's sent as `employment_type=` | `q=<keyword>`. Blank keywords → one unfiltered page |
+| `jobicy` | ≤ 5 keywords, `count=50` each | `tag=<keyword>` (`geo=` when `remote_scope` names one region) |
+| `arbeitnow` | pages 1–2 (≤ 600 listings), no search parameter | Local keyword match only |
+| `workingnomads` *(PR 4)* | 1 request | Local match. A matched listing's `/job/go/` redirect is read (no follow) to get the employer URL, which then goes through `detect_ats` |
+
+All follow the existing patterns: a failing source becomes a warning, never an error; a
+small fixed request budget; manual leads link back to the board.
+
+### 4.5 Result changes
+
+- `manual[]` entries gain `employment_types`, `remote_scope` and, when resolved,
+  `resolved: "greenhouse:6sense"`.
+- New counters: `filtered_by_type`, `filtered_by_scope`, `resolved_count`.
+- `summary` gets one more clause, e.g. "… 12 of 40 board leads matched on the employer's ATS".
+
+---
+
+## 5. The employer resolver
+
+**Problem:** remote boards don't give the employer's apply link, so their jobs can't be
+auto-applied today.
+
+**Idea:** most employers post the same job on a public ATS board under their own name. Find
+that board and check it really has **this** job.
+
+### 5.1 Steps (per manual lead, after filtering)
+
+1. **Candidate tokens** from the company: the board's `companySlug` (Himalayas, Jobicy),
+   else the name lower-cased with non-alphanumerics dropped (`Grafana Labs` → `grafanalabs`).
+2. **Local cache first:** look the token up in the board caches the scan scripts already
+   write (`data/ats_boards.json`, `data/greenhouse_boards.json`). No network.
+3. **Live probe** if it's not cached: `GET` the public job-list API of Greenhouse, Lever and
+   Ashby for that token. **404 = no board.** These are the same read-only calls the
+   adapters' `discover()` makes.
+4. **Corroborate:** accept the board only if it lists a job whose **normalised title equals**
+   the listing's title. Then emit a **job-scoped** `BoardRef(platform, token, job_id)`.
+   Otherwise the lead stays manual.
+5. The ref joins `refs` as `sourced`, so it still goes through the keyword and location
+   filters, the already-applied ledger and the "skip rather than guess" answer rules.
+
+### 5.2 Why the title check is required
+
+A token alone can name a **different company** with the same name. This is the same failure
+`email_collect` guards against: Maps answers an unknown company with whatever was nearest. A
+token match without the same job title is **never** applied to. This rule must stay.
+
+### 5.3 Measured hit rate (live, 2026-12-11)
+
+| Step | Result |
+|---|---|
+| Local caches only (Greenhouse + Workday), exact name, 262 companies from 5 boards | 47 matched a cached board (**18 %**) |
+| Live probe on Greenhouse / Lever / Ashby, 45 companies | 13 had a board (**29 %**) |
+| … and that board listed the **same title** | **11 of 45 (24 %)** |
+
+So about **one in four remote-board leads becomes an auto-apply candidate**. Today that
+number is about zero.
+
+### 5.4 Budgets and caching
+
+- At most **30 companies probed per run** (≤ 90 GETs), 0.3 s apart, stopping early on
+  429 / 403 (that's a throttle, not drift).
+- Results are kept in a small **resolver cache** (`data/ats_resolver.json`, git-ignored):
+  hits for 7 days, misses for 30 days. A later run never re-probes a known miss.
+- Kill switch: payload field `resolve_employers` (checkbox, default on) and env
+  `ATS_RESOLVER_ENABLED=0`.
+- Later, if needed: more platforms (Workable, Recruitee, Teamtailor, SmartRecruiters), and
+  name variants (`-inc`, `hq`, `labs`).
+
+---
+
+## 6. Safety
+
+| Concern | How it's handled |
+|---|---|
+| Accidental real submits | No change: `ats_apply` stays `external`, `dry_run=True` by default, and MCP / tokens are forced to dry run |
+| Wrong employer | The title check in §5.2. A resolved job is also still subject to all the ATS answer rules |
+| Board terms | Read-only API use, small budgets, link back in every lead, never republished |
+| Spamming employers | Existing ledger + `max_applications` / `max_per_board` caps apply unchanged |
+| Throttling | 403 / 429 stop that source or the resolver for this run, with a warning |
+
+---
+
+## 7. Testing
+
+- **Fixtures:** trimmed **real** responses under `tests/fixtures/ats/` (`himalayas_search.json`,
+  `jobicy_jobs.json`, `arbeitnow_page1.json`, `workingnomads.json`), with e-mail addresses
+  rewritten to `@example.com`, the same as the existing ones.
+- **Unit (`tests/unit/test_ats_sources.py`):** each parser; the type mapping table (every
+  value in §4.2); title-word inference; the remote-scope matcher and its aliases; the
+  Arbeitnow onsite / empty-location case; source request budgets.
+- **Resolver (`tests/unit/test_ats_resolver.py`, new):** cache hit, live hit with the same
+  title → job ref, live hit with no matching title → stays manual, 404 on all platforms →
+  cached miss, 429 → stops probing, `ATS_RESOLVER_ENABLED=0`.
+- **End to end with a fake client:** a Himalayas contract listing → resolved to a Lever job →
+  appears in `ats_apply` candidates; a full-time one is filtered out by `employment_types`.
+- **Live:** `scripts/ats_live_smoke.py` gets a `--sources himalayas,jobicy` dry-run case
+  (never submits).
+- **Canary:** each new source answers a read-only HTTP probe. A spec declares one canary
+  today, so either add a light source-probe list to `scripts/run_canaries.py`, or rely on
+  the source warnings plus fixtures. To decide in PR 1.
+
+---
+
+## 8. Implementation plan
+
+PR titles follow the series format: `remote boards - part <n> - <summary>`.
+
+| PR | Contents | Done when |
+|---|---|---|
+| **1. Sources** | `himalayas_source`, `jobicy_source`, `arbeitnow_source` (+ aliases, fixtures, tests); `Listing` gains `employment_types` and `remote_scope` (parsed, not yet filtered); Arbeitnow location fix; `sources` help text + `doc/ats_apply.md` updated | A dry run with `sources=himalayas,jobicy,arbeitnow` returns manual leads with types and scopes; all tests pass |
+| **2. Filters** | Type mapping + title inference in `ats_common`; `employment_types`, `remote_scope`, `include_unknown_type` fields; filters in `_board_jobs()` (so Remotive / Remote OK / WWR / HN get them too); Remotive `job_type` used; new counters | `employment_types=contract` keeps only contract-labelled listings from every source |
+| **3. Employer resolver** | `tools/ats_resolver.py`: cache → probe → title check → job `BoardRef`; `resolve_employers` field + env kill switch; `data/ats_resolver.json` (git-ignored); `resolved_count` | On a live dry run, ≥ 15 % of filtered leads become candidates, and none resolves without an exact title match |
+| **4. Working Nomads + polish** | `workingnomads_source` with redirect reading; live-smoke case; region aliases tuned on real data; doc updates (EN + zh-TW) | Source works and is documented; smoke test green |
+
+PRs 1 and 2 can be merged together if review prefers. PR 3 is independent of PR 2.
+
+---
+
+## 9. Open questions
+
+1. Should `include_unknown_type` default **on** (more jobs, some noise) or **off** (strict)?
+   Proposed: on.
+2. Should the resolver also try **Workable / Recruitee / Teamtailor** in PR 3, or wait for
+   the hit-rate numbers?
+3. Default `remote_scope` for a candidate based in Taiwan: proposed
+   `worldwide, asia, apac, taiwan`, as a placeholder only (users set their own).
+4. Canary approach (§7): a source-probe list, or warnings plus fixtures only?

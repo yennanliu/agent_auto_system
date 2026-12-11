@@ -288,6 +288,10 @@ remote_scope:     "worldwide, apac, asia"    # 可選；空白 = 不檢查
 
 ## 7. 推出計畫（每項一個 PR）
 
+> **第一步已有詳細設計：** [remote-boards-apply-design.zh-TW.md](remote-boards-apply-design.zh-TW.md)
+> 涵蓋 PR 1–2（遠端求職網 + 職務類型篩選），另外加上雇主解析器，能把大約四分之一的求職網
+> 名單變成可自動應徵的職缺。
+
 | # | PR | 規模 | 價值 |
 |---|---|---|---|
 | 1 | 在 `ats_common` 做 `employment_type` + `remote_scope` 正規化與篩選，接到 `ats_apply`／`greenhouse_apply`；使用 Remotive 的 `job_type` | S–M | 所有已支援的 ATS 求職頁都能篩約聘／兼職 |

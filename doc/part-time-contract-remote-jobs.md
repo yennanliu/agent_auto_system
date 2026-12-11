@@ -300,6 +300,10 @@ e-mails). Next step:
 
 ## 7. Rollout plan (one PR each)
 
+> **Step 1 is designed in detail:** [remote-boards-apply-design.md](remote-boards-apply-design.md)
+> covers PRs 1–2 (remote boards + job-type filter), plus an employer resolver that turns
+> about 1 in 4 board leads into auto-apply candidates.
+
 | # | PR | Size | Value |
 |---|---|---|---|
 | 1 | `employment_type` + `remote_scope` normalisation and filter in `ats_common`, wired into `ats_apply` / `greenhouse_apply`; use Remotive's `job_type` | S–M | Contract / part-time filtering on every ATS board already supported |
