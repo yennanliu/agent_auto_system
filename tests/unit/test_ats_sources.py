@@ -242,7 +242,7 @@ def test_collect_merges_dedupes_and_reports_unknown_or_failing_sources():
     assert any("unknown source 'monster'" in w for w in out["warnings"])
     assert any(w.startswith("remotive: source unavailable") for w in out["warnings"])
     assert len(out["refs"]) == len(set(out["refs"]))
-    keys = [m.get("url") or m.get("email") for m in out["manual"]]
+    keys = [(m.get("url") or m.get("email"), m["title"].lower()) for m in out["manual"]]
     assert len(keys) == len(set(keys)) and all(m["status"] == "manual" for m in out["manual"])
 
 
@@ -845,3 +845,19 @@ def test_working_nomads_redirect_budget_and_scope_text(monkeypatch):
     # "Time zone: CET (+/- 3 hours)" is one scope entry, not split at the slash.
     assert jobs["Proxify"]["remote_scope"] == ["Time zone: CET (+/- 3 hours)"]
     assert src.resolve_sources(["Working Nomads"]) == (["workingnomads"], [])
+
+
+def test_collect_keeps_distinct_roles_behind_one_employer_page(mocker):
+    # Three lemon.io roles on Working Nomads all redirect to the same page.
+    def wn(client, keywords, locations, log=_no_log):
+        return {"refs": [], "warnings": [], "manual": [
+            {"source": "workingnomads", "title": t, "url": "https://lemon.io/for-developers/",
+             "source_url": f"https://www.workingnomads.com/job/go/{i}/"}
+            for i, t in enumerate(["Senior Vue Developer", "Senior C++ Developer", "Senior Vue  developer"])]}
+
+    def other(client, keywords, locations, log=_no_log):   # the same role, seen on a second board
+        return {"refs": [], "warnings": [], "manual": [
+            {"source": "remotive", "title": "Senior C++ Developer", "url": "https://lemon.io/for-developers/"}]}
+    mocker.patch.dict(src.SOURCES, {"workingnomads": wn, "remotive": other})
+    out = src.collect(_Client(), ["workingnomads", "remotive"], [], [])
+    assert [m["title"] for m in out["manual"]] == ["Senior Vue Developer", "Senior C++ Developer"]

@@ -764,7 +764,7 @@ def _call_source(fn: Callable, client, keywords, locations, log, filters: Listin
 def collect(client, names: list[str], keywords: list[str], locations: list[str],
             log: Callable = noop, filters: ListingFilter = NO_FILTER) -> dict:
     """Run every named source; merge refs (deduped) and manual leads (deduped
-    by link / e-mail). A failing source becomes a warning, never an error.
+    by link / e-mail and title). A failing source becomes a warning, never an error.
     ``filters`` (job type / remote scope) apply inside each source, before any
     listing is routed; the counts of what they dropped come back as
     ``filtered_by_type`` / ``filtered_by_scope``."""
@@ -772,7 +772,7 @@ def collect(client, names: list[str], keywords: list[str], locations: list[str],
     refs: list[BoardRef] = []
     manual: list[dict] = []
     warnings = [f"unknown source '{n}' (use: {', '.join(SOURCES)})" for n in unknown]
-    seen_manual: set[str] = set()
+    seen_manual: set[tuple[str, str]] = set()
     by_type = by_scope = 0
     for name in known:
         try:
@@ -783,8 +783,12 @@ def collect(client, names: list[str], keywords: list[str], locations: list[str],
             continue
         refs.extend(r for r in out["refs"] if r not in refs)
         for m in out["manual"]:
-            key = m.get("url") or m.get("email") or m.get("source_url")
-            if key and key not in seen_manual:
+            # Link + title: one employer page (a Working Nomads redirect) can
+            # front several roles, while the same role on two boards still
+            # collapses into one lead.
+            link = m.get("url") or m.get("email") or m.get("source_url")
+            key = (link, " ".join((m.get("title") or "").lower().split()))
+            if link and key not in seen_manual:
                 seen_manual.add(key)
                 manual.append({**m, "status": "manual"})
         warnings.extend(out.get("warnings") or [])
