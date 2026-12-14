@@ -185,7 +185,7 @@ def build_llm_callbacks(state) -> tuple:
             identity = {"first_name": state.first_name, "last_name": state.last_name,
                         "email": state.email}
 
-            def rewrite(resume_text: str, job_data: dict) -> str:
+            def rewrite(resume_text: str, job_data: dict, supplement: str = "") -> str:
                 title = job_data.get("title") or ""
                 jd = job_description(job_data)
                 if not jd:
@@ -194,11 +194,12 @@ def build_llm_callbacks(state) -> tuple:
                     result = ResumeTailorCrew(llm=llm).crew().kickoff(inputs={
                         "job_title": title, "company": job_data.get("company_name") or "",
                         "job_description": jd, "resume": resume_text,
+                        "supplement": supplement or "(none)",
                     })
                     _acc_usage(result)
                     text, why = accept(
                         (result.raw if hasattr(result, "raw") else str(result)) or "",
-                        resume_text, identity, jd)
+                        resume_text, identity, jd, facts=supplement)
                 except Exception as exc:  # noqa: BLE001
                     text, why = "", f"{type(exc).__name__}: {exc}"
                 if why:

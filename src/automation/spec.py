@@ -606,7 +606,9 @@ register(AutomationSpec(
         Field("email", "text", "Email", required=True),
         Field("phone", "text", "Phone", placeholder="+886 912 345 678"),
         Field("resume_path", "text", "Resume Path (on server)", placeholder="/path/to/resume.pdf",
-              help="Blank = GREENHOUSE_RESUME_PATH from .env."),
+              help="Blank = GREENHOUSE_RESUME_PATH from .env. A folder (or comma-separated "
+                   "files) of role variants — e.g. swe / ai / infra — picks the one matching "
+                   "each job title."),
         Field("current_location", "text", "Where You Are Based", placeholder="Taipei, Taiwan"),
         Field("linkedin_url", "url", "LinkedIn URL"),
         Field("github_url", "url", "GitHub URL"),
@@ -661,8 +663,9 @@ register(AutomationSpec(
               help="Where a form lets you paste the résumé as text (Greenhouse's 'Enter manually'), "
                    "the LLM rewrites your résumé toward that job's description — reordering and "
                    "rewording only, never adding facts — and pastes it. Reads the résumé file's text "
-                   "(.pdf / .txt / .md; a scanned PDF is read by the LLM). Any problem falls back to "
-                   "uploading the file."),
+                   "(.pdf / .txt / .md; a scanned PDF is read by the LLM). With a folder of role "
+                   "variants, the picked one is the base and the others may lend it a bullet. "
+                   "Any problem falls back to uploading the file."),
         Field("max_applications", "number", "Max Applications (1–200)", default=5, min=1, max=200),
         Field("max_per_board", "number", "Max Applications Per Company (0 = no cap)", default=0, min=0, max=50),
         Field("max_scans_per_board", "number", "Max Jobs Examined Per Company (0 = no cap)", default=0, min=0, max=500,
@@ -810,7 +813,9 @@ register(AutomationSpec(
                         "same job title; otherwise it stays a manual lead."))
             if f.name == "boards" else
             (Field("resume_path", "text", "Resume Path (on server)", placeholder="/path/to/resume.pdf",
-                   help="Blank = ATS_RESUME_PATH (or GREENHOUSE_RESUME_PATH) from .env."),)
+                   help="Blank = ATS_RESUME_PATH (or GREENHOUSE_RESUME_PATH) from .env. A folder "
+                        "(or comma-separated files) of role variants — e.g. swe / ai / infra — "
+                        "picks the one matching each job title."),)
             if f.name == "resume_path" else (f,)
         )
     ),

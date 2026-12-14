@@ -548,6 +548,46 @@ def test_runner_tailor_crash_still_applies_with_file(gh_run):
     assert len(out["applied"]) == 1
 
 
+def test_runner_with_resume_folder_tailors_the_picked_variant(tmp_path, mocker):
+    """resume_path = a folder: "Backend SRE" ties swe/infra on the title, the JD
+    (Kubernetes) breaks it → the infra variant is the base, swe the supplement."""
+    folder = tmp_path / "cvs"
+    folder.mkdir()
+    (folder / "swe_cv.txt").write_text(RESUME, encoding="utf-8")
+    (folder / "infra_cv.txt").write_text(RESUME.replace("Led migration", "Ran"), encoding="utf-8")
+    sent, seen = [], {}
+    mocker.patch.object(gh, "_launch_browser")
+    mocker.patch.object(gh, "_apply_to_job", side_effect=lambda _p, job, answers, *_a: sent.append(
+        answers) or {**job, "status": "prepared"})
+
+    def tailor(resume_text, job_data, supplement=""):
+        seen.update(base=resume_text, supplement=supplement)
+        return "TAILORED CV"
+
+    out = gh.run_greenhouse_apply(boards="a", first_name="Ada", last_name="L", email="a@x.io",
+                                  resume_path=str(folder), client=_Client(_gh_routes()),
+                                  ledger_path=str(tmp_path / "l.json"),
+                                  resume_tailor=rt.Tailor(rewrite=tailor))
+    assert "Ran to Kubernetes" in seen["base"] and "Led migration" in seen["supplement"]
+    assert sent[0][0]["value"] == "TAILORED CV"
+    assert out["applied"][0]["resume"] == "infra_cv.txt"
+
+
+def test_runner_with_resume_folder_uploads_the_picked_variant(tmp_path, mocker):
+    folder = tmp_path / "cvs"
+    folder.mkdir()
+    for n in ("swe_cv.txt", "infra_cv.txt"):
+        (folder / n).write_text(RESUME, encoding="utf-8")
+    sent = []
+    mocker.patch.object(gh, "_launch_browser")
+    mocker.patch.object(gh, "_apply_to_job", side_effect=lambda _p, job, answers, *_a: sent.append(
+        answers) or {**job, "status": "prepared"})
+    gh.run_greenhouse_apply(boards="a", first_name="Ada", last_name="L", email="a@x.io",
+                            resume_path=str(folder), client=_Client(_gh_routes()),
+                            ledger_path=str(tmp_path / "l.json"))
+    assert sent[0][0]["kind"] == "file" and sent[0][0]["value"].endswith("infra_cv.txt")
+
+
 # ── hardening from the first live runs ───────────────────────────────────────
 
 def test_pdf_ligatures_are_folded():
