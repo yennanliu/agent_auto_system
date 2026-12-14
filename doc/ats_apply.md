@@ -405,6 +405,31 @@ role variants of the same résumé, e.g. `swe_template.pdf`, `ai_eng_template.pd
 - PDFs exported with one text run per word (Canva / Google Docs) are re-read in
   pypdf's layout mode, so the pasted text keeps its lines.
 
+## CAPTCHA after Submit (human in the loop)
+
+Some boards answer an automated browser's Submit click with a challenge. OpenAI's
+Ashby board, for example, runs reCAPTCHA Enterprise, and the first real Ashby
+submits (2026-12-14) ended "unconfirmed" with no confirmation e-mail. **A CAPTCHA is
+never solved or bypassed by code.** Instead, after Submit:
+
+- `ats_common.captcha_challenge(page)` looks for a challenge frame that is actually on
+  screen (reCAPTCHA `bframe`, hCaptcha `frame=challenge`, Turnstile, DataDome).
+  reCAPTCHA keeps its bframe parked off-screen and hidden on every form, so a parked
+  frame doesn't count.
+- In a headed run, the log asks the person at the screen to solve it: `⏸ … solve it in
+  the browser window (waiting up to 180 s)`. The run then polls for the board's
+  confirmation or e-mail-code page until it appears, until the challenge has been gone
+  for 20 s with no confirmation, or until `ATS_CAPTCHA_WAIT_S` runs out (default 180;
+  `0` = don't wait). A headless run doesn't wait, because nobody can see the window.
+- An unsolved challenge adds "(reCAPTCHA challenge after Submit was not solved)" to the
+  `unconfirmed` reason.
+- Every `unconfirmed` submit (CAPTCHA or not) saves a full-page screenshot plus the
+  page's visible text under `ATS_EVIDENCE_DIR` (default `data/screenshots/unconfirmed/`,
+  git-ignored) and records the path in the entry's `evidence`.
+
+This covers every adapter that uses `submit_and_confirm` (Ashby, Lever, Workable,
+Recruitee, Teamtailor) and Greenhouse's own submit.
+
 ## Unconfirmed submissions
 
 If Submit is clicked but no confirmation appears, the employer **may still have
@@ -465,6 +490,8 @@ uv run python scripts/ats_region_report.py asia --create-issue   # body + commen
 ATS_RESUME_PATH=/abs/path/resume.pdf   # falls back to GREENHOUSE_RESUME_PATH
 ATS_LEDGER=data/ats_applied.json
 ATS_HEADLESS=0                         # headed real Chrome by default (captchas)
+ATS_CAPTCHA_WAIT_S=180                 # wait for a human to solve a post-Submit CAPTCHA (0 = off)
+ATS_EVIDENCE_DIR=data/screenshots/unconfirmed  # screenshot + text of unconfirmed submits
 ```
 
 ## Tests
