@@ -475,8 +475,10 @@ _FILL_JS = r"""
   // one, but we want the most role-relevant resume for THIS job (a backend
   // resume for a backend role, an ai/fde resume for an AI role). We map the job
   // title to a role, then pick the resume whose file name matches that role —
-  // matching common abbreviations (BE→backend, FE→frontend, FDE→AI). On an
-  // unknown role or no matching resume, LinkedIn's pre-checked default stands.
+  // matching common abbreviations (BE→backend, FE→frontend, FDE→AI). A generic
+  // engineering title, or a role without its own resume, gets the general one
+  // (swe / sde / software in the name — e.g. "swe_template.pdf"). With no
+  // match at all, LinkedIn's pre-checked default stands.
   (() => {
     const norm = s => ' ' + (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
     const has = (s, kw) => s.includes(' ' + kw + ' ');
@@ -500,10 +502,11 @@ _FILL_JS = r"""
     if (resumes.length < 2) return;  // 0-1 resume: nothing to choose
     // role = title signals; matches a resume whose name carries the role or its
     // common abbreviation. Order matters — first matching role wins.
+    const GENERAL = ['swe', 'sde', 'software', 'general'];
     const ROLES = [
-      { title: ['backend', 'back end'],                       file: ['backend', 'back end', 'be'] },
+      { title: ['backend', 'back end'],                       file: ['backend', 'back end', 'be', 'swe', 'sde'] },
       { title: ['frontend', 'front end'],                     file: ['frontend', 'front end', 'fe'] },
-      { title: ['fullstack', 'full stack'],                   file: ['fullstack', 'full stack', 'fs'] },
+      { title: ['fullstack', 'full stack'],                   file: ['fullstack', 'full stack', 'fs', 'swe', 'sde'] },
       { title: ['ai', 'ml', 'machine learning', 'fde',
                 'forward deployed', 'llm', 'data scientist'],  file: ['ai', 'ml', 'fde', 'llm', 'ds'] },
       { title: ['data'],                                      file: ['data', 'de'] },
@@ -511,10 +514,14 @@ _FILL_JS = r"""
                 'infra', 'cloud'],                            file: ['devops', 'sre', 'platform', 'infra', 'cloud'] },
       { title: ['mobile', 'ios', 'android'],                  file: ['mobile', 'ios', 'android'] },
       { title: ['embedded', 'firmware'],                      file: ['embedded', 'firmware', 'fw'] },
+      // Last: any other engineering title gets the general SWE résumé.
+      { title: ['software', 'swe', 'sde', 'developer', 'engineer'], file: GENERAL },
     ];
     const role = ROLES.find(R => R.title.some(kw => has(title, kw)));
     if (!role) return;  // unknown role → keep LinkedIn's default
-    const pick = resumes.find(o => role.file.some(kw => has(o.name, kw)));
+    // A role with no résumé of its own (no frontend CV) → the general one.
+    const pick = resumes.find(o => role.file.some(kw => has(o.name, kw)))
+      || resumes.find(o => GENERAL.some(kw => has(o.name, kw)));
     if (pick && !pick.r.checked) { pick.r.click(); filled++; }
   })();
 
