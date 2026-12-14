@@ -1109,3 +1109,25 @@ def test_cleared_fields_are_refilled_before_submit():
     logs = []
     assert gh._refill_cleared(page, answers, logs.append) == ["First Name"]
     assert els["first_name"].value == "Ada" and any("re-filled" in m for m in logs)
+
+
+# ── a comma-separated Extra Answer picks every option it names (binance, run 962) ──
+
+def test_multiselect_extra_answer_picks_each_listed_option():
+    from src.automation.tools.ats_common import Question, answer_question
+    opts = ["Java Beginner", "Java Advanced", "Go Advanced", "Python Intermediate",
+            "Python Advanced", "TypeScript Advanced"]
+    prof = {"extra_answers": [("programming languages you are familiar with",
+                               "Java Advanced, Python Advanced, TypeScript Advanced")]}
+    q = Question("q1", "Please select up to 3 programming languages you are familiar with "
+                       "and indicate your level of proficiency.", "multiselect", True, opts)
+    assert answer_question(q, prof)["value"] == ["Java Advanced", "Python Advanced",
+                                                 "TypeScript Advanced"]
+
+
+def test_multiselect_option_with_a_comma_is_still_matched_whole():
+    from src.automation.tools.ats_common import Question, answer_question
+    opts = ["Yes, I am authorized", "No"]
+    prof = {"extra_answers": [("authorized to work in mars", "Yes, I am authorized")]}
+    q = Question("q1", "Are you authorized to work in Mars?", "multiselect", True, opts)
+    assert answer_question(q, prof)["value"] == ["Yes, I am authorized"]
