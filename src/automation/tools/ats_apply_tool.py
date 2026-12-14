@@ -51,7 +51,9 @@ from src.automation.tools.ats_common import (
 from src.automation.tools.ats_resolver import enabled as resolver_enabled
 from src.automation.tools.ats_resolver import resolve_employers as find_employer_boards
 from src.automation.tools.ats_router import SUPPORTED, BoardRef, parse_board_ref
-from src.automation.tools.resume_tailor import Tailor, bind_tailor
+from src.automation.tools.resume_library import available as resume_available
+from src.automation.tools.resume_library import bind_resumes
+from src.automation.tools.resume_tailor import Tailor
 
 DEFAULT_LEDGER_PATH = "data/ats_applied.json"
 USER_AGENT = "agent-auto-system/ats-apply"
@@ -523,10 +525,11 @@ def run_ats_apply(
         # to — not for a run whose matches are all manual leads.
         if any(adapters[c["platform"]].manual_reason_for(c, {"email": email}) is None
                for c in candidates) \
-                and (not resume_path or not os.path.isfile(resume_path)):
+                and not resume_available(resume_path):
             return {**base, "manual_count": len(source_manual), "error": (
                 f"Resume file not found ('{resume_path or 'unset'}'). Set resume_path to a "
-                "PDF/DOCX on this server, or ATS_RESUME_PATH in .env.")}
+                "PDF/DOCX on this server (or a folder of role variants), or "
+                "ATS_RESUME_PATH in .env.")}
         if not candidates:
             where = ", ".join(board_list + source_list)
             summary = f"No matching jobs to auto-apply to on {where}."
@@ -557,8 +560,10 @@ def run_ats_apply(
             current_company=current_company, current_title=current_title,
             current_start=current_start,
         )
-        # Only forms with a paste-résumé option use it (Greenhouse today).
-        profile["tailor_resume"] = bind_tailor(resume_tailor, resume_path, profile, log, warnings)
+        # One résumé file, or a folder of role variants: one picked per job
+        # (uploaded as is; forms with a paste option — Greenhouse today — get
+        # it tailored when tailor_resume is on).
+        for_job = bind_resumes(resume_tailor, resume_path, profile, log, warnings)
         ledger = load_ledger(ledger_path)
         # "Have you applied to <Company> before?" is a fact the ledger knows.
         profile["applied_companies"] = {
@@ -635,6 +640,10 @@ def run_ats_apply(
                         def _ask(label, kind, options, _job=job):
                             return answer_fn(label, kind, options, _job) if answer_fn else ""
 
+                        job_profile = for_job(job["title"])
+                        if job_profile.get("resume_variant"):
+                            job["resume"] = job_profile["resume_variant"]
+
                         def _page():
                             nonlocal browser, page
                             if browser is None:
@@ -645,7 +654,7 @@ def run_ats_apply(
                             return page
 
                         if adapter.plans_in_browser:
-                            entry = adapter.apply_live(_page(), job, profile,
+                            entry = adapter.apply_live(_page(), job, job_profile,
                                                        _ask if answer_fn else None, dry_run, log)
                         else:
                             try:
@@ -654,7 +663,7 @@ def run_ats_apply(
                                 job.update(status="failed", reason=f"could not load form questions ({exc})")
                                 skipped.append(job)
                                 continue
-                            answers, unanswered = adapter.plan(form, job, profile,
+                            answers, unanswered = adapter.plan(form, job, job_profile,
                                                                _ask if answer_fn else None)
                             if unanswered:
                                 job.update(status="skipped",
@@ -666,6 +675,8 @@ def run_ats_apply(
                                 skipped.append(job)
                                 continue
                             entry = adapter.apply(_page(), job, answers, dry_run, log)
+                        if job.get("resume"):
+                            entry.setdefault("resume", job["resume"])
                         if entry.get("status") in ("prepared", "submitted"):
                             applied.append(entry)
                             per_board[board] = per_board.get(board, 0) + 1

@@ -726,3 +726,26 @@ def test_pick_autocomplete_falls_back_to_city_then_first_without_want():
     assert page.opts.clicked == ["Taipei, Taipei City, TWN"]
     page = _AcPage(["A", "B"])
     assert ats.pick_autocomplete(page, _Input(), "a", "x") and page.opts.clicked == ["A"]
+
+
+def test_runner_resume_folder_uploads_the_variant_matching_each_title(runner, tmp_path):
+    folder = tmp_path / "cvs"
+    folder.mkdir()
+    for n in ("swe_template.pdf", "ai_eng_template.pdf", "infra_eng_template.pdf"):
+        (folder / n).write_bytes(b"%PDF")
+    seen = {}
+
+    class _Recording(_FakeAdapter):
+        def plan(self, form, job, profile, answer_fn):
+            seen[job["title"]] = profile["resume_path"].rsplit("/", 1)[1]
+            return super().plan(form, job, profile, answer_fn)
+
+    lever = _Recording("lever", [("1", "Machine Learning Engineer", "X"),
+                                 ("2", "Site Reliability Engineer", "X"),
+                                 ("3", "Backend Engineer", "X")])
+    out = runner({"lever": lever}, boards="lever:acme", resume_path=str(folder))
+    assert seen == {"Machine Learning Engineer": "ai_eng_template.pdf",
+                    "Site Reliability Engineer": "infra_eng_template.pdf",
+                    "Backend Engineer": "swe_template.pdf"}
+    assert [e.get("resume") for e in out["applied"]] == \
+        ["ai_eng_template.pdf", "infra_eng_template.pdf", "swe_template.pdf"]

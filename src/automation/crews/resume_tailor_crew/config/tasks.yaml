@@ -10,15 +10,24 @@ tailor_resume_task:
     {job_description}
     ---
 
-    Original résumé (the ONLY source of facts you may use):
+    Original résumé (the base: keep its structure, roles and contact details):
     ---
     {resume}
     ---
 
+    Other versions of the SAME candidate's résumé, written for other roles.
+    You may pull a bullet, skill or summary phrase from here when it fits this
+    job better than one in the base — copied faithfully, numbers unchanged.
+    The base plus these versions are the ONLY sources of facts you may use:
+    ---
+    {supplement}
+    ---
+
     Requirements:
     - Keep every employer, title, date, degree and contact detail exactly as
-      written. Never add a skill, tool, number, metric or achievement the
-      original does not state — not even one the job asks for.
+      written in the base. Never add a skill, tool, number, metric or
+      achievement that neither the base nor the other versions state — not
+      even one the job asks for. Don't add roles from the other versions.
     - Put the experience and skills most relevant to this job first; reword
       bullets to use the job's terminology only where the original supports it.
     - Shorten or drop bullets unrelated to the job, but keep every role.

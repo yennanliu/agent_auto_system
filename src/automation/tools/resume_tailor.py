@@ -35,6 +35,12 @@ def _normalize(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+def _shredded(text: str) -> bool:
+    """Extraction came out (nearly) one word per line — not readable prose."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    return len(lines) >= 40 and sum(len(ln.split()) for ln in lines) / len(lines) < 2.5
+
+
 def load_resume_text(path: str) -> str:
     """Plain text of a .txt / .md / .pdf résumé; "" when it can't be read.
     Not truncated — a résumé over ``MAX_RESUME_CHARS`` is the caller's call."""
@@ -45,7 +51,13 @@ def load_resume_text(path: str) -> str:
                 text = fh.read()
         elif ext == ".pdf":
             from pypdf import PdfReader
-            text = "\n".join(p.extract_text() or "" for p in PdfReader(path).pages)
+            pages = PdfReader(path).pages
+            text = "\n".join(p.extract_text() or "" for p in pages)
+            if _shredded(text):
+                # Some exporters (Canva, Google Docs) place every word as its own
+                # text run: plain extraction puts one word per line. Layout mode
+                # rebuilds the lines from glyph positions.
+                text = "\n".join(p.extract_text(extraction_mode="layout") or "" for p in pages)
         else:
             return ""
     except Exception:  # noqa: BLE001 — unreadable → caller uploads the file instead
@@ -136,7 +148,7 @@ def _lost_identity(text: str, original: str, identity: dict | None) -> str:
 
 
 def accept(tailored: str, original: str, identity: dict | None = None,
-           jd: str = "") -> tuple[str, str]:
+           jd: str = "", facts: str = "") -> tuple[str, str]:
     """``(text, "")`` when the LLM really produced a tailored version of THIS
     résumé that is safe to send, else ``("", why)``:
 
@@ -148,7 +160,11 @@ def accept(tailored: str, original: str, identity: dict | None = None,
     - no invented facts — numbers are cheap to check: a year, a percentage or a
       "5+ years" the original doesn't contain (digit separators ignored);
     - no borrowed skills — a tech name (MLOps, PyTorch, C++) the job
-      description (``jd``) asks for but the original never states."""
+      description (``jd``) asks for but the original never states.
+
+    ``facts`` — the candidate's other résumé variants (``resume_library``):
+    a number or skill they state counts as stated, so the rewrite may borrow a
+    bullet from them; the structural checks still compare to ``original``."""
     text = _normalize(_FENCE.sub("", (tailored or "").strip()))
     if not text:
         return "", "empty answer"
@@ -162,10 +178,11 @@ def accept(tailored: str, original: str, identity: dict | None = None,
     dropped = sorted(set(_YEAR.findall(original)) - set(_YEAR.findall(text)))
     if dropped:
         return "", "dropped dates (a role?) the original states: " + ", ".join(dropped[:5])
-    invented = sorted(_numbers(text) - _numbers(original))
+    known = f"{original}\n{facts}" if facts else original
+    invented = sorted(_numbers(text) - _numbers(known))
     if invented:
         return "", "numbers not in the original résumé: " + ", ".join(invented[:5])
-    borrowed = _injected_terms(text, original, jd)
+    borrowed = _injected_terms(text, known, jd)
     if borrowed:
         return "", "skills from the job description the original never states: " + \
             ", ".join(borrowed[:5])
@@ -192,7 +209,8 @@ class Tailor:
     """A run's LLM steps for tailoring, built by the flow.
 
     ``rewrite(resume_text, job_data)`` returns the tailored résumé ("" to keep
-    the file). ``read_pdf(path)`` transcribes a PDF pypdf gets no text from (a
+    the file); with a résumé library it is called as ``rewrite(resume_text,
+    job_data, supplement=<the other variants' text>)``. ``read_pdf(path)`` transcribes a PDF pypdf gets no text from (a
     scanned / image-only résumé); None when the run's model can't read PDFs."""
     rewrite: Callable[[str, dict], str]
     read_pdf: Callable[[str], str] | None = None
@@ -250,7 +268,8 @@ def _usable(text: str, resume_path: str, log: Callable[[str], None],
 
 
 def bind_tailor(tailor: Tailor | None, resume_path: str, profile: dict,
-                log: Callable[[str], None], warnings: list[str]) -> Callable[[dict], str] | None:
+                log: Callable[[str], None], warnings: list[str],
+                supplement: str = "") -> Callable[[dict], str] | None:
     """``tailor.rewrite`` bound to the résumé's text, ready for
     ``profile["tailor_resume"]``; None (file upload only) when tailoring is off
     or no usable text can be had from the résumé.
@@ -258,14 +277,22 @@ def bind_tailor(tailor: Tailor | None, resume_path: str, profile: dict,
     pypdf / .txt is read now. A scanned PDF is transcribed by the LLM only when
     the first job that would paste it asks — a run that pastes nothing pays
     for no transcription — and the result (or the failure) is cached for the
-    rest of the run; a failed read then returns "" (keep the file)."""
+    rest of the run; a failed read then returns "" (keep the file).
+
+    ``supplement``: the candidate's other résumé variants, passed to
+    ``rewrite`` as extra facts (see ``resume_library``)."""
     if tailor is None:
         return None
+
+    def call(text: str, job_data: dict) -> str:
+        if supplement:
+            return tailor.rewrite(text, job_data, supplement=supplement)
+        return tailor.rewrite(text, job_data)
     resume_text = load_resume_text(resume_path)
     if resume_text or not _can_read_pdf(tailor, resume_path):
         if not _usable(resume_text, resume_path, log, warnings):
             return None
-        return lambda job_data: tailor.rewrite(resume_text, job_data)
+        return lambda job_data: call(resume_text, job_data)
 
     lock, cache = threading.Lock(), {}
 
@@ -274,7 +301,7 @@ def bind_tailor(tailor: Tailor | None, resume_path: str, profile: dict,
             if "text" not in cache:
                 text = _read_pdf_with_llm(tailor, resume_path, profile, log)
                 cache["text"] = text if _usable(text, resume_path, log, warnings) else ""
-        return tailor.rewrite(cache["text"], job_data) if cache["text"] else ""
+        return call(cache["text"], job_data) if cache["text"] else ""
     return rewrite
 
 

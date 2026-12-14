@@ -77,7 +77,9 @@ from src.automation.tools.ats_common import (
     years_option,
 )
 from src.automation.tools.ats_common import record_applied as _record_applied
-from src.automation.tools.resume_tailor import Tailor, bind_tailor, tailored_text
+from src.automation.tools.resume_library import available as resume_available
+from src.automation.tools.resume_library import bind_resumes
+from src.automation.tools.resume_tailor import Tailor, job_description, tailored_text
 
 # Pre-refactor private names, kept so existing callers / tests keep working.
 _noop = noop
@@ -778,10 +780,11 @@ def run_greenhouse_apply(
             "dry_run": dry_run, "applied": [], "skipped": [], "warnings": []}
     if not board_list:
         return {**base, "error": "No Greenhouse boards given."}
-    if not resume_path or not os.path.isfile(resume_path):
+    if not resume_available(resume_path):
         return {**base, "error": (
             f"Resume file not found ('{resume_path or 'unset'}'). Set resume_path to a "
-            "PDF/DOCX on this server, or GREENHOUSE_RESUME_PATH in .env.")}
+            "PDF/DOCX on this server (or a folder of role variants), or "
+            "GREENHOUSE_RESUME_PATH in .env.")}
 
     warnings: list[str] = []
     owns_client = client is None
@@ -817,7 +820,8 @@ def run_greenhouse_apply(
             current_company=current_company, current_title=current_title,
             current_start=current_start,
         )
-        profile["tailor_resume"] = bind_tailor(resume_tailor, resume_path, profile, log, warnings)
+        # One résumé file, or a folder of role variants: one picked per job.
+        for_job = bind_resumes(resume_tailor, resume_path, profile, log, warnings)
         ledger = load_ledger(ledger_path)
 
         applied: list[dict] = []
@@ -886,8 +890,11 @@ def run_greenhouse_apply(
                         def _ask(label, kind, options, _job=job):
                             return answer_fn(label, kind, options, _job) if answer_fn else ""
 
+                        job_profile = for_job(job["title"], job_description(job_data))
+                        if job_profile.get("resume_variant"):
+                            job["resume"] = job_profile["resume_variant"]
                         answers, unanswered = plan_answers(
-                            job_data, profile, _ask if answer_fn else None)
+                            job_data, job_profile, _ask if answer_fn else None)
                         if unanswered:
                             job.update(status="skipped",
                                        reason="unanswered required question(s): "
@@ -924,6 +931,8 @@ def run_greenhouse_apply(
                                 continue
                             entry = _apply_to_job(page, job, answers, dry_run, log,
                                                   None if dry_run else claim.submitting)
+                            if job.get("resume"):
+                                entry.setdefault("resume", job["resume"])
                             if entry.get("status") in ("prepared", "submitted"):
                                 applied.append(entry)
                                 per_board[job["token"]] = per_board.get(job["token"], 0) + 1

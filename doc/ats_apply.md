@@ -382,6 +382,29 @@ they keep uploading it.
   `applied[].resume_tailored` tells which jobs got the pasted version; the
   pasted text is in that entry's `answers`.
 
+## Résumé library (role variants)
+
+`resume_path` may name a **folder** (or a comma-separated list of files) holding
+role variants of the same résumé, e.g. `swe_template.pdf`, `ai_eng_template.pdf`,
+`infra_eng_template.pdf` (`tools/resume_library.py`):
+
+- **Role of each file** — from its file name tokens (`ai` / `ml` / `llm` / `fde` →
+  ai; `infra` / `sre` / `devops` / `platform` / `cloud` → infra; `swe` / `sde` /
+  `backend` / `fullstack` → swe), else from the text's headline.
+- **Pick per job** — deterministic, no LLM: most role phrases in the job title wins
+  ("Machine Learning Engineer" → ai, "Site Reliability Engineer" → infra), then the
+  job description (Greenhouse); no signal ("Staff Engineer") → the swe variant.
+  Logged as `📄 résumé for '<title>': <file> (title: …)`; `applied[].resume` names it.
+- **File forms** (Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters,
+  Workday, Seek link-outs) upload the picked variant.
+- **Paste forms** with `tailor_resume` on rewrite the picked variant and receive the
+  other variants as supplementary facts — the rewrite may borrow a bullet or skill
+  from them. `accept()` checks numbers and JD skills against the union of the
+  variants (still nothing none of them states), and the structure checks (length,
+  years, name / e-mail) against the picked base.
+- PDFs exported with one text run per word (Canva / Google Docs) are re-read in
+  pypdf's layout mode, so the pasted text keeps its lines.
+
 ## Unconfirmed submissions
 
 If Submit is clicked but no confirmation appears, the employer **may still have
