@@ -35,6 +35,7 @@ from src.automation.tools.ats_common import (
     EMPLOYMENT_TYPES,
     ListingFilter,
     build_profile,
+    captcha_challenge,
     first_visible,
     interleave,
     launch_browser,
@@ -44,9 +45,11 @@ from src.automation.tools.ats_common import (
     off_loop,
     parse_employment_types,
     record_applied,
+    save_evidence,
     split_list,
     url_path_has,
     visible_text,
+    wait_for_human,
 )
 from src.automation.tools.ats_resolver import enabled as resolver_enabled
 from src.automation.tools.ats_resolver import resolve_employers as find_employer_boards
@@ -213,19 +216,33 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
         log(f"✓ {jid}: application prepared (dry-run, NOT sent)")
         return entry
     submit.click(timeout=8000)
+
+    def confirmed() -> bool:
+        return bool(url_path_has(page.url or "", success_path_segments)
+                    or visible_text(page, success_texts))
+
+    def asked_for_code() -> bool:
+        return bool(verify_texts and visible_text(page, verify_texts))
+
+    captcha = ""
     for _ in range(40):
         page.wait_for_timeout(500)
-        url = page.url or ""
-        if url_path_has(url, success_path_segments) or visible_text(page, success_texts):
+        if not captcha:
+            captcha = captcha_challenge(page)
+            if captcha:  # a person may solve it in the headed window
+                wait_for_human(page, lambda: confirmed() or asked_for_code(), captcha, jid, log)
+        if confirmed():
             entry.update(status="submitted", submitted=True,
                          confirmation=f"{label} confirmation shown")
             log(f"✓ {jid}: submitted AND confirmed")
             return entry
-        if verify_texts and visible_text(page, verify_texts):
+        if asked_for_code():
             entry.update(status="needs_verification", submitted=False,
                          reason=f"{label} asked for an e-mailed code; finish this one by hand")
             log(f"⚠ {jid}: verification required — NOT counting as applied")
             return entry
+        if captcha:
+            break  # the human wait already ran its course
     errors = []
     if error_selector:
         try:
@@ -235,10 +252,16 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                      .map(e => e.innerText.trim().slice(0, 120)).slice(0, 3)""", error_selector)
         except Exception:  # noqa: BLE001
             errors = []
-    entry.update(status="unconfirmed", submitted=False,
-                 reason=("form rejected: " + " | ".join(errors)) if errors
-                 else "clicked Submit but no confirmation")
-    log(f"⚠ {jid}: submit unconfirmed — NOT counting as applied")
+    reason = ("form rejected: " + " | ".join(errors)) if errors \
+        else "clicked Submit but no confirmation"
+    if captcha:
+        reason += f" ({captcha} challenge after Submit was not solved)"
+    entry.update(status="unconfirmed", submitted=False, reason=reason)
+    evidence = save_evidence(page, jid)
+    if evidence:
+        entry["evidence"] = evidence
+    log(f"⚠ {jid}: submit unconfirmed — NOT counting as applied"
+        + (f" (screenshot: {evidence})" if evidence else ""))
     return entry
 
 
