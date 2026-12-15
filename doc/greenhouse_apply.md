@@ -93,3 +93,27 @@ number of countries come from one scan. Keep the scan slow: the API answers **40
 board** for several minutes once an IP goes too fast (40 concurrent requests tripped it after
 ~9k calls). The script pauses and retries on a block; `scan --resume` continues an interrupted
 run. A country without a preset: `report --name France --match "france|paris" --location "Paris, France"`.
+
+## Throttling: the e-mailed security code
+
+After many submissions from one e-mail / IP in a short time (≈60 in an hour on 2026-12-04),
+Greenhouse stops showing the confirmation page and asks for an e-mailed security code on
+**every** Submit. Each such job ends `needs_verification` and is written to the ledger as
+`pending`, so later runs skip it — and a run that keeps going just burns more jobs.
+
+`scripts/greenhouse_retry.py` handles both sides:
+
+```bash
+uv run python scripts/greenhouse_retry.py release --since 2026-12-04          # list security-code jobs still "pending"
+uv run python scripts/greenhouse_retry.py release --since 2026-12-04 --apply  # drop them from the ledger
+uv run python scripts/greenhouse_retry.py run uk germany --batches 3 --batch-size 20
+uv run python scripts/greenhouse_retry.py retry uk --since 2026-12-04         # release --apply, then run
+```
+
+`run` copies the newest real `greenhouse_apply` job's profile (or `--template-job`), takes the
+country's boards from the scan cache, and applies in batches of `--batch-size`, pausing
+`--pause-minutes` between them. It cancels a run after `--max-verify-streak` (default 3)
+security codes in a row and stops the chain — wait a few hours, then `retry`. It talks to the
+running server (`AUTO_API_URL`, `AUTO_API_USER` / `AUTO_API_PASSWORD`) and must run from the
+checkout whose `data/` holds the ledger and cache. `release` only drops entries that are still
+`pending` and were never confirmed in any run since `--since`.
