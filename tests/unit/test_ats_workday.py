@@ -498,6 +498,9 @@ def test_my_experience_never_guesses():
     assert wd.plan_field(_sec("formField-x", label="Overall", kind="listbox", options=["4 - Fluent"]), bare) is None
 
 
+GAMANIA_DEGREES = ["Select One", "高中職及以下", "專科", "大學", "碩士", "博士"]
+
+
 @pytest.mark.parametrize("degree,options,expected", [
     ("Master's Degree", HP_DEGREES, "Masters (±18 years of education)"),
     ("MSc Physics", HP_DEGREES, "Masters (±18 years of education)"),
@@ -506,6 +509,12 @@ def test_my_experience_never_guesses():
     # Western Digital (SmartRecruiters): two master's options, so no pick.
     ("Master's Degree", ["Bachelors of Science", "Master of Science", "Master of Arts"], None),
     ("", HP_DEGREES, None),
+    # Gamania (Taiwan): levels named in Chinese only.
+    ("Master's Degree", GAMANIA_DEGREES, "碩士"),
+    ("Bachelor of Science", GAMANIA_DEGREES, "大學"),
+    ("PhD", GAMANIA_DEGREES, "博士"),
+    ("Associate degree", GAMANIA_DEGREES, "專科"),
+    ("High school diploma", GAMANIA_DEGREES, "高中職及以下"),
 ])
 def test_degree_option_by_level(degree, options, expected):
     from src.automation.tools.ats_common import degree_option
