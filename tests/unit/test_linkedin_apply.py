@@ -99,3 +99,31 @@ def test_hit_daily_limit_ignores_hidden_text():
 def test_easy_apply_selectors_cover_link_variant():
     # New job-view UI renders Easy Apply as <a aria-label="Easy Apply to this job">.
     assert any(s.startswith("a[aria-label*='Easy Apply']") for s in t._EASY_APPLY_SELECTORS)
+
+
+def test_modal_buttons_are_scoped_to_the_dialog():
+    """A "Review" button on the job page behind the <dialog> must not be picked
+    (it can't be clicked — the dialog intercepts pointer events)."""
+    import pytest
+    sync_api = pytest.importorskip("playwright.sync_api")
+    html = """
+      <button id="behind">Review</button>
+      <dialog open aria-labelledby="dialog-header">
+        <h2 id="dialog-header">Apply</h2>
+        <button id="inside" aria-label="Review your application">Review</button>
+      </dialog>"""
+    with sync_api.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except Exception as exc:  # noqa: BLE001
+            pytest.skip(f"chromium not installed ({exc})")
+        page = browser.new_page()
+        page.set_content(html)
+        # Page-wide, the background button wins (the old bug) …
+        page_wide = page.locator("button:has-text('Review')").first
+        assert page_wide.get_attribute("id") == "behind"
+        # … the modal-scoped lookup picks the dialog's own footer button.
+        loc = t._modal_first_visible(page, ["button:has-text('Review')"])
+        assert loc is not None and loc.get_attribute("id") == "inside"
+        assert t._modal_first_visible(page, ["button:has-text('Submit application')"]) is None
+        browser.close()

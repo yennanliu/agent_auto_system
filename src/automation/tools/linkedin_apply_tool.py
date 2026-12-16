@@ -424,16 +424,36 @@ _STEP_READY_TIMEOUT_MS = 15000
 _STEP_POLL_MS = 500
 
 
+def _modal_first_visible(page, selectors: list[str]):
+    """Like ``_first_visible`` but only inside the open Easy Apply modal.
+
+    The job page behind the native <dialog> has its own buttons whose text
+    contains "Review"/"Next"/"Continue" (and Playwright's is_visible() ignores
+    occlusion), so a page-wide ``button:has-text('Review')`` resolved to a
+    button *behind* the dialog — every click then timed out with "<dialog>
+    intercepts pointer events". Scoping to the modal picks its footer button.
+    """
+    modal = page.locator(_MODAL_SELECTOR)
+    for sel in selectors:
+        try:
+            loc = modal.locator(sel).first
+            if loc.count() > 0 and loc.is_visible():
+                return loc
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
 def _wait_for_modal_step(page) -> tuple[object | None, object | None]:
     """Poll the open Easy Apply modal until its footer action button appears.
     Returns (submit_locator, next_locator); Submit wins if both are present, and
     both are None only if nothing showed up within the timeout (a genuinely
     empty/broken modal)."""
     for _ in range(max(1, _STEP_READY_TIMEOUT_MS // _STEP_POLL_MS)):
-        submit = _first_visible(page, _SUBMIT_SELECTORS)
+        submit = _modal_first_visible(page, _SUBMIT_SELECTORS)
         if submit is not None:
             return submit, None
-        nxt = _first_visible(page, _NEXT_SELECTORS)
+        nxt = _modal_first_visible(page, _NEXT_SELECTORS)
         if nxt is not None:
             return None, nxt
         page.wait_for_timeout(_STEP_POLL_MS)
@@ -781,7 +801,7 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
 
             # Re-resolve after filling: it can enable a previously-disabled button
             # or reveal a Submit on the final page.
-            submit = _first_visible(page, _SUBMIT_SELECTORS)
+            submit = _modal_first_visible(page, _SUBMIT_SELECTORS)
             if submit is not None:
                 if dry_run:
                     entry.update(status="prepared", submitted=False, reason="dry_run")
@@ -817,7 +837,7 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
 
             # Advance a step. Prefer a freshly-resolved Next (fill may have
             # re-rendered the footer); fall back to the one the poll found.
-            nxt = _first_visible(page, _NEXT_SELECTORS) or nxt
+            nxt = _modal_first_visible(page, _NEXT_SELECTORS) or nxt
             if nxt is None:
                 entry.update(status="failed", submitted=False,
                              reason="no Next/Review/Submit button (unexpected modal layout)")
