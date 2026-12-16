@@ -955,6 +955,13 @@ class Wizard:
         """Open a listbox button; its options, scoped by ``aria-controls`` (the
         phone-code widget keeps a stray role=option in the page)."""
         p = self.page
+        # A menu left open by the previous field (the "How Did You Hear"
+        # prompt) would take the click, so this listbox would never open and
+        # the page's stray options would be read as its own (Gamania, live:
+        # Country stayed "Japan", read as ['Linkedin', 'Japan (+81)']). Close
+        # it first; with nothing open, Escape does nothing.
+        p.keyboard.press("Escape")
+        p.wait_for_timeout(300)
         btn.click(timeout=8000)
         p.wait_for_timeout(900)
         lb = btn.get_attribute("aria-controls", timeout=5000)

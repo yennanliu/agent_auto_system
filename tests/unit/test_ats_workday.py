@@ -498,6 +498,9 @@ def test_my_experience_never_guesses():
     assert wd.plan_field(_sec("formField-x", label="Overall", kind="listbox", options=["4 - Fluent"]), bare) is None
 
 
+GAMANIA_DEGREES = ["Select One", "高中職及以下", "專科", "大學", "碩士", "博士"]
+
+
 @pytest.mark.parametrize("degree,options,expected", [
     ("Master's Degree", HP_DEGREES, "Masters (±18 years of education)"),
     ("MSc Physics", HP_DEGREES, "Masters (±18 years of education)"),
@@ -506,6 +509,20 @@ def test_my_experience_never_guesses():
     # Western Digital (SmartRecruiters): two master's options, so no pick.
     ("Master's Degree", ["Bachelors of Science", "Master of Science", "Master of Arts"], None),
     ("", HP_DEGREES, None),
+    # Gamania (Taiwan): levels named in Chinese only.
+    ("Master's Degree", GAMANIA_DEGREES, "碩士"),
+    ("Bachelor of Science", GAMANIA_DEGREES, "大學"),
+    ("PhD", GAMANIA_DEGREES, "博士"),
+    ("Associate degree", GAMANIA_DEGREES, "專科"),
+    ("High school diploma", GAMANIA_DEGREES, "高中職及以下"),
+    # 副學士 (associate) contains 學士 (bachelor): never read as a bachelor's.
+    ("Associate degree", ["學士", "副學士", "碩士"], "副學士"),
+    ("Bachelor of Science", ["學士", "副學士", "碩士"], "學士"),
+    ("Associate degree", ["学士", "副学士", "修士"], "副学士"),
+    ("博士前期課程", ["学士", "修士", "博士"], "修士"),
+    ("PhD", ["学士", "修士", "博士"], "博士"),
+    # 高校 is a university in Chinese: never a high-school level.
+    ("High school diploma", ["高校本科", "碩士"], None),
 ])
 def test_degree_option_by_level(degree, options, expected):
     from src.automation.tools.ats_common import degree_option
@@ -760,3 +777,32 @@ def test_undisclosed_is_the_decline_option():
     """G-Research, live 2026-12-04: gender identity offers "Undisclosed"."""
     from src.automation.tools.ats_common import decline_option
     assert decline_option(["Female", "Male", "Non-Binary", "Undisclosed"]) == "Undisclosed"
+
+
+def test_listbox_closes_a_stale_menu_before_opening():
+    """Gamania (live): a menu left open by the previous field took the click,
+    so Country never opened. Escape goes first, then a single click: a listbox
+    with no aria-controls stays open for the visible-listbox fallback."""
+    from unittest.mock import MagicMock
+    page, btn = MagicMock(), MagicMock()
+    calls = MagicMock()
+    page.keyboard.press.side_effect = lambda k: calls.press(k)
+    btn.click.side_effect = lambda **kw: calls.click()
+    btn.get_attribute.return_value = None
+    page.locator.return_value.locator.return_value.all_inner_texts.return_value = [" Taiwan "]
+    texts, _ = wd.Wizard(page)._listbox_options(btn)
+    assert [c[0] for c in calls.mock_calls] == ["press", "click"]
+    assert texts == ["Taiwan"]
+
+
+def test_a_school_name_never_picks_another_university():
+    """A school question whose answer reads as a bachelor's level ("…大學")
+    must not take the degree fallback and pick a different university."""
+    from src.automation.tools.ats_common import Question, answer_question, build_profile
+    prof = build_profile(first_name="A", last_name="B", email="a@b.c",
+                         school="國立臺灣大學", degree="Master's Degree")
+    q = Question("s", "Which university did you attend?", "select", False, ["國立清華大學", "其他"])
+    assert answer_question(q, prof) is None
+    # The degree itself still maps by level.
+    q = Question("d", "What is your highest level of education?", "select", False, ["大學", "碩士"])
+    assert answer_question(q, prof)["value"] == "碩士"
