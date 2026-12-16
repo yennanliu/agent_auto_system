@@ -201,12 +201,13 @@ describe('submit builds the payload per job type', () => {
       val('li-keywords', 'Forward Deployed Engineer, AI Engineer'); chk('li-expand', true);
       val('li-years', '0'); val('li-location', ''); val('li-nationality', ''); val('li-filter', '');
       val('li-phone', '0912'); chk('li-remote', true); chk('li-dry-run', false);
-      val('li-max', 'x'); val('li-max-pages', '3');
+      val('li-max', 'x'); val('li-max-pages', '3'); val('li-job-types', ' part-time, contract ');
     });
     assert.equal(body.name, 'LinkedIn 應徵: Forward Deployed Engineer, AI Engineer');
     assert.deepEqual(body.payload, {
       keywords: 'Forward Deployed Engineer, AI Engineer', years_experience: 0, max_applications: 5,
-      max_pages: 3, remote: true, expand_keywords: true, dry_run: false, phone: '0912', ...LLM,
+      max_pages: 3, remote: true, expand_keywords: true, dry_run: false, phone: '0912',
+      job_types: 'part-time, contract', ...LLM,
     });
     fetchMock.reset();
     assert.equal(await submitAs('linkedin_apply', () => val('li-years', '')), null);
@@ -447,7 +448,7 @@ describe('rerun', () => {
       id: 11, name: 'LI <old>', job_type: 'linkedin_apply',
       payload: JSON.stringify({
         keywords: 'FDE', expand_keywords: true, years_experience: 0, max_applications: 9,
-        remote: true, dry_run: false, nationality: 'Japanese', resume_path: '/r.pdf',
+        remote: true, dry_run: false, nationality: 'Japanese', resume_path: '/r.pdf', job_types: 'part-time',
         llm_provider: 'anthropic', llm_model: 'claude-sonnet-5-5',
       }),
     });
@@ -460,6 +461,7 @@ describe('rerun', () => {
     assert.equal($('li-remote').checked, true);
     assert.equal($('li-dry-run').checked, false);
     assert.equal($('li-nationality').value, 'Japanese');
+    assert.equal($('li-job-types').value, 'part-time');
     // Absent optional text keys mean "was blank": the HTML defaults are cleared.
     assert.equal($('li-location').value, '');
     assert.equal($('li-filter').value, '');
