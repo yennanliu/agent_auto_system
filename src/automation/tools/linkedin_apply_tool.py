@@ -248,8 +248,31 @@ def _resolve_geo_id(location: str, log: Callable = None,
     return None, ""
 
 
+# LinkedIn's f_JT job-type codes, keyed by the canonical types of
+# ats_common.EMPLOYMENT_TYPES (LinkedIn has no separate "freelance" type, so
+# it maps to Contract; "other" has no LinkedIn equivalent).
+_JOB_TYPE_CODES = {"full_time": "F", "part_time": "P", "contract": "C",
+                   "freelance": "C", "temporary": "T", "internship": "I"}
+
+
+def job_type_codes(job_types: str | list[str]) -> tuple[str, list[str]]:
+    """(f_JT value, entries not understood) from e.g. "part-time, contract"."""
+    from src.automation.tools.ats_common import parse_employment_types
+    text = ", ".join(job_types) if isinstance(job_types, list) else (job_types or "")
+    types, unknown = parse_employment_types(text)
+    codes: list[str] = []
+    for t in types:
+        code = _JOB_TYPE_CODES.get(t)
+        if code is None:
+            unknown.append(t)
+        elif code not in codes:
+            codes.append(code)
+    return ",".join(codes), unknown
+
+
 def _search_url(keywords: str, location: str, page_num: int,
-                remote: bool = False, geo_id: str | None = None) -> str:
+                remote: bool = False, geo_id: str | None = None,
+                job_types: str = "") -> str:
     from urllib.parse import urlencode
     # f_AL=true is LinkedIn's Easy Apply filter; results paginate by 25.
     params = {"keywords": keywords, "f_AL": "true", "start": (page_num - 1) * 25}
@@ -260,6 +283,9 @@ def _search_url(keywords: str, location: str, page_num: int,
     if remote:
         # f_WT workplace-type filter: 1=On-site, 2=Remote, 3=Hybrid.
         params["f_WT"] = "2"
+    if job_types:
+        # f_JT job-type filter: comma-joined codes, e.g. "P,C" (see job_type_codes).
+        params["f_JT"] = job_types
     return f"{_SEARCH}?{urlencode(params)}"
 
 
@@ -324,7 +350,8 @@ def _clean_title(title: str) -> str:
 def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
                        log: Callable, warnings: list,
                        remote: bool = False,
-                       geo_id: str | None = None) -> list[dict] | None:
+                       geo_id: str | None = None,
+                       job_types: str = "") -> list[dict] | None:
     """Job cards on a single listing page. Scrolls the results list to trigger
     LinkedIn's lazy load, then reads each card's job id / title / company /
     already-applied flag.
@@ -334,7 +361,7 @@ def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
     distinct from []: [] means the page loaded but had no jobs (end of results),
     so the caller stops; None means "try the next page" — a transient blip must
     not look like the end of the listing and abort the whole run."""
-    url = _search_url(keywords, location, page_num, remote, geo_id)
+    url = _search_url(keywords, location, page_num, remote, geo_id, job_types)
     for attempt in range(3):
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -876,6 +903,7 @@ def run_linkedin_apply(
     keywords: str | list[str],
     location: str = "Taiwan",
     remote: bool = False,
+    job_types: str | list[str] = "",
     phone: str = "",
     nationality: str = "Taiwanese",
     years_experience: int = 3,
@@ -925,6 +953,17 @@ def run_linkedin_apply(
             f"No search terms in keywords {keywords!r}; give at least one keyword."
         )}
 
+    jt_codes, bad_types = job_type_codes(job_types)
+    if bad_types:
+        # Dropping an unknown type would widen the search (e.g. to full-time
+        # jobs) and a live run would submit there — refuse instead.
+        return {**base, "error": (
+            f"Job type(s) not understood: {', '.join(bad_types)}. Use any of: "
+            "full-time, part-time, contract, freelance, temporary, internship."
+        )}
+    if jt_codes:
+        base["job_types"] = jt_codes
+
     if not (state_path and os.path.exists(state_path)):
         return {**base, "error": (
             f"No saved LinkedIn session at '{state_path}'. Run "
@@ -956,7 +995,7 @@ def run_linkedin_apply(
                     "refusing to submit applications in an unknown market. Use a "
                     "country/city name LinkedIn recognises, or pass a numeric geoId."
                 )}
-            first_url = _search_url(terms[0], location, 1, remote, geo_id)
+            first_url = _search_url(terms[0], location, 1, remote, geo_id, jt_codes)
             log(f"Opening {first_url}")
             page.goto(first_url, wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(2000)
@@ -989,7 +1028,7 @@ def run_linkedin_apply(
 
                 while len(applied) < max_applications and page_num <= max_pages:
                     jobs = _collect_page_jobs(page, term, location, page_num,
-                                              log, warnings, remote, geo_id)
+                                              log, warnings, remote, geo_id, jt_codes)
                     if jobs is None:
                         page_num += 1
                         continue
@@ -1105,6 +1144,7 @@ class LinkedInApplyInput(BaseModel):
     keywords: str
     location: str = "Taiwan"
     remote: bool = False
+    job_types: str = ""
     phone: str = ""
     nationality: str = "Taiwanese"
     years_experience: int = 3
@@ -1118,7 +1158,7 @@ class LinkedInApplyTool(BaseTool):
     description: str = (
         "Log in to LinkedIn (via a saved session) and auto-apply to 'Easy Apply' "
         "jobs matching a keyword. Args: keywords, location, remote (only remote "
-        "jobs), phone, years_experience, max_applications, max_pages, dry_run. "
+        "jobs), job_types (e.g. 'part-time, contract'; LinkedIn f_JT), phone, years_experience, max_applications, max_pages, dry_run. "
         "Pages through /jobs/search-results/?f_AL=true&geoId=… (location is "
         "resolved to a LinkedIn geoId; an unresolvable location warns, and a "
         "live run aborts rather than apply in the wrong market), opens each job, walks the Easy "
@@ -1129,14 +1169,14 @@ class LinkedInApplyTool(BaseTool):
     args_schema: type[BaseModel] = LinkedInApplyInput
 
     def _run(self, keywords: str, location: str = "Taiwan", remote: bool = False,
-             phone: str = "", nationality: str = "Taiwanese",
+             job_types: str = "", phone: str = "", nationality: str = "Taiwanese",
              years_experience: int = 3,
              max_applications: int = 5, max_pages: int = 10,
              dry_run: bool = True) -> dict:
         try:
             return run_linkedin_apply(
                 keywords=keywords, location=location, remote=remote,
-                phone=phone, nationality=nationality,
+                job_types=job_types, phone=phone, nationality=nationality,
                 years_experience=years_experience,
                 max_applications=max_applications, max_pages=max_pages,
                 dry_run=dry_run,

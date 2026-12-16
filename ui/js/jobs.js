@@ -143,6 +143,7 @@ runForm.addEventListener('submit', async (e) => {
     const nationality = document.getElementById('li-nationality').value.trim();
     const phone = document.getElementById('li-phone').value.trim();
     const taskFilter = document.getElementById('li-filter').value.trim();
+    const liJobTypes = document.getElementById('li-job-types').value.trim();
     const liYears = parseInt(document.getElementById('li-years').value, 10);
     payload = {
       keywords,
@@ -156,6 +157,7 @@ runForm.addEventListener('submit', async (e) => {
       ...(nationality ? { nationality } : {}),
       ...(phone ? { phone } : {}),
       ...(taskFilter ? { task_filter: taskFilter } : {}),
+      ...(liJobTypes ? { job_types: liJobTypes } : {}),
     };
     jobName = `LinkedIn 應徵: ${keywords}${payload.dry_run ? ' (dry-run)' : ''}`;
 
@@ -322,7 +324,7 @@ const RERUN_FIELD_MAP = {
     keywords: 'li-keywords', location: 'li-location', nationality: 'li-nationality',
     phone: 'li-phone', years_experience: 'li-years', max_applications: 'li-max',
     max_pages: 'li-max-pages', remote: 'li-remote', dry_run: 'li-dry-run', task_filter: 'li-filter',
-    expand_keywords: 'li-expand',
+    expand_keywords: 'li-expand', job_types: 'li-job-types',
   },
   email_collect: {
     query: 'lead-query', region: 'lead-region', industry: 'lead-industry', offer: 'lead-offer',

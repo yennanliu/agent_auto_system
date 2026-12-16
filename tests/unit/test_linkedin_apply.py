@@ -20,6 +20,28 @@ def test_search_url_remote_and_no_geo():
     assert q["f_WT"] == ["2"]
 
 
+def test_search_url_job_types_sets_f_jt():
+    q = parse_qs(urlparse(t._search_url("x", "", 1, job_types="P,C")).query)
+    assert q["f_JT"] == ["P,C"]
+    assert "f_JT" not in parse_qs(urlparse(t._search_url("x", "", 1)).query)
+
+
+def test_job_type_codes_maps_aliases_and_dedupes():
+    assert t.job_type_codes("part-time, Contract, freelancer") == ("P,C", [])
+    assert t.job_type_codes(["full time", "intern", "temp"]) == ("F,I,T", [])
+    assert t.job_type_codes("") == ("", [])
+    codes, bad = t.job_type_codes("part-time, gardening")
+    assert codes == "P" and bad == ["gardening"]
+
+
+def test_unknown_job_type_refuses_before_any_browser(tmp_path):
+    state = tmp_path / "s.json"
+    state.write_text("{}")
+    r = t.run_linkedin_apply(keywords="x", job_types="part-time, nope",
+                             dry_run=False, state_path=str(state))
+    assert "nope" in r["error"] and r["applied"] == []
+
+
 def test_clean_title_strips_verified_suffix():
     assert t._clean_title("Automation Engineer (Verified job)") == "Automation Engineer"
     assert t._clean_title("  Backend Engineer ") == "Backend Engineer"

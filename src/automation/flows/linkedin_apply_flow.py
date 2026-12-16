@@ -54,6 +54,7 @@ class LinkedInApplyState(BaseModel):
     expand_keywords: bool = False   # let the LLM add a few closely related search terms
     location: str = "Taiwan"       # location text, e.g. "Taipei" / "Remote" (default Taiwan)
     remote: bool = False           # only search remote jobs (LinkedIn f_WT=2)
+    job_types: str = ""            # e.g. "part-time, contract" (LinkedIn f_JT); "" = any
     phone: str = ""                # phone for the Easy Apply contact question
     nationality: str = "Taiwanese"  # default answer to nationality/citizenship questions
     years_experience: int = 3      # default answer to "years of experience" questions
@@ -162,6 +163,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             keywords=terms,
             location=self.state.location,
             remote=self.state.remote,
+            job_types=self.state.job_types,
             phone=self.state.phone,
             nationality=self.state.nationality,
             years_experience=self.state.years_experience,
