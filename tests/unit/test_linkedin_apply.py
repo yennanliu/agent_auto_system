@@ -101,29 +101,59 @@ def test_easy_apply_selectors_cover_link_variant():
     assert any(s.startswith("a[aria-label*='Easy Apply']") for s in t._EASY_APPLY_SELECTORS)
 
 
+
+class _Btn:
+    def __init__(self, name):
+        self.name = name
+
+    def count(self):
+        return 1
+
+    def is_visible(self):
+        return True  # like Playwright: visible even when occluded by the dialog
+
+
+class _Scope:
+    """Fake locator scope: ``buttons`` maps selector → button found inside it."""
+
+    def __init__(self, buttons):
+        self.buttons = buttons
+
+    def locator(self, sel):
+        scope = self
+
+        class _Loc:
+            @property
+            def first(self):
+                return scope.buttons.get(sel) or _Missing()
+        return _Loc()
+
+
+class _Missing:
+    def count(self):
+        return 0
+
+    def is_visible(self):
+        return False
+
+
+class _ModalPage:
+    """Page with a "Review" button behind the dialog and another inside it."""
+
+    def __init__(self):
+        self.modal = _Scope({"button:has-text('Review')": _Btn("inside")})
+        self.page_wide = _Scope({"button:has-text('Review')": _Btn("behind")})
+
+    def locator(self, sel):
+        return self.modal if sel == t._MODAL_SELECTOR else self.page_wide.locator(sel)
+
+
 def test_modal_buttons_are_scoped_to_the_dialog():
     """A "Review" button on the job page behind the <dialog> must not be picked
     (it can't be clicked — the dialog intercepts pointer events)."""
-    import pytest
-    sync_api = pytest.importorskip("playwright.sync_api")
-    html = """
-      <button id="behind">Review</button>
-      <dialog open aria-labelledby="dialog-header">
-        <h2 id="dialog-header">Apply</h2>
-        <button id="inside" aria-label="Review your application">Review</button>
-      </dialog>"""
-    with sync_api.sync_playwright() as p:
-        try:
-            browser = p.chromium.launch()
-        except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"chromium not installed ({exc})")
-        page = browser.new_page()
-        page.set_content(html)
-        # Page-wide, the background button wins (the old bug) …
-        page_wide = page.locator("button:has-text('Review')").first
-        assert page_wide.get_attribute("id") == "behind"
-        # … the modal-scoped lookup picks the dialog's own footer button.
-        loc = t._modal_first_visible(page, ["button:has-text('Review')"])
-        assert loc is not None and loc.get_attribute("id") == "inside"
-        assert t._modal_first_visible(page, ["button:has-text('Submit application')"]) is None
-        browser.close()
+    page = _ModalPage()
+    # Page-wide, the background button wins (the old bug) …
+    assert t._first_visible(page, ["button:has-text('Review')"]).name == "behind"
+    # … the modal-scoped lookup picks the dialog's own footer button.
+    assert t._modal_first_visible(page, ["button:has-text('Review')"]).name == "inside"
+    assert t._modal_first_visible(page, ["button:has-text('Submit application')"]) is None
