@@ -960,9 +960,12 @@ def answer_question(q: Question, profile: dict,
     if kind in ("select", "multiselect"):
         pick = source_option(options, profile) if ans == "__source__" else None
         pick = pick or (to_option(ans, options, label) if ans else None)
-        if pick is None and isinstance(ans, str) and degree_level(ans):
+        if pick is None and isinstance(ans, str) and degree_level(ans) \
+                and ans == (profile.get("education") or {}).get("degree"):
             # The profile's degree onto the list's wording ("Master's Degree" →
-            # "Masters"), only when exactly one option is at that level.
+            # "Masters"), only when exactly one option is at that level. Only
+            # for the degree itself: a school ("國立臺灣大學") also reads as a
+            # bachelor's level and must not pick another university.
             pick = degree_option(options, ans)
         if pick is None and ans and profile.get("extra_answers"):
             # An extra answer is a keyword match, so one written for
@@ -1058,12 +1061,16 @@ _MONTHS = ("January", "February", "March", "April", "May", "June", "July",
 
 
 # CJK forms list levels by name alone (Gamania, Taiwan, live: 高中職及以下 /
-# 專科 / 大學 / 碩士 / 博士): 碩士 / 修士 is a master's, 大學 / 學士 a bachelor's.
-_DEGREE_LEVELS = (("doctor", r"doctor|ph\.?\s?d|d\.?phil|博士"),
-                  ("master", r"master|\bm\.?s\.?c?\b|\bm\.?a\.?\b|\bmba\b|\bm\.?eng\b|碩士|硕士|修士"),
-                  ("bachelor", r"bachelor|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b|(?<!副)學士|学士|大學|大学"),
-                  ("associate", r"associate|專科|专科|副學士"),
-                  ("high school", r"high school|\bged\b|secondary|高中|高職|高校"))
+# 專科 / 大學 / 碩士 / 博士): 碩士 / 修士 (and 博士前期課程, a doctorate's first,
+# master's-level stage) is a master's, 大學 / 學士 a bachelor's, 副學士 an associate's.
+_DEGREE_LEVELS = (("doctor", r"doctor|ph\.?\s?d|d\.?phil|博士(?!前期課程)"),
+                  ("master", r"master|\bm\.?s\.?c?\b|\bm\.?a\.?\b|\bmba\b|\bm\.?eng\b|碩士|硕士|修士|"
+                             r"博士前期課程"),
+                  ("bachelor", r"bachelor|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b|(?<!副)學士|(?<!副)学士|"
+                               r"大學|大学"),
+                  ("associate", r"associate|專科|专科|副學士|副学士"),
+                  # Not 高校: a university in Chinese, a high school in Japanese.
+                  ("high school", r"high school|\bged\b|secondary|高中|高職"))
 
 
 def degree_level(text: str) -> str | None:

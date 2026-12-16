@@ -518,6 +518,11 @@ GAMANIA_DEGREES = ["Select One", "高中職及以下", "專科", "大學", "碩�
     # 副學士 (associate) contains 學士 (bachelor): never read as a bachelor's.
     ("Associate degree", ["學士", "副學士", "碩士"], "副學士"),
     ("Bachelor of Science", ["學士", "副學士", "碩士"], "學士"),
+    ("Associate degree", ["学士", "副学士", "修士"], "副学士"),
+    ("博士前期課程", ["学士", "修士", "博士"], "修士"),
+    ("PhD", ["学士", "修士", "博士"], "博士"),
+    # 高校 is a university in Chinese: never a high-school level.
+    ("High school diploma", ["高校本科", "碩士"], None),
 ])
 def test_degree_option_by_level(degree, options, expected):
     from src.automation.tools.ats_common import degree_option
@@ -788,3 +793,16 @@ def test_listbox_closes_a_stale_menu_before_opening():
     texts, _ = wd.Wizard(page)._listbox_options(btn)
     assert [c[0] for c in calls.mock_calls] == ["press", "click"]
     assert texts == ["Taiwan"]
+
+
+def test_a_school_name_never_picks_another_university():
+    """A school question whose answer reads as a bachelor's level ("…大學")
+    must not take the degree fallback and pick a different university."""
+    from src.automation.tools.ats_common import Question, answer_question, build_profile
+    prof = build_profile(first_name="A", last_name="B", email="a@b.c",
+                         school="國立臺灣大學", degree="Master's Degree")
+    q = Question("s", "Which university did you attend?", "select", False, ["國立清華大學", "其他"])
+    assert answer_question(q, prof) is None
+    # The degree itself still maps by level.
+    q = Question("d", "What is your highest level of education?", "select", False, ["大學", "碩士"])
+    assert answer_question(q, prof)["value"] == "碩士"
