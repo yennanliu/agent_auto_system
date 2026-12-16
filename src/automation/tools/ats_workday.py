@@ -955,21 +955,18 @@ class Wizard:
         """Open a listbox button; its options, scoped by ``aria-controls`` (the
         phone-code widget keeps a stray role=option in the page)."""
         p = self.page
-        for _ in range(2):
-            btn.click(timeout=8000)
-            p.wait_for_timeout(900)
-            lb = btn.get_attribute("aria-controls", timeout=5000)
-            if lb:
-                opts = p.locator(f"[id={json.dumps(lb)}] [role='option']")
-                return [t.strip() for t in opts.all_inner_texts()], opts
-            # A menu left open by the previous field (the "How Did You Hear"
-            # prompt) took the click, so this listbox never opened and the
-            # page's stray options would be read as its own (Gamania, live:
-            # Country stayed "Japan", read as ['Linkedin', 'Japan (+81)']).
-            # Close it and open the listbox again.
-            p.keyboard.press("Escape")
-            p.wait_for_timeout(400)
-        opts = p.locator("[role='listbox'] >> visible=true").locator("[role='option']")
+        # A menu left open by the previous field (the "How Did You Hear"
+        # prompt) would take the click, so this listbox would never open and
+        # the page's stray options would be read as its own (Gamania, live:
+        # Country stayed "Japan", read as ['Linkedin', 'Japan (+81)']). Close
+        # it first; with nothing open, Escape does nothing.
+        p.keyboard.press("Escape")
+        p.wait_for_timeout(300)
+        btn.click(timeout=8000)
+        p.wait_for_timeout(900)
+        lb = btn.get_attribute("aria-controls", timeout=5000)
+        opts = p.locator(f"[id={json.dumps(lb)}] [role='option']") if lb else \
+            p.locator("[role='listbox'] >> visible=true").locator("[role='option']")
         return [t.strip() for t in opts.all_inner_texts()], opts
 
     def _act(self, f: dict, profile: dict, answer_fn) -> dict | None:

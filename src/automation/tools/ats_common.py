@@ -1061,7 +1061,7 @@ _MONTHS = ("January", "February", "March", "April", "May", "June", "July",
 # 專科 / 大學 / 碩士 / 博士): 碩士 / 修士 is a master's, 大學 / 學士 a bachelor's.
 _DEGREE_LEVELS = (("doctor", r"doctor|ph\.?\s?d|d\.?phil|博士"),
                   ("master", r"master|\bm\.?s\.?c?\b|\bm\.?a\.?\b|\bmba\b|\bm\.?eng\b|碩士|硕士|修士"),
-                  ("bachelor", r"bachelor|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b|學士|学士|大學|大学"),
+                  ("bachelor", r"bachelor|\bb\.?s\.?c?\b|\bb\.?a\.?\b|\bb\.?eng\b|(?<!副)學士|学士|大學|大学"),
                   ("associate", r"associate|專科|专科|副學士"),
                   ("high school", r"high school|\bged\b|secondary|高中|高職|高校"))
 

@@ -515,6 +515,9 @@ GAMANIA_DEGREES = ["Select One", "高中職及以下", "專科", "大學", "碩�
     ("PhD", GAMANIA_DEGREES, "博士"),
     ("Associate degree", GAMANIA_DEGREES, "專科"),
     ("High school diploma", GAMANIA_DEGREES, "高中職及以下"),
+    # 副學士 (associate) contains 學士 (bachelor): never read as a bachelor's.
+    ("Associate degree", ["學士", "副學士", "碩士"], "副學士"),
+    ("Bachelor of Science", ["學士", "副學士", "碩士"], "學士"),
 ])
 def test_degree_option_by_level(degree, options, expected):
     from src.automation.tools.ats_common import degree_option
@@ -769,3 +772,19 @@ def test_undisclosed_is_the_decline_option():
     """G-Research, live 2026-12-04: gender identity offers "Undisclosed"."""
     from src.automation.tools.ats_common import decline_option
     assert decline_option(["Female", "Male", "Non-Binary", "Undisclosed"]) == "Undisclosed"
+
+
+def test_listbox_closes_a_stale_menu_before_opening():
+    """Gamania (live): a menu left open by the previous field took the click,
+    so Country never opened. Escape goes first, then a single click: a listbox
+    with no aria-controls stays open for the visible-listbox fallback."""
+    from unittest.mock import MagicMock
+    page, btn = MagicMock(), MagicMock()
+    calls = MagicMock()
+    page.keyboard.press.side_effect = lambda k: calls.press(k)
+    btn.click.side_effect = lambda **kw: calls.click()
+    btn.get_attribute.return_value = None
+    page.locator.return_value.locator.return_value.all_inner_texts.return_value = [" Taiwan "]
+    texts, _ = wd.Wizard(page)._listbox_options(btn)
+    assert [c[0] for c in calls.mock_calls] == ["press", "click"]
+    assert texts == ["Taiwan"]
