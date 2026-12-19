@@ -1,0 +1,74 @@
+Amazon | Forward Deployed Engineer (FDE), AWS Forward Deployed Engineering, US Government | Denver, CO, US | https://www.amazon.jobs/en/jobs/10631444/forward-deployed-engineer-fde-aws-forward-deployed-engineering-us-government
+Amazon | Jr. Software Development Engineer - Detroit, MI, Jr. Developer Program | Detroit, MI, US | https://www.amazon.jobs/en/jobs/10633686/jr-software-development-engineer-detroit-mi-jr-developer-program
+Amazon | Jr. Software Development Engineer - San Diego, CA, Jr. Developer Program | San Diego, CA, US | https://www.amazon.jobs/en/jobs/10633694/jr-software-development-engineer-san-diego-ca-jr-developer-program
+Amazon | Jr. Software Development Engineer - Vancouver, BC, Jr. Developer Program | Vancouver, BC, CA | https://www.amazon.jobs/en/jobs/10633697/jr-software-development-engineer-vancouver-bc-jr-developer-program
+Amazon | Senior SDE, OpenSearch, AWS OpenSearch | Santa Clara, CA, US | https://www.amazon.jobs/en/jobs/10633411/senior-sde-opensearch-aws-opensearch
+Amazon | Senior Software Development Engineer, AZA | Bellevue, WA, US | https://www.amazon.jobs/en/jobs/10633731/senior-software-development-engineer-aza
+Amazon | Senior Software Development Engineer, Deployment Service & Support | Wilmington, MA, US | https://www.amazon.jobs/en/jobs/10633321/senior-software-development-engineer-deployment-service-support
+Amazon | Software Development Engineer II, Business Data Technologies - Huron | Detroit, MI, US | https://www.amazon.jobs/en/jobs/10633461/software-development-engineer-ii-business-data-technologies-huron
+Amazon | Software Development Engineer II, MADS Data Signals | Toronto, ON, CA | https://www.amazon.jobs/en/jobs/10633608/software-development-engineer-ii-mads-data-signals
+Amazon | Software Development Engineer II, SWA-TNT | Nashville, TN, US | https://www.amazon.jobs/en/jobs/10633428/software-development-engineer-ii-swa-tnt
+Amazon | Software Development Engineer, Alexa Endpoint Experiences | Pune, MH, IN | https://www.amazon.jobs/en/jobs/10633418/software-development-engineer-alexa-endpoint-experiences
+Amazon | Software Development Engineer, Amazon Cloud Management Foundations | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10632736/software-development-engineer-amazon-cloud-management-foundations
+Amazon | Software Development Engineer, Amazon Knowledge Grap Weather & Partner Integrations | Sunnyvale, CA, US | https://www.amazon.jobs/en/jobs/10631489/software-development-engineer-amazon-knowledge-grap-weather-partner-integrations
+Amazon | Software Development Engineer, Leo Telemetry Platform | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10632743/software-development-engineer-leo-telemetry-platform
+Amazon | Software Development Engineer, Leo Telemetry Platform | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10632742/software-development-engineer-leo-telemetry-platform
+Amazon | Software Development Engineer, Measurement, Ad Tech, and Data Science (MADS) | Austin, TX, US | https://www.amazon.jobs/en/jobs/10633721/software-development-engineer-measurement-ad-tech-and-data-science-mads
+Amazon | Software Development Engineer, Middle Mile Transportation, Relay Yard Automation | Vancouver, BC, CA | https://www.amazon.jobs/en/jobs/10633399/software-development-engineer-middle-mile-transportation-relay-yard-automation
+Amazon | Software Development Engineer, Real-Time Robot Control, RIVR | Zurich, CH | https://www.amazon.jobs/en/jobs/10633272/software-development-engineer-real-time-robot-control-rivr
+Amazon | Software Development Engineer, ROBOTICS, Early Career - 2027 | Toronto, ON, CA | https://www.amazon.jobs/en/jobs/10633466/software-development-engineer-robotics-early-career-2027
+Amazon | Software Engineer I, Product Engineering - Discovery & Recommendations | San Francisco, CA, US | https://www.amazon.jobs/en/jobs/10633738/software-engineer-i-product-engineering-discovery-recommendations
+Amazon | Software Engineer- AI/ML, Amazon Neuron Training | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10633341/software-engineer-ai-ml-amazon-neuron-training
+Cloudflare | Software Engineer, Application Security | Hybrid | https://boards.greenhouse.io/cloudflare/jobs/8495452?gh_jid=8495452
+Cohere | Forward Deployed Engineer, Infrastructure Specialist (Public Sector) | Ottawa; Canada | https://jobs.ashbyhq.com/cohere/52a2b83b-7537-4e88-af7b-e4e9630a96e0
+Cohere | Software Engineer, Product Infrastructure — Cloud Platform | Canada; Ottawa; Toronto (+1 more) | https://jobs.ashbyhq.com/cohere/4c4ca464-3613-4d3d-96e1-980dc4f6e6c8
+Cohere | Software Engineer, Product Infrastructure — Performance and Scalability | Canada; Toronto | https://jobs.ashbyhq.com/cohere/35d85b09-5ba2-4855-87b0-eb195e2b6f91
+Cohere | Software Engineer, Product Infrastructure — Reliability & Observability | Toronto; Canada | https://jobs.ashbyhq.com/cohere/c0643e5b-41e0-468d-bec9-62f93eae841c
+CoreWeave | Associate AI Operations Engineer | Sunnyvale, CA | https://coreweave.com/careers/job?4736351006&board=coreweave&gh_jid=4736351006
+CoreWeave | Staff Software Engineer, Security | San Francisco, CA | https://coreweave.com/careers/job?4735318006&board=coreweave&gh_jid=4735318006
+Databricks | Sr. Forward Deployed Engineer | Toronto, Canada | https://databricks.com/company/careers/open-positions/job?gh_jid=8980148002
+Datadog | Staff Software Engineer - Infrastructure Experiences | New York, New York, USA | https://careers.datadoghq.com/detail/8501791/?gh_jid=8501791
+ElevenLabs | Full-Stack Engineer (Backend Leaning) - Payments Engineering | Remote; Ireland; Europe (+2 more) | https://jobs.ashbyhq.com/ElevenLabs/e4e0450f-d139-4f8e-b210-2f326a680d90
+ElevenLabs | Full-Stack Engineer (Backend Leaning) - Platform Engineering | Remote; Ireland; Europe (+2 more) | https://jobs.ashbyhq.com/ElevenLabs/ce3d5a59-fb8c-482b-bc3f-60e44576c5e0
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557076522
+Microsoft | Principal Software Engineer - Microsoft Edge, AI Experiences | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557139860
+Microsoft | Senior Principal Software Engineer, AI Infrastructure - Performance | US; Redmond, WA, US; Mountain View, CA, US (+1 more) | https://apply.careers.microsoft.com/careers/job/1970393557075588
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557139748
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557139253
+Microsoft | Senior Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557070162
+Microsoft | Senior Software Engineer | Vancouver, BC, CA | https://apply.careers.microsoft.com/careers/job/1970393557139706
+Microsoft | Senior Software Engineer | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557132294
+Microsoft | Senior Software Engineer | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557139576
+Microsoft | Senior Software Engineer - Engineering Systems | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557139505
+Microsoft | Senior Software Engineer - Microsoft Edge, AI Experiences | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557139882
+Microsoft | Senior Software Engineer - Microsoft Security | IL | https://apply.careers.microsoft.com/careers/job/1970393557139717
+Microsoft | Software Engineer 2 | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557139575
+Microsoft | Software Engineer II | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557132289
+Microsoft | Software Engineer: Internship Opportunities - Ignite Program for People with Disabilities | Cairo, Cairo Governorate, EG | https://apply.careers.microsoft.com/careers/job/1970393557073162
+MongoDB | Senior Software Engineer, Atlas Clusters | New York City; San Francisco | https://www.mongodb.com/careers/job/?gh_jid=8486016
+Netflix | Software Engineer 4 - Data Foundations | Remote, United States | https://explore.jobs.netflix.net/careers/job/790320199894
+Netflix | Software Engineer L4, Media Infra Systems & Observability | Los Gatos, California, United States of America | https://explore.jobs.netflix.net/careers/job/790320175578
+OpenAI | AI Support Engineer, Ads - Dublin | Dublin, Ireland | https://jobs.ashbyhq.com/openai/942a1e32-4026-43eb-a802-f4a807a424b5
+OpenAI | AI Support Engineer, Ads - Dublin (Weekend Shift) | Dublin, Ireland | https://jobs.ashbyhq.com/openai/14494e4c-59a1-4d79-a757-2d203bb7e8e1
+OpenAI | AI Support Engineer, Ads - San Francisco | San Francisco | https://jobs.ashbyhq.com/openai/9a625bed-2432-43c2-a31e-05e862633819
+OpenAI | AI Support Engineer, Ads - San Francisco (Weekend Shift) | San Francisco | https://jobs.ashbyhq.com/openai/2ed0de51-45ce-49fa-a8c0-1d11cf0731cd
+OpenAI | AI Support Engineer, Ads - Singapore | Singapore | https://jobs.ashbyhq.com/openai/f3eb3180-aba2-42a6-bad7-3f3404fb7b3e
+OpenAI | AI Support Engineer, Ads - Singapore (Weekend Shift) | Singapore | https://jobs.ashbyhq.com/openai/0c3aa73b-88a5-4d1d-bdab-aea49e214b95
+OpenAI | Applied AI Engineer, Plugins | London, UK | https://jobs.ashbyhq.com/openai/9bd42fb4-5017-410e-bb3f-7b1e4636cdfb
+OpenAI | Principal Applied AI Engineer, ChatSRE | Mountain View | https://jobs.ashbyhq.com/openai/e9a498f6-957c-4a46-921f-da7353baeef1
+OpenAI | Principal Full Stack Software Engineer, ChatSRE | Mountain View | https://jobs.ashbyhq.com/openai/ee38846e-d933-4711-a406-892c3872833e
+OpenAI | Principal Software Engineer, ChatSRE | Mountain View | https://jobs.ashbyhq.com/openai/bf959f6d-6542-45ca-9aee-44d51832b37a
+Palantir | Forward Deployed Software Engineer, New Grad - Commercial | Warsaw, Poland | https://jobs.lever.co/palantir/f10a06c2-0589-4b4b-8a4d-04deac23c82d
+Planet Labs | Senior Software Engineer, Platform | Graz, Austria | https://job-boards.greenhouse.io/planetlabs/jobs/8433222
+Planet Labs | Senior Software Engineer, Platform | Ljubljana, Slovenia | https://job-boards.greenhouse.io/planetlabs/jobs/8431754
+Robinhood | Staff Software Engineer | Bellevue, WA | https://boards.greenhouse.io/robinhood/jobs/8500641?t=gh_src=&gh_jid=8500641
+Rocket Lab | Software Engineer - Web Services | Auckland, NZ | https://job-boards.greenhouse.io/rocketlab/jobs/8238145003
+Salesforce | FDE/ Specialist Builder, SWAT | United Arab Emirates - Dubai | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/United-Arab-Emirates---Dubai/FDE--Specialist-Builder--SWAT_JR368499
+Salesforce | Forward Deployed Engineer - Belgium | Belgium - Brussels | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Belgium---Brussels/Forward-Deployed-Engineer---Belgium_JR372980
+Salesforce | Lead AI Agent Engineer / Forward Deployed Engineer, Arabic-Speaking | United Arab Emirates - Dubai | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/United-Arab-Emirates---Dubai/Lead-AI-Agent-Engineer---Forward-Deployed-Engineer--Arabic-Speaking_JR369990
+Salesforce | Principal Software Engineer, Infrastructure & Service Mesh | 2 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Infrastructure-Service-Mesh-Principal--Software-Engineer_JR368846
+Salesforce | Senior Software Engineer - Management Plane Engineering | 2 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Senior-Software-Engineer---Management-Plane-Engineering_JR369964
+Snowflake | Principal Software Engineer - Data Lake | US-WA-Bellevue | https://jobs.ashbyhq.com/snowflake/e2739aab-b0a2-4583-92c1-13bbd4fd9672
+SpaceX | Software Engineer (Falcon) | Hawthorne, CA | https://boards.greenhouse.io/spacex/jobs/8991867002?gh_jid=8991867002
+SpaceX | Software Engineer, Human Data | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8986955002?gh_jid=8986955002
+Stripe | Staff Software Engineer, Transactional Databases | Seattle | https://stripe.com/jobs/search?gh_jid=8501360
