@@ -34,6 +34,12 @@
   </div>
 
   <label for="resume">Resume/CV *</label><input id="resume" name="resume" type="file" required>
+  <!-- Greenhouse's "Enter manually": reveals a paste box and drops the file
+       requirement (the form wants one or the other). -->
+  <button type="button" data-testid="resume-text"
+          onclick="document.getElementById('resume_text').hidden = false;
+                   document.getElementById('resume').required = false;">Enter manually</button>
+  <textarea id="resume_text" name="resume_text" hidden></textarea>
 
   <label for="candidate-location">Location (City) *</label>
   <input id="candidate-location" class="rs" data-async="1"
@@ -114,6 +120,8 @@
       first_name: val("first_name"), last_name: val("last_name"),
       email: val("email"), phone: val("phone"),
       resume: file ? file.name : null,
+      resume_text: document.getElementById("resume_text").hidden ? null
+        : document.getElementById("resume_text").value,
       location: chosen("candidate-location"),
       question_101: val("question_101"),
       question_102: chosen("question_102"), question_103: chosen("question_103"),

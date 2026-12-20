@@ -101,6 +101,17 @@ def _has_word(text: str, word: str) -> bool:
     return re.search(rf"(?<![\w+#]){re.escape(word.lower())}(?![\w+#])", text.lower()) is not None
 
 
+def _stated(original: str, word: str) -> bool:
+    """``word`` — or its singular / plural — is in ``original``: a résumé
+    saying "LLM" or "API" states "LLMs" / "APIs" (the JD's wording)."""
+    forms = {word}
+    if word[-1] == "s" and len(word) > 2:      # VMs → VM
+        forms.add(word[:-1])
+    elif word[-1].isalpha():
+        forms.add(word + "s")
+    return any(_has_word(original, f) for f in forms)
+
+
 def _injected_terms(text: str, original: str, jd: str) -> list[str]:
     """Skill / tech names the rewrite took from the job description that the
     original résumé never states — the model claiming what the job asks for.
@@ -108,7 +119,7 @@ def _injected_terms(text: str, original: str, jd: str) -> list[str]:
     if not jd:
         return []
     return sorted({w for w in _TOKEN.findall(text)
-                   if _is_term(w) and _has_word(jd, w) and not _has_word(original, w)})
+                   if _is_term(w) and _has_word(jd, w) and not _stated(original, w)})
 
 
 def dropped_numbers(text: str, original: str) -> list[str]:
@@ -187,6 +198,17 @@ def accept(tailored: str, original: str, identity: dict | None = None,
         return "", "skills from the job description the original never states: " + \
             ", ".join(borrowed[:5])
     return text, ""
+
+
+def retry_feedback(why: str) -> str:
+    """The note for the one corrective retry after ``accept()`` rejected a
+    rewrite: what the fact check found, so the model fixes exactly that. Most
+    rejections are a single borrowed term — the rest of the rewrite was fine."""
+    return ("IMPORTANT: your previous version was rejected by an automated fact "
+            f"check: {why}. Write it again and fix exactly that — every skill, "
+            "number, date, name and e-mail must appear in the base résumé or the "
+            "other versions above; if the job asks for something the candidate "
+            "doesn't state, leave it out.")
 
 
 _WORD = re.compile(r"[a-z][a-z0-9+#.-]{2,}")
@@ -312,16 +334,27 @@ def save_copy(text: str, job_data: dict) -> str:
     """Keep the tailored résumé on disk (``TAILORED_RESUME_DIR``, default
     data/tailored_resumes — git-ignored) so you can read exactly what was sent
     under your name; the run result doesn't carry it. Returns the path, "" on
-    any failure (never raises)."""
+    any failure (never raises).
+
+    Never overwrites: a second copy for the same job (a re-run, or two runs
+    racing on one job) is ``<company>_<id>_2.txt`` and so on — created
+    exclusively, so one run can't replace the copy of what another sent.
+    The run result's ``answers`` stay the record of what each run submitted."""
     try:
         folder = os.getenv("TAILORED_RESUME_DIR", DEFAULT_COPY_DIR)
         company = re.sub(r"[^a-z0-9]+", "-", (job_data.get("company_name") or "job").lower()).strip("-")
         job_id = re.sub(r"[^A-Za-z0-9_-]+", "-", str(job_data.get("id") or "")).strip("-")
-        path = os.path.join(folder, f"{company or 'job'}_{job_id or 'unknown'}.txt")
+        stem = os.path.join(folder, f"{company or 'job'}_{job_id or 'unknown'}")
         os.makedirs(folder, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        return path
+        for n in range(1, 1000):
+            path = f"{stem}.txt" if n == 1 else f"{stem}_{n}.txt"
+            try:
+                with open(path, "x", encoding="utf-8") as fh:
+                    fh.write(text)
+                return path
+            except FileExistsError:
+                continue
+        return ""
     except Exception:  # noqa: BLE001 — an audit copy must never cost the application
         return ""
 

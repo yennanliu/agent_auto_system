@@ -371,10 +371,23 @@ they keep uploading it.
   original's length; came back unchanged (≥ 97 % of non-blank lines identical);
   dropped the candidate's e-mail / name the original states; dropped any year
   the original states (a dropped role); or states a number the original doesn't
-  (digit separators ignored: `20,000` = `20000`). Each accepted rewrite logs
-  `jd_focus` — the share of JD terms in the résumé's top section, before → after.
-  Live check: `pytest tests/integration/test_resume_tailor_integration.py -m e2e`
-  (real OpenAI call; skipped without a key).
+  (digit separators ignored: `20,000` = `20000`); or names a skill / tech term
+  (`PyTorch`, `C++`, `MLOps`) the job description asks for but the résumé never
+  states — a plural counts as stated (`LLMs` for a résumé's `LLM`). Each
+  accepted rewrite logs `jd_focus` — the share of JD terms in the résumé's top
+  section, before → after.
+- **One corrective retry**: a rejected rewrite is asked for once more, with the
+  guard's reason in the prompt (`resume_tailor.retry_feedback`) — nearly every
+  rejection is one borrowed term in an otherwise good rewrite (front-end JDs
+  tempt the model to claim JavaScript / TypeScript). An LLM error is not retried.
+- **Tests**: unit `tests/unit/test_resume_tailor.py` (guard, incl. the borrowed
+  terms seen in real runs); integration `tests/integration/test_resume_tailor_integration.py`
+  (flow → crew → guard → retry, prompt placeholders vs. flow inputs); browser e2e
+  `tests/e2e/test_greenhouse_apply_browser.py` (the tailored text reaches a
+  submitted form; every fallback submits the file). Live checks (real LLM; skipped
+  without a key, Gemini 2.5 Flash and gpt-4o-mini):
+  `pytest tests/integration/test_resume_tailor_integration.py -m e2e` and
+  `pytest tests/e2e/test_greenhouse_apply_browser.py -k live`.
 - **Fallback to the original behaviour — upload the file** — on every failure:
   no readable résumé text (run warning; includes an LLM transcript that fails
   the name check), no LLM, no job description, an LLM
