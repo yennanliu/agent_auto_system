@@ -4,7 +4,9 @@
     ``api.ashbyhq.com/posting-api/job-board/<jobs page name>``.
   * Form: the hosted page's own public GraphQL query (``ApiJobPosting``) returns
     every field with its type, required flag and options, so the form is planned
-    without a browser. Optional EEO surveys are left blank.
+    without a browser. Survey forms ride along: their REQUIRED fields (the GDPR
+    "Data Consent" acknowledgement EU employers add) are answered; optional EEO
+    surveys are left blank.
   * Apply: each field lives in ``.ashby-application-form-field-entry
     [data-field-path=<path>]`` (checkbox groups in a ``fieldset`` labelled for the
     path). Yes/No questions are ``button[data-option=yes|no]``; location is a
@@ -41,7 +43,8 @@ _QUERY = (
     "query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) {"
     " jobPosting(organizationHostedJobsPageName: $organizationHostedJobsPageName,"
     " jobPostingId: $jobPostingId) { id title locationName"
-    " applicationForm { sections { fieldEntries { field isRequired } } } } }"
+    " applicationForm { sections { fieldEntries { field isRequired } } }"
+    " surveyForms { sections { fieldEntries { field isRequired } } } } }"
 )
 
 SUBMIT_SELECTORS = ["button.ashby-application-form-submit-button",
@@ -98,10 +101,13 @@ class AshbyAdapter(Adapter):
         if not posting:
             raise RuntimeError("job posting not found (closed?)")
         fields = []
-        for section in (posting.get("applicationForm") or {}).get("sections") or []:
+        sections = [(s, False) for s in (posting.get("applicationForm") or {}).get("sections") or []]
+        for survey in posting.get("surveyForms") or []:
+            sections += [(s, True) for s in (survey or {}).get("sections") or []]
+        for section, is_survey in sections:
             for fe in section.get("fieldEntries") or []:
                 f = fe.get("field") or {}
-                if f.get("isDeactivated"):
+                if f.get("isDeactivated") or (is_survey and not fe.get("isRequired")):
                     continue
                 fields.append({
                     "path": f.get("path") or "", "label": (f.get("title") or "").strip(),
@@ -135,6 +141,8 @@ class AshbyAdapter(Adapter):
             elif std:
                 val = standard_value(std, profile)
                 ans = {"field": path, "kind": "text", "value": val, "label": label} if val else None
+            elif path == _DATA_CONSENT:
+                ans = _consent_answer(path, label, opts, profile)
             elif typ == "Date":
                 ans = _date_answer(path, label, req, profile, answer_fn)
             elif typ == "Boolean":
@@ -159,15 +167,100 @@ class AshbyAdapter(Adapter):
             entry.update(status="failed", submitted=False,
                          reason="application form did not load (job closed?)")
             return entry
-        failed = fill(page, answers, log)
-        if failed:
-            entry.update(status="failed", submitted=False,
-                         reason="could not fill: " + "; ".join(f[:60] for f in failed[:3]))
-            return entry
-        return submit_and_confirm(
-            page, job, entry, dry_run=dry_run, label="Ashby",
-            submit_selectors=SUBMIT_SELECTORS, success_texts=SUCCESS_TEXTS,
-            verify_texts=VERIFY_TEXTS, error_selector=ERROR_SELECTOR, log=log)
+        net = SubmitWatch(page)
+        try:
+            failed = fill(page, answers, log)
+            if failed:
+                entry.update(status="failed", submitted=False,
+                             reason="could not fill: " + "; ".join(f[:60] for f in failed[:3]))
+                return entry
+            return submit_and_confirm(
+                page, job, entry, dry_run=dry_run, label="Ashby",
+                submit_selectors=SUBMIT_SELECTORS, success_texts=SUCCESS_TEXTS,
+                verify_texts=VERIFY_TEXTS, error_selector=ERROR_SELECTOR, log=log,
+                before_click=net.settle, fired=net.fired)
+        finally:
+            net.close()
+
+
+_GRAPHQL_PATH = "/api/non-user-graphql"
+# ApiSubmitSingleApplicationFormAction, or ApiSubmitMultipleFormsAction when the
+# posting carries survey forms (Data Consent) — both seen in Ashby's bundle.
+_SUBMIT_OP = re.compile(r"^ApiSubmit\w*Forms?Action$")
+
+
+class SubmitWatch:
+    """Watches the hosted form's GraphQL traffic.
+
+    Every edit autosaves through ``ApiSetFormValue``; a Submit click made while
+    one is still in flight is silently ignored (no request, no message — seen
+    live on OpenAI / Notion / Cohere / Modal, Dec 2026). ``settle`` waits for
+    the autosaves to finish; ``fired`` says whether the submit mutation was
+    actually sent, which lets ``submit_and_confirm`` re-click an ignored click
+    without ever sending the application twice."""
+
+    def __init__(self, page):
+        self.page = page
+        self.pending = 0
+        self.submitted = False
+        self._handlers = (("request", self._on_request), ("requestfinished", self._on_done),
+                          ("requestfailed", self._on_done))
+        for event, fn in self._handlers:
+            page.on(event, fn)
+
+    @staticmethod
+    def _op(request) -> str:
+        url = request.url or ""
+        if _GRAPHQL_PATH not in url or request.method != "POST":
+            return ""
+        m = re.search(r"[?&]op=([A-Za-z]+)", url)
+        return m.group(1) if m else "?"
+
+    def _on_request(self, request) -> None:
+        op = self._op(request)
+        if not op:
+            return
+        if _SUBMIT_OP.match(op):
+            self.submitted = True
+        elif op == "ApiSetFormValue":
+            self.pending += 1
+
+    def _on_done(self, request) -> None:
+        if self._op(request) == "ApiSetFormValue":
+            self.pending = max(0, self.pending - 1)
+
+    def fired(self) -> bool:
+        return self.submitted
+
+    def settle(self, timeout_ms: int = 15000) -> None:
+        """Wait until no autosave is in flight (then a short quiet period)."""
+        waited = 0
+        while self.pending and waited < timeout_ms:
+            self.page.wait_for_timeout(250)
+            waited += 250
+        self.page.wait_for_timeout(1000)
+
+    def close(self) -> None:
+        for event, fn in self._handlers:
+            try:
+                self.page.remove_listener(event, fn)
+            except Exception:  # noqa: BLE001 — page already closed
+                pass
+
+
+_DATA_CONSENT = "_systemfield_data_consent_ack"
+_AGREE = re.compile(r"^\s*(i\s+)?(agree|accept|consent|yes)\b", re.I)
+
+
+def _consent_answer(path, label, options, profile) -> dict | None:
+    """Ashby's GDPR "Data Consent" survey (required by EU employers: may the
+    company keep the application and contact you about other roles?). An Extra
+    Answer for it wins; otherwise agree — the answer an applicant who wants the
+    job gives, and the one the form exists to collect."""
+    raw = rule_answer(label, profile)
+    pick = match_option(options, raw) if isinstance(raw, str) and raw else None
+    pick = pick or next((o for o in options if _AGREE.search(o)), None)
+    return {"field": path, "kind": "select", "value": pick, "label": label} if pick else None
 
 
 def _date_answer(path, label, required, profile, answer_fn) -> dict | None:
