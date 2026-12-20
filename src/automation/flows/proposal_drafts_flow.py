@@ -9,6 +9,7 @@ reviews each draft and submits it on the site themselves, so nothing here acts
 on the outside world (``side_effects="none"``).
 """
 import json
+import os
 import re
 
 from crewai.flow.flow import Flow, listen, start
@@ -26,6 +27,19 @@ MAX_POSTS = 25
 _SEPARATOR_RE = re.compile(r"^\s*-{3,}\s*$", re.M)
 _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 _LANGUAGES = {"English", "Japanese", "Korean", "Traditional Chinese"}
+# Used when the run leaves candidate_background empty. Git-ignored (data/), so a
+# personal résumé summary never lands in the repo.
+DEFAULT_BACKGROUND_PATH = "data/candidate_background.txt"
+
+
+def default_background() -> tuple[str, str]:
+    """(text, path) of the saved background file, or ("", path) when absent/empty."""
+    path = os.getenv("CANDIDATE_BACKGROUND_FILE", DEFAULT_BACKGROUND_PATH)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip(), path
+    except OSError:
+        return "", path
 
 
 def split_posts(text: str) -> list[dict]:
@@ -80,8 +94,13 @@ class ProposalDraftsFlow(FlowMixin, Flow[ProposalDraftsState]):
 
     @start()
     def validate_payload(self):
-        self._check_required("jobs_text", "candidate_background")
         st = self.state
+        if not st.candidate_background.strip():
+            text, path = default_background()
+            if text:
+                st.candidate_background = text
+                append_log(st.run_id, f"Using the saved background from {path}")
+        self._check_required("jobs_text", "candidate_background")
         if st.language not in _LANGUAGES:
             raise ValueError(f"language must be one of {sorted(_LANGUAGES)}")
         append_log(st.run_id,
