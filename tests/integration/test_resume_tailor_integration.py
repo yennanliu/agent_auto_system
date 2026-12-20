@@ -187,6 +187,19 @@ def test_retry_inside_a_resume_library_keeps_the_supplement(mocker):
         ["OTHER VERSION", "OTHER VERSION"]
 
 
+def test_flow_generic_rewrite_gets_one_improvement_pass(mocker):
+    """Safe but leaves out the job's keywords → one retry naming them; the
+    better of the two is pasted."""
+    job = {**JOB_DATA, "content": "&lt;p&gt;Run Kubernetes, write Go and Python on "
+                                  "PostgreSQL.&lt;/p&gt;"}
+    generic = TAILORED.replace("Kubernetes", "containers").replace("Go", "Golang")
+    kickoff = _crew_sequence(mocker, generic, TAILORED)
+    captured, _ = _gh_flow(mocker, tailor_resume=True)
+    assert captured["resume_tailor"].rewrite(RESUME, job) == TAILORED
+    retry = kickoff.call_args_list[1].kwargs["inputs"]["feedback"]
+    assert "not yet tailored" in retry and "Kubernetes" in retry
+
+
 def test_task_prompt_placeholders_are_all_supplied(mocker):
     """Every ``{placeholder}`` in tasks.yaml is an input the flow passes: a
     missing one makes crewai raise at kickoff, which the flow turns into
@@ -203,16 +216,20 @@ def test_task_prompt_placeholders_are_all_supplied(mocker):
     assert wanted == set(kickoff.call_args.kwargs["inputs"])
 
 
-def test_real_crew_interpolates_the_flow_inputs():
-    """The real Crew/Task objects (no LLM call) accept the flow's inputs."""
+def test_real_crew_interpolates_the_flow_inputs(mocker):
+    """The real Crew/Task objects (no LLM call) accept exactly what the flow
+    sends — including the keyword plan and the retry note."""
     from src.automation.crews.resume_tailor_crew.crew import ResumeTailorCrew
-    crew = ResumeTailorCrew(llm=None).crew()
-    task = crew.tasks[0]
-    task.interpolate_inputs_and_add_conversation_history({
-        "job_title": "Platform Engineer", "company": "Figma", "job_description": "Go",
-        "resume": RESUME, "supplement": "(none)", "feedback": "FIX THE THING"})
-    assert "Platform Engineer at Figma" in task.description
-    assert "FIX THE THING" in task.description and "{" not in task.description
+    kickoff = _crew_sequence(mocker, TAILORED + "\n- Ran MLOps pipelines", TAILORED)
+    captured, _ = _gh_flow(mocker, tailor_resume=True)
+    captured["resume_tailor"].rewrite(RESUME, JOB_MLOPS)
+    for call in kickoff.call_args_list:
+        task = ResumeTailorCrew(llm=None).crew().tasks[0]
+        task.interpolate_inputs_and_add_conversation_history(call.kwargs["inputs"])
+        assert "Platform Engineer at Figma" in task.description
+        assert "{" not in task.description
+    retry = kickoff.call_args_list[1].kwargs["inputs"]
+    assert "Kubernetes" in retry["keywords"] and "MLOps" in retry["avoid"]
 
 
 # ── scanned PDF → the run's LLM reads it ─────────────────────────────────────
@@ -406,34 +423,27 @@ def test_browser_without_paste_option_uploads_file(browser_page, tmp_path):
 
 
 # ── live: does the real model produce a tailored résumé that passes the guard? ─
-# Through the flow's own callback (real prompt, guard and corrective retry), so
-# the test can't drift from production the way a hand-built kickoff did.
+# Through the flow's own callback (real prompt, keyword plan, guard, review and
+# retry) on a résumé library shaped like a real one: three role variants with
+# duplicated bullets and metrics spread across them.
 
-LIVE_RESUME = """Ada Lovelace
-ada@example.com | Taipei, Taiwan
+from pathlib import Path  # noqa: E402
 
-EXPERIENCE
-Senior Backend Engineer, Acme Cloud (2019-2024)
-- Built Go and Python services handling 20000 requests per second on PostgreSQL
-- Led the migration of 40 services to Kubernetes
-- Node.js BFF for the web checkout
-- Wrote the on-call runbooks and cut paging volume by 30%
+LIBRARY = Path(__file__).parents[1] / "fixtures" / "resume_library"
 
-Data Analyst, Initech (2016-2019)
-- SQL reporting and dashboards for the finance team
-
-SKILLS
-Go, Python, Kubernetes, PostgreSQL, SQL, Docker"""
-
-# The JDs that produced real rejections: a matching one, and two that tempt
-# the model to claim the job's stack (JavaScript, PyTorch / MLOps).
+# Each JD asks for things the candidate has AND things she doesn't (Go,
+# Redis, PyTorch, Datadog, …) — the rewrite must use the first, never the second.
 LIVE_JDS = {
-    "platform": "<p>Platform Engineer. Run our Kubernetes clusters and build Go "
-                "services on PostgreSQL. Python scripting is a plus.</p>",
-    "frontend": "<p>Senior Software Engineer, Front-End. React, TypeScript and "
-                "JavaScript; Node.js BFFs; GraphQL.</p>",
-    "ml":       "<p>ML Platform Engineer. MLOps on Kubernetes, PyTorch model serving, "
-                "TensorFlow, Python, LLMs.</p>",
+    "backend": ("Senior Backend Engineer, Payments", "<p>Design distributed systems in "
+                "Java and Python on AWS. You will run Kafka and Spark pipelines, deploy on "
+                "Kubernetes with Terraform, and own REST APIs. Experience with Go, Redis and "
+                "PostgreSQL is a plus.</p>"),
+    "ai": ("AI Engineer, LLM Platform", "<p>Build LLM agents and RAG systems in Python "
+           "with LangGraph, ship LLM evaluation in CI, and serve models on AWS. Experience "
+           "with PyTorch, vLLM and fine-tuning is a plus.</p>"),
+    "sre": ("Site Reliability Engineer", "<p>Run Kubernetes (EKS) and Terraform on AWS, "
+            "own monitoring with Prometheus and Grafana, cut incident detection time and "
+            "on-call pages. Experience with Datadog, Go and Ansible is a plus.</p>"),
 }
 
 
@@ -446,7 +456,8 @@ def test_live_llm_really_tailors_the_resume(provider, model, jd_name, monkeypatc
     ``uv run pytest tests/integration/test_resume_tailor_integration.py -m e2e``"""
     from src.automation.flows import greenhouse_apply_flow as flow
     from src.automation.harness.provider import resolve
-    from src.automation.tools.resume_tailor import accept, job_description
+    from src.automation.tools import resume_tailor as rt
+    from src.automation.tools.resume_library import ResumeLibrary
     try:
         resolve(provider, model, temperature=0.2)
     except Exception as exc:  # noqa: BLE001
@@ -455,20 +466,30 @@ def test_live_llm_really_tailors_the_resume(provider, model, jd_name, monkeypatc
     logs: list[str] = []
     monkeypatch.setattr(flow, "append_log", lambda _rid, m: logs.append(m))
     state = flow.GreenhouseApplyState(tailor_resume=True, run_id=1, llm_provider=provider,
-                                      llm_model=model, first_name="Ada",
-                                      last_name="Lovelace", email="ada@example.com")
+                                      llm_model=model, first_name="Mei", last_name="Lin",
+                                      email="mei.lin@example.com")
     tailor = flow.build_llm_callbacks(state)[2]
-    job = {"title": "Engineer", "company_name": "Figma", "id": jd_name,
-           "content": LIVE_JDS[jd_name]}
+    title, content = LIVE_JDS[jd_name]
+    job = {"title": title, "company_name": "Figma", "id": jd_name, "content": content}
+    jd = rt.job_description(job)
+    library = ResumeLibrary.load(str(LIBRARY))
+    variant, _ = library.pick(title, jd)
+    base, supplement = variant.text, library.supplement(variant)
 
-    text = tailor.rewrite(LIVE_RESUME, job)
+    text = tailor.rewrite(base, job, supplement=supplement)
+    why = "\n".join(logs)
 
-    # The model's own words pass through only after the guard; whatever comes
-    # back is safe to send — re-checked here independently.
-    assert text, "fell back to the file:\n" + "\n".join(logs)
-    jd = job_description(job)
-    identity = {"first_name": "Ada", "last_name": "Lovelace", "email": "ada@example.com"}
-    assert accept(text, LIVE_RESUME, identity, jd)[1] == ""
-    assert text != LIVE_RESUME
-    for claimed in ("pytorch", "tensorflow", "mlops", "typescript", "graphql"):
-        assert claimed not in text.lower()
+    # 4. Safe: only the library's facts (re-checked independently here).
+    assert text, "fell back to the file:\n" + why
+    identity = {"first_name": "Mei", "last_name": "Lin", "email": "mei.lin@example.com"}
+    assert rt.accept(text, base, identity, jd, facts=supplement)[1] == "", why
+    plan = rt.keyword_plan(jd, f"{base}\n{supplement}")
+    assert not [k for k in plan.unsupported if rt._has_word(text, k)], why
+    # 2. ATS: the job's supported keywords are in, in the JD's spelling.
+    covered, missing = rt.keyword_coverage(text, plan)
+    assert len(covered) >= 0.7 * len(plan.supported), f"missing {missing}\n{why}"
+    # 1 + 5. Interviewer / STAR: no repeated bullets, metrics kept.
+    assert rt.duplicate_bullets(text) == [], text
+    assert rt.metric_share(text) >= rt.metric_share(base) - 0.1, text
+    # 3. Written for this role: a summary, and not the base handed back.
+    assert "SUMMARY" in text.upper() and text != base

@@ -308,6 +308,9 @@ from src.automation.tools.resume_tailor import Tailor, accept, job_description  
 CV_TEXT = """Ada Lovelace
 ada@example.com | Taipei, Taiwan
 
+SUMMARY
+Backend engineer with 8+ years building Go and Python services.
+
 EXPERIENCE
 Senior Backend Engineer, Acme Cloud (2019-2024)
 - Built Go and Python services handling 20000 requests per second on PostgreSQL
@@ -325,6 +328,9 @@ Go, Python, Kubernetes, PostgreSQL, SQL, Docker"""
 
 CV_TAILORED = """Ada Lovelace
 ada@example.com | Taipei, Taiwan
+
+SUMMARY
+Backend engineer with 8+ years building Go, Python and PostgreSQL services.
 
 SKILLS
 Go, Python, PostgreSQL, Kubernetes, Docker, SQL

@@ -1,7 +1,8 @@
 tailor_resume_task:
   description: >
-    Tailor the candidate's résumé to this job. It will be pasted as plain text
-    into the application form's "Enter résumé manually" box.
+    Tailor the candidate's résumé to ONE job. It will be pasted as plain text
+    into the application form's "Enter résumé manually" box, then read by an
+    ATS keyword filter, a recruiter, and the interviewer.
 
     Job: {job_title} at {company}
 
@@ -10,32 +11,65 @@ tailor_resume_task:
     {job_description}
     ---
 
-    Original résumé (the base: keep its structure, roles and contact details):
+    Base résumé (keep its contact details, employers, titles and dates):
     ---
     {resume}
     ---
 
     Other versions of the SAME candidate's résumé, written for other roles.
-    You may pull a bullet, skill or summary phrase from here when it fits this
-    job better than one in the base — copied faithfully, numbers unchanged.
-    The base plus these versions are the ONLY sources of facts you may use:
+    The base plus these versions are the ONLY sources of facts: every skill,
+    tool, number, metric and achievement you write must appear in one of them.
+    You may take a bullet, skill or summary phrase from them when it fits this
+    job better than one in the base — copied faithfully, numbers unchanged:
     ---
     {supplement}
     ---
 
-    Requirements:
-    - Keep every employer, title, date, degree and contact detail exactly as
-      written in the base. Never add a skill, tool, number, metric or
-      achievement that neither the base nor the other versions state — not
-      even one the job asks for. Don't add roles from the other versions.
-    - Put the experience and skills most relevant to this job first; reword
-      bullets to use the job's terminology only where the original supports it.
-    - Shorten or drop bullets unrelated to the job, but keep every role.
-    - In every bullet you keep, keep its numbers exactly ("$5K+/month",
-      "20+ microservices", "1TB/day"). Never swap a metric for a vague phrase
-      such as "significant", "multiple" or "high-volume".
-    - Plain text only: no Markdown (#, **, tables), no code fences. Use
-      UPPERCASE section headings and "- " bullets.
+    ATS keywords from this job that the sources DO support — use every one,
+    spelled exactly as written here, in SKILLS and in the bullets whose work
+    really involves it (never as a bare list of words tacked on):
+    {keywords}
+
+    What the job asks for that NO source states — never write these, not even
+    as "familiar with", "exposure to" or in the summary:
+    {avoid}
+
+    Write it as three reviewers would want it:
+
+    1. ATS / HR screen: line 1 the name; line 2 the headline in exactly this
+       shape: "<role family> (<focus> / <focus>) | <phone>" — a role family the
+       sources support (e.g. "Software Engineer", "AI Engineer") and this job's
+       two main focus areas, nothing else; never a seniority the sources don't
+       state (no "Staff", "Principal" or "Lead" copied from the job title).
+       Then the contact line as in the base. A
+       2–3 line SUMMARY written for this job: the years of experience exactly
+       as the sources state them (never worked out from the dates — leave
+       years out if no source states them) and the two or three strengths
+       this job asks for that the sources prove. SKILLS
+       grouped by area, this job's keywords first; it lists tools,
+       languages and technologies only — never phrases like "best practices"
+       or "track record".
+    2. Interviewer: every line must survive "tell me more". Per role, lead with
+       the 3–5 bullets most relevant to this job; merge bullets that describe
+       the same work (keep the one with the metric); drop vague or unrelated
+       ones. Never claim seniority, scope, leadership or ownership the sources
+       don't state.
+    3. STAR, one line per bullet: strong action verb + what was built or
+       changed, with the tech + the scale or context + the measurable result,
+       e.g. "Migrated 20+ services to Kubernetes with Terraform, cutting deploy
+       time by 40%". Every number comes from the sources unchanged and stays
+       with the work it measures there. If the base bullet has no metric but
+       another version states one for the same work, use it; never invent,
+       estimate, round or move one, and never swap a metric for
+       "significant", "multiple" or "high-volume".
+
+    Hard rules:
+    - Keep every role (employer, title, dates) exactly as written in the base;
+      roles with no bullets there stay one line. Don't add roles from the
+      other versions.
+    - Don't mention the hiring company.
+    - Plain text only: no Markdown (#, **, tables), no code fences. UPPERCASE
+      section headings and "- " bullets.
     - Output only the résumé — no preface, notes or explanation.
 
     {feedback}

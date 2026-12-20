@@ -13,12 +13,9 @@ from src.automation.progress import append_log
 from src.automation.tools.greenhouse_apply_tool import run_greenhouse_apply
 from src.automation.tools.resume_tailor import (
     Tailor,
-    accept,
-    dropped_numbers,
-    jd_focus,
     job_description,
-    retry_feedback,
     save_copy,
+    tailor_with_checks,
 )
 
 # A résumé PDF without a text layer (scanned), transcribed once per run.
@@ -191,40 +188,26 @@ def build_llm_callbacks(state) -> tuple:
                 jd = job_description(job_data)
                 if not jd:
                     return ""
-                def attempt(feedback: str) -> tuple[str, str]:
+
+                def ask(plan, feedback: str) -> str:
                     result = ResumeTailorCrew(llm=llm).crew().kickoff(inputs={
                         "job_title": title, "company": job_data.get("company_name") or "",
                         "job_description": jd, "resume": resume_text,
-                        "supplement": supplement or "(none)", "feedback": feedback,
+                        "supplement": supplement or "(none)",
+                        "keywords": ", ".join(plan.supported) or "(none)",
+                        "avoid": ", ".join(plan.unsupported) or "(none)",
+                        "feedback": feedback,
                     })
                     _acc_usage(result)
-                    return accept(
-                        (result.raw if hasattr(result, "raw") else str(result)) or "",
-                        resume_text, identity, jd, facts=supplement)
+                    return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
-                try:
-                    text, why = attempt("")
-                    # One corrective retry: a rejection is nearly always a single
-                    # borrowed skill in an otherwise good rewrite. An LLM error
-                    # (raised) is not retried — it would most likely fail again.
-                    if why:
-                        append_log(state.run_id, f"Tailored résumé for '{title[:60]}' failed "
-                                                 f"the fact check ({why[:120]}); retrying once.")
-                        text, why = attempt(retry_feedback(why))
-                except Exception as exc:  # noqa: BLE001
-                    text, why = "", f"{type(exc).__name__}: {exc}"
-                if why:
-                    append_log(state.run_id, f"Tailored résumé rejected for '{title[:60]}' "
-                                             f"({why[:120]}); uploading the file instead.")
-                else:
-                    dropped = dropped_numbers(text, resume_text)
+                text = tailor_with_checks(ask, resume_text, jd, supplement, identity,
+                                          log=lambda m: append_log(state.run_id, m),
+                                          title=title)
+                if text:
                     copy = save_copy(text, job_data)
-                    append_log(state.run_id, (
-                        f"Résumé tailored to '{title[:60]}' ({len(text)} chars, pasted) — "
-                        f"JD terms in its top section: {jd_focus(resume_text, jd):.0%} → "
-                        f"{jd_focus(text, jd):.0%}"
-                        + (f"; numbers dropped: {', '.join(dropped[:8])}" if dropped else "")
-                        + (f"; copy: {copy}" if copy else "") + "."))
+                    if copy:
+                        append_log(state.run_id, f"  tailored copy: {copy}")
                 return text
 
             def read_pdf(path: str) -> str:
