@@ -101,6 +101,17 @@ def _has_word(text: str, word: str) -> bool:
     return re.search(rf"(?<![\w+#]){re.escape(word.lower())}(?![\w+#])", text.lower()) is not None
 
 
+def _stated(original: str, word: str) -> bool:
+    """``word`` — or its singular / plural — is in ``original``: a résumé
+    saying "LLM" or "API" states "LLMs" / "APIs" (the JD's wording)."""
+    forms = {word}
+    if word[-1] == "s" and len(word) > 3:
+        forms.add(word[:-1])
+    elif word[-1].isalpha():
+        forms.add(word + "s")
+    return any(_has_word(original, f) for f in forms)
+
+
 def _injected_terms(text: str, original: str, jd: str) -> list[str]:
     """Skill / tech names the rewrite took from the job description that the
     original résumé never states — the model claiming what the job asks for.
@@ -108,7 +119,7 @@ def _injected_terms(text: str, original: str, jd: str) -> list[str]:
     if not jd:
         return []
     return sorted({w for w in _TOKEN.findall(text)
-                   if _is_term(w) and _has_word(jd, w) and not _has_word(original, w)})
+                   if _is_term(w) and _has_word(jd, w) and not _stated(original, w)})
 
 
 def dropped_numbers(text: str, original: str) -> list[str]:
@@ -187,6 +198,17 @@ def accept(tailored: str, original: str, identity: dict | None = None,
         return "", "skills from the job description the original never states: " + \
             ", ".join(borrowed[:5])
     return text, ""
+
+
+def retry_feedback(why: str) -> str:
+    """The note for the one corrective retry after ``accept()`` rejected a
+    rewrite: what the fact check found, so the model fixes exactly that. Most
+    rejections are a single borrowed term — the rest of the rewrite was fine."""
+    return ("IMPORTANT: your previous version was rejected by an automated fact "
+            f"check: {why}. Write it again and fix exactly that — every skill, "
+            "number, date, name and e-mail must appear in the base résumé or the "
+            "other versions above; if the job asks for something the candidate "
+            "doesn't state, leave it out.")
 
 
 _WORD = re.compile(r"[a-z][a-z0-9+#.-]{2,}")

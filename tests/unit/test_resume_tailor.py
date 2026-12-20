@@ -644,3 +644,101 @@ def test_save_copy_never_raises(monkeypatch, tmp_path):
     blocker.write_text("x")
     monkeypatch.setenv("TAILORED_RESUME_DIR", str(blocker / "sub"))
     assert rt.save_copy("CV", {}) == ""
+
+
+# ── plural / singular: the JD's wording of a term the résumé states ──────────
+
+@pytest.mark.parametrize("stated, jd_word", [("LLM", "LLMs"), ("API", "APIs"),
+                                             ("gRPC", "gRPC")])
+def test_accept_folds_the_plural_of_a_stated_term(stated, jd_word):
+    original = RESUME.replace("PostgreSQL", f"PostgreSQL, {stated}")
+    rewrite = TAILORED.replace("PostgreSQL", f"PostgreSQL, {jd_word}")
+    jd = f"Build with {jd_word} and Go."
+    assert rt.accept(rewrite, original, _IDENTITY, jd)[1] == ""
+
+
+def test_plural_folding_never_legitimises_a_different_term():
+    original = RESUME.replace("PostgreSQL", "PostgreSQL, LLM")
+    rewrite = TAILORED.replace("PostgreSQL", "PostgreSQL, LLMs, MLOps")
+    text, why = rt.accept(rewrite, original, _IDENTITY, "LLMs and MLOps experience")
+    assert text == "" and "MLOps" in why and "LLMs" not in why
+
+
+# ── regressions from real runs (Dec 2026 logs, greenhouse/ats_apply) ────────
+# A backend résumé shaped like the one the guard checks in production: these
+# are the borrowed terms the model actually slipped in, every one rejected.
+
+BACKEND = """Jamie Chen
+jamie@example.com | Taipei, Taiwan
+
+EXPERIENCE
+Senior Backend Engineer, Shopline (2021-2025)
+- Built Python and Java microservices on AWS serving 3M users
+- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake
+- Node.js BFF for the checkout page
+
+Backend Engineer, Gogoro (2018-2021)
+- Scala/Spark ETL and Airflow scheduling, cut job time by 40%
+
+SKILLS
+Python, Java, Scala, Kafka, Spark, Airflow, AWS, Docker, Kubernetes, MySQL"""
+
+BACKEND_TAILORED = """Jamie Chen
+jamie@example.com | Taipei, Taiwan
+
+SKILLS
+Python, Java, AWS, Kafka, Kubernetes, Docker, MySQL, Spark, Airflow, Scala
+
+EXPERIENCE
+Senior Backend Engineer, Shopline (2021-2025)
+- Built Python and Java microservices on AWS serving 3M users
+- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake
+
+Backend Engineer, Gogoro (2018-2021)
+- Scala/Spark ETL and Airflow scheduling, cut job time by 40%"""
+
+_BACKEND_ID = {"first_name": "Jamie", "last_name": "Chen", "email": "jamie@example.com"}
+
+
+def test_real_shape_rewrite_is_accepted():
+    jd = "Senior Backend Engineer: Python, Java, AWS, Kafka, Kubernetes."
+    text, why = rt.accept(BACKEND_TAILORED, BACKEND, _BACKEND_ID, jd)
+    assert why == "" and text.startswith("Jamie Chen")
+
+
+@pytest.mark.parametrize("jd, bullet, borrowed", [
+    # 'Senior Software Engineer, Front-End' — "Node.js" is not JavaScript.
+    ("React and JavaScript front-end work", "- JavaScript front-end for checkout", ["JavaScript"]),
+    ("AWS AppConfig and CloudWatch", "- Monitored services with CloudWatch and AppConfig",
+     ["AppConfig", "CloudWatch"]),
+    ("RabbitMQ and NoSQL stores", "- Messaging over RabbitMQ into NoSQL stores",
+     ["NoSQL", "RabbitMQ"]),
+    ("ML in PyTorch or TensorFlow, C++", "- Served PyTorch and TensorFlow models from C++",
+     ["C++", "PyTorch", "TensorFlow"]),
+    ("Evals with AutoEvals / OpenEvals", "- Evaluated LLM output with AutoEvals and OpenEvals",
+     ["AutoEvals", "OpenEvals"]),
+])
+def test_real_borrowed_skills_are_rejected(jd, bullet, borrowed):
+    text, why = rt.accept(BACKEND_TAILORED + "\n" + bullet, BACKEND, _BACKEND_ID, jd)
+    assert text == ""
+    assert why.startswith("skills from the job description")
+    assert all(term in why for term in borrowed)
+
+
+def test_a_term_from_another_resume_variant_is_allowed():
+    """With a résumé library, the other variants are the candidate's facts too."""
+    bullet = "- Built RAG services on LLMs with PyTorch"
+    jd = "LLMs, PyTorch, RAG"
+    assert rt.accept(BACKEND_TAILORED + "\n" + bullet, BACKEND, _BACKEND_ID, jd)[0] == ""
+    other = "AI ENGINEER VERSION\n- PyTorch and LLM fine-tuning"
+    assert rt.accept(BACKEND_TAILORED + "\n" + bullet, BACKEND, _BACKEND_ID, jd,
+                     facts=other)[1] == ""
+
+
+# ── the corrective-retry note ───────────────────────────────────────────────
+
+def test_retry_feedback_names_what_the_check_found():
+    why = rt.accept(BACKEND_TAILORED + "\n- PyTorch models", BACKEND, _BACKEND_ID,
+                    "PyTorch")[1]
+    note = rt.retry_feedback(why)
+    assert "PyTorch" in note and "rejected" in note and "leave it out" in note

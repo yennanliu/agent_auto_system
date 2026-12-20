@@ -299,3 +299,166 @@ def test_form_that_never_loads_fails_that_job_only(site, resume, tmp_path, monke
     assert out["skipped"][0]["status"] == "failed"
     assert "did not load" in out["skipped"][0]["reason"]
     assert site.submissions == []
+
+
+# ── tailor_resume: the tailored résumé reaches the employer's form ───────────
+
+from src.automation.tools.resume_tailor import Tailor, accept, job_description  # noqa: E402
+
+CV_TEXT = """Ada Lovelace
+ada@example.com | Taipei, Taiwan
+
+EXPERIENCE
+Senior Backend Engineer, Acme Cloud (2019-2024)
+- Built Go and Python services handling 20000 requests per second on PostgreSQL
+- Led the migration of 40 services to Kubernetes
+- Wrote the on-call runbooks and cut paging volume by 30%
+
+Data Analyst, Initech (2016-2019)
+- SQL reporting and dashboards for the finance team
+
+EDUCATION
+National Taiwan University, MSc Computer Science (2016)
+
+SKILLS
+Go, Python, Kubernetes, PostgreSQL, SQL, Docker"""
+
+CV_TAILORED = """Ada Lovelace
+ada@example.com | Taipei, Taiwan
+
+SKILLS
+Go, Python, PostgreSQL, Kubernetes, Docker, SQL
+
+EXPERIENCE
+Senior Backend Engineer, Acme Cloud (2019-2024)
+- Built Go and Python backend services handling 20000 requests per second on PostgreSQL
+- Led the migration of 40 services to Kubernetes
+- Cut paging volume by 30% with on-call runbooks
+
+Data Analyst, Initech (2016-2019)
+- SQL reporting and dashboards
+
+EDUCATION
+National Taiwan University, MSc Computer Science (2016)"""
+
+
+@pytest.fixture
+def cv_txt(tmp_path):
+    p = tmp_path / "ada_cv.txt"
+    p.write_text(CV_TEXT, encoding="utf-8")
+    return str(p)
+
+
+class _StubTailor:
+    """A deterministic ``Tailor.rewrite`` recording which jobs asked."""
+    def __init__(self, answer: str):
+        self.answer, self.jobs = answer, []
+
+    def __call__(self, resume_text, job_data):
+        assert resume_text == CV_TEXT            # the résumé's text, read from the file
+        self.jobs.append(job_data)
+        return self.answer
+
+
+def test_tailored_resume_is_pasted_and_submitted(site, cv_txt, tmp_path):
+    stub = _StubTailor(CV_TAILORED)
+    out = _run(site, cv_txt, tmp_path, _Recorder(), dry_run=False, max_applications=10,
+               resume_tailor=Tailor(rewrite=stub))
+    by_id = {e["job_id"]: e for e in out["applied"] + out["skipped"]}
+    assert by_id["1"]["status"] == "submitted" and by_id["1"]["resume_tailored"] is True
+
+    sent = {s["job_id"]: s for s in site.submissions}
+    assert sent["1"]["resume_text"] == CV_TAILORED   # the employer got the tailored text
+    assert sent["1"]["resume"] is None               # ... instead of the file
+    # Only jobs that reach the form cost a tailoring call: job 3 (unanswerable)
+    # and job 4 (filtered) never ask.
+    assert len(stub.jobs) == 2
+
+
+def test_rejected_tailoring_submits_the_file(site, cv_txt, tmp_path):
+    out = _run(site, cv_txt, tmp_path, _Recorder(), dry_run=False,
+               boards="https://job-boards.greenhouse.io/acme/jobs/1",
+               resume_tailor=Tailor(rewrite=_StubTailor("")))
+    assert out["applied"][0]["status"] == "submitted"
+    assert out["applied"][0]["resume_tailored"] is False
+    s = site.submissions[0]
+    assert s["resume"] == "ada_cv.txt" and s["resume_text"] is None
+
+
+def test_tailor_crash_still_submits_the_file(site, cv_txt, tmp_path):
+    def boom(_text, _job):
+        raise RuntimeError("provider 500")
+    out = _run(site, cv_txt, tmp_path, _Recorder(), dry_run=False,
+               boards="https://job-boards.greenhouse.io/acme/jobs/1",
+               resume_tailor=Tailor(rewrite=boom))
+    assert out["applied"][0]["status"] == "submitted"
+    assert site.submissions[0]["resume"] == "ada_cv.txt"
+
+
+def test_dry_run_tailors_but_never_submits(site, cv_txt, tmp_path):
+    stub = _StubTailor(CV_TAILORED)
+    out = _run(site, cv_txt, tmp_path, _Recorder(), dry_run=True,
+               boards="https://job-boards.greenhouse.io/acme/jobs/1",
+               resume_tailor=Tailor(rewrite=stub))
+    assert out["applied"][0]["status"] == "prepared"
+    assert out["applied"][0]["resume_tailored"] is True
+    assert site.submissions == []
+
+
+# ── live: the run's real LLM, the real prompt + guard, the real form ─────────
+
+_LIVE_JD = ("<p><strong>Platform Engineer</strong></p><ul><li>Run our Kubernetes "
+            "clusters</li><li>Build Go services on PostgreSQL</li><li>Python scripting "
+            "is a plus</li><li>Experience with Terraform and MLOps is nice to have</li></ul>")
+
+
+class _ApiWithJD(_Api):
+    """The real ?questions=true response also carries the posting itself."""
+    def get(self, url, params=None):
+        r = super().get(url, params)
+        if (params or {}).get("questions") == "true" and r.status_code == 200:
+            return _Resp({**r._data, "title": "Platform Engineer", "company_name": "Acme",
+                          "content": _LIVE_JD.replace("<", "&lt;").replace(">", "&gt;")})
+        return r
+
+
+@pytest.mark.parametrize("provider, model", [("gemini", "gemini/gemini-2.5-flash"),
+                                             ("openai", "gpt-4o-mini")])
+def test_live_llm_tailored_resume_is_submitted(site, cv_txt, tmp_path, monkeypatch,
+                                               provider, model):
+    """Opt-in, costs 1–2 small LLM calls; skipped without the provider's key:
+    ``uv run pytest tests/e2e/test_greenhouse_apply_browser.py -k live``"""
+    from src.automation.flows import greenhouse_apply_flow as flow
+    from src.automation.harness.provider import resolve
+    try:
+        resolve(provider, model, temperature=0.2)
+    except Exception as exc:  # noqa: BLE001 — no key / package for this provider
+        pytest.skip(f"{provider} unavailable: {exc}")
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path / "copies"))
+    logs: list[str] = []
+    monkeypatch.setattr(flow, "append_log", lambda _rid, m: logs.append(m))
+    state = flow.GreenhouseApplyState(boards="acme", tailor_resume=True, run_id=1,
+                                      llm_provider=provider, llm_model=model,
+                                      first_name="Ada", last_name="Lovelace",
+                                      email="ada@example.com")
+    _rel, _ans, tailor, _usage = flow.build_llm_callbacks(state)
+
+    out = gh.run_greenhouse_apply(
+        **{**_PROFILE, "boards": "https://job-boards.greenhouse.io/acme/jobs/1"},
+        resume_path=cv_txt, client=_ApiWithJD(), ledger_path=str(tmp_path / "ledger.json"),
+        answer_fn=_Recorder().answer, resume_tailor=tailor, dry_run=False, log=lambda _m: None)
+
+    assert out["applied"][0]["status"] == "submitted", out
+    sent = site.submissions[0]
+    assert out["applied"][0]["resume_tailored"] is True, "\n".join(logs)
+    pasted = sent["resume_text"]
+    # What the employer received passes the guard on its own, is really
+    # rewritten, and never claims the JD's Terraform / MLOps.
+    jd = job_description({"content": _LIVE_JD})
+    identity = {"first_name": "Ada", "last_name": "Lovelace", "email": "ada@example.com"}
+    assert accept(pasted, CV_TEXT, identity, jd)[1] == ""
+    assert pasted != CV_TEXT
+    assert "terraform" not in pasted.lower() and "mlops" not in pasted.lower()
+    # ... and an audit copy of exactly that text was kept.
+    copies = list((tmp_path / "copies").glob("*.txt"))
+    assert len(copies) == 1 and copies[0].read_text(encoding="utf-8") == pasted
