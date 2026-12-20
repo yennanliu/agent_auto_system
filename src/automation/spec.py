@@ -771,9 +771,11 @@ register(AutomationSpec(
                           "We need…\n---\nNext post title\n…",
               help="Paste up to 25 posts, separated by a line of three dashes (---). The first line of "
                    "each post is its title; a link anywhere in it is kept with the draft."),
-        Field("candidate_background", "textarea", "Your Background", required=True,
+        Field("candidate_background", "textarea", "Your Background",
+              placeholder="Leave empty to use data/candidate_background.txt",
               help="Skills, experience and links the proposals may use — the only facts about you the "
-                   "LLM is allowed to state. Posts your background doesn't fit are declined, not drafted."),
+                   "LLM is allowed to state. Posts your background doesn't fit are declined, not drafted. "
+                   "Empty = the saved data/candidate_background.txt on the server (git-ignored)."),
         Field("language", "select", "Proposal Language", default="English",
               options=(("English", "English"), ("Japanese", "日本語"), ("Korean", "한국어"),
                        ("Traditional Chinese", "繁體中文"))),

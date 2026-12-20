@@ -89,7 +89,8 @@ def test_flow_caps_drafts(flow_env):
     assert [s["reason"] for s in out["skipped"]] == ["max_drafts (1) reached"] * 2
 
 
-def test_flow_requires_posts_and_background(mocker):
+def test_flow_requires_posts_and_background(mocker, tmp_path, monkeypatch):
+    monkeypatch.setenv("CANDIDATE_BACKGROUND_FILE", str(tmp_path / "none.txt"))
     mocker.patch.object(pdf, "append_log")
     with pytest.raises(ValueError, match="candidate_background"):
         pdf.ProposalDraftsFlow().kickoff(inputs={"jobs_text": "A"})
@@ -109,3 +110,28 @@ def test_spec_is_side_effect_free():
     assert ok
     ok, why = s.validate({"drafted": [], "posts_found": 0})
     assert not ok and why == "no job posts parsed"
+
+
+def test_empty_background_falls_back_to_saved_file(flow_env, tmp_path, monkeypatch):
+    f = tmp_path / "bg.txt"
+    f.write_text("  Saved backend background  \n", encoding="utf-8")
+    monkeypatch.setenv("CANDIDATE_BACKGROUND_FILE", str(f))
+    out = json.loads(pdf.ProposalDraftsFlow().kickoff(inputs={"jobs_text": "AI backend MVP"}))
+    assert out["drafted_count"] == 1
+    drafts = [i for name, i in flow_env if name == "FreelancerProposalCrew"]
+    assert drafts[0]["candidate_background"] == "Saved backend background"
+
+
+def test_explicit_background_wins_over_saved_file(flow_env, tmp_path, monkeypatch):
+    f = tmp_path / "bg.txt"
+    f.write_text("Saved", encoding="utf-8")
+    monkeypatch.setenv("CANDIDATE_BACKGROUND_FILE", str(f))
+    pdf.ProposalDraftsFlow().kickoff(inputs={"jobs_text": "A", "candidate_background": "Typed"})
+    assert [i["candidate_background"] for n, i in flow_env if n == "FreelancerProposalCrew"] == ["Typed"]
+
+
+def test_no_background_and_no_file_is_an_error(mocker, tmp_path, monkeypatch):
+    mocker.patch.object(pdf, "append_log")
+    monkeypatch.setenv("CANDIDATE_BACKGROUND_FILE", str(tmp_path / "missing.txt"))
+    with pytest.raises(ValueError, match="candidate_background"):
+        pdf.ProposalDraftsFlow().kickoff(inputs={"jobs_text": "A"})
