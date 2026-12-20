@@ -105,7 +105,7 @@ def _stated(original: str, word: str) -> bool:
     """``word`` — or its singular / plural — is in ``original``: a résumé
     saying "LLM" or "API" states "LLMs" / "APIs" (the JD's wording)."""
     forms = {word}
-    if word[-1] == "s" and len(word) > 3:
+    if word[-1] == "s" and len(word) > 2:      # VMs → VM
         forms.add(word[:-1])
     elif word[-1].isalpha():
         forms.add(word + "s")
@@ -334,16 +334,27 @@ def save_copy(text: str, job_data: dict) -> str:
     """Keep the tailored résumé on disk (``TAILORED_RESUME_DIR``, default
     data/tailored_resumes — git-ignored) so you can read exactly what was sent
     under your name; the run result doesn't carry it. Returns the path, "" on
-    any failure (never raises)."""
+    any failure (never raises).
+
+    Never overwrites: a second copy for the same job (a re-run, or two runs
+    racing on one job) is ``<company>_<id>_2.txt`` and so on — created
+    exclusively, so one run can't replace the copy of what another sent.
+    The run result's ``answers`` stay the record of what each run submitted."""
     try:
         folder = os.getenv("TAILORED_RESUME_DIR", DEFAULT_COPY_DIR)
         company = re.sub(r"[^a-z0-9]+", "-", (job_data.get("company_name") or "job").lower()).strip("-")
         job_id = re.sub(r"[^A-Za-z0-9_-]+", "-", str(job_data.get("id") or "")).strip("-")
-        path = os.path.join(folder, f"{company or 'job'}_{job_id or 'unknown'}.txt")
+        stem = os.path.join(folder, f"{company or 'job'}_{job_id or 'unknown'}")
         os.makedirs(folder, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        return path
+        for n in range(1, 1000):
+            path = f"{stem}.txt" if n == 1 else f"{stem}_{n}.txt"
+            try:
+                with open(path, "x", encoding="utf-8") as fh:
+                    fh.write(text)
+                return path
+            except FileExistsError:
+                continue
+        return ""
     except Exception:  # noqa: BLE001 — an audit copy must never cost the application
         return ""
 

@@ -639,6 +639,25 @@ def test_save_copy_keeps_odd_ids_inside_the_folder(tmp_path, monkeypatch):
     assert os.path.dirname(path) == str(out) and path.endswith("x_etc-passwd.txt")
 
 
+def test_save_copy_never_overwrites_another_runs_copy(tmp_path, monkeypatch):
+    """Two runs tailoring the same job: each copy survives (CodeRabbit, #179)."""
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path))
+    job = {"company_name": "Acme", "id": 7}
+    first, second = rt.save_copy("sent by run A", job), rt.save_copy("draft of run B", job)
+    assert first.endswith("acme_7.txt") and second.endswith("acme_7_2.txt")
+    assert open(first).read() == "sent by run A" and open(second).read() == "draft of run B"
+
+
+def test_save_copy_is_safe_under_concurrent_writers(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path))
+    with ThreadPoolExecutor(8) as ex:
+        paths = list(ex.map(lambda i: rt.save_copy(f"copy {i}", {"company_name": "A",
+                                                                "id": 1}), range(16)))
+    assert len(set(paths)) == 16
+    assert sorted(open(p).read() for p in paths) == sorted(f"copy {i}" for i in range(16))
+
+
 def test_save_copy_never_raises(monkeypatch, tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")
@@ -648,7 +667,7 @@ def test_save_copy_never_raises(monkeypatch, tmp_path):
 
 # ── plural / singular: the JD's wording of a term the résumé states ──────────
 
-@pytest.mark.parametrize("stated, jd_word", [("LLM", "LLMs"), ("API", "APIs"),
+@pytest.mark.parametrize("stated, jd_word", [("LLM", "LLMs"), ("API", "APIs"), ("VM", "VMs"),
                                              ("gRPC", "gRPC")])
 def test_accept_folds_the_plural_of_a_stated_term(stated, jd_word):
     original = RESUME.replace("PostgreSQL", f"PostgreSQL, {stated}")
