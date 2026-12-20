@@ -355,45 +355,76 @@ POST https://<tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs
 Off by default. Where a form lets the candidate paste the résumé as plain text —
 today Greenhouse's **Enter manually** beside the upload (`resume_text`), in both
 `greenhouse_apply` and `ats_apply` — the LLM (`ResumeTailorCrew`) rewrites the
-résumé toward that job's description and the filler pastes it instead of
-uploading the file. Lever / Ashby / Workable / Workday / … only take a file, so
-they keep uploading it.
+résumé for that one job and the filler pastes it instead of uploading the
+file. Lever / Ashby / Workable / Workday / … only take a file, so they keep
+uploading it (the picked library variant, see below).
 
-- **Source text**: read once per run from `resume_path` (`.pdf` via pypdf, `.txt`, `.md`).
-  A PDF with no text layer (scanned) is transcribed once per run by the run's LLM
-  (`Tailor.read_pdf`, via `crewai[file-processing]`) — Gemini and Claude receive
-  the PDF; crewai's OpenAI client drops attachments silently, so the transcript
-  is kept only if it names the candidate (e-mail, or first + last name).
-- **Only for jobs we apply to**: the call happens after planning found no
-  unanswered required question, so skipped jobs cost no LLM call.
-- **Guard** (`resume_tailor.accept`) — did the LLM really produce a tailored
-  version of *this* résumé? Rejected when it is empty or under 40 % of the
-  original's length; came back unchanged (≥ 97 % of non-blank lines identical);
-  dropped the candidate's e-mail / name the original states; dropped any year
-  the original states (a dropped role); or states a number the original doesn't
-  (digit separators ignored: `20,000` = `20000`); or names a skill / tech term
-  (`PyTorch`, `C++`, `MLOps`) the job description asks for but the résumé never
-  states — a plural counts as stated (`LLMs` for a résumé's `LLM`). Each
-  accepted rewrite logs `jd_focus` — the share of JD terms in the résumé's top
-  section, before → after.
-- **One corrective retry**: a rejected rewrite is asked for once more, with the
-  guard's reason in the prompt (`resume_tailor.retry_feedback`) — nearly every
-  rejection is one borrowed term in an otherwise good rewrite (front-end JDs
-  tempt the model to claim JavaScript / TypeScript). An LLM error is not retried.
-- **Tests**: unit `tests/unit/test_resume_tailor.py` (guard, incl. the borrowed
-  terms seen in real runs); integration `tests/integration/test_resume_tailor_integration.py`
-  (flow → crew → guard → retry, prompt placeholders vs. flow inputs); browser e2e
-  `tests/e2e/test_greenhouse_apply_browser.py` (the tailored text reaches a
-  submitted form; every fallback submits the file). Live checks (real LLM; skipped
-  without a key, Gemini 2.5 Flash and gpt-4o-mini):
-  `pytest tests/integration/test_resume_tailor_integration.py -m e2e` and
-  `pytest tests/e2e/test_greenhouse_apply_browser.py -k live`.
+**What the rewrite is for** — the three readers of a résumé, in one LLM call:
+
+1. **ATS / HR screen** — a deterministic **keyword plan** (`resume_tailor.keyword_plan`)
+   runs first: the JD's skill terms, product names, acronyms and two-word
+   phrases, split into *supported* (the candidate's skill vocabulary states
+   them: SKILLS sections, tech terms / names in bullets — never a degree or
+   summary prose) and *unsupported*. The prompt must use every supported one
+   in the JD's spelling, in SKILLS and in the bullets whose work involves it,
+   and never write an unsupported one. Headline `"<role family> (<focus> /
+   <focus>)"` — never a seniority (Staff / Principal) copied from the job title;
+   a SUMMARY written for the job; SKILLS lists tools only.
+2. **Interviewer** — every line must survive "tell me more": per role the 3–5
+   most relevant bullets first, duplicate bullets merged (the templates repeat
+   several), vague or unrelated ones dropped.
+3. **STAR + numbers** — one line per bullet: action + what / tech + scale +
+   measurable result. Numbers only from the sources, staying with the work they
+   measure; a bullet without a metric may take the one another variant states
+   for the same work. Years of experience only as stated, never worked out
+   from the dates.
+
+- **Sources of facts** = the picked variant + the other variants of the résumé
+  library (`resume_path` folder). Nothing else — not the JD, not the
+  `tailored/` hand-made copies.
+- **Fact check** (`resume_tailor.accept`, hard — a failure never ships):
+  empty or under 40 % of the original's length; came back unchanged; dropped
+  the candidate's e-mail / name; dropped any year (a role); a number no source
+  states (digit separators ignored); a **number moved onto different work**
+  (`misattributed_metrics`: the bullet must share ≥ 25 % of its content words
+  with a source line stating that number — 0 of 467 real tailored résumés
+  flagged); a **term borrowed from the JD** that no source states — tech terms
+  (`PyTorch`, `C++`), names the JD writes mid-sentence or in a list (`Redis`,
+  `Go`), acronyms (`GCP`); a plural counts as stated (`VMs` ↔ `VM`), an
+  acronym's expansion too (`ML` ↔ `Machine Learning`); Title Case JD headings
+  and generic caps (US, IT, HR) never count.
+- **Quality review** (`resume_tailor.review`, soft): fewer than 80 % of the
+  supported keywords used, fewer bullets with a number than the original, or
+  duplicate bullets.
+- **One corrective retry**, spent on whichever problem the first answer has:
+  fact check failed → retry with the reason and the whole never-claim list
+  (a second failure uploads the file); safe but generic → retry with the
+  review's notes and keep the better of the two safe answers (`quality`).
+  An LLM error is not retried.
+- **Log** per job: ATS keywords covered, share of bullets with a number and
+  JD focus (base → tailored), and the requirements left unclaimed.
+- **Copies** of every accepted rewrite go to `data/tailored_resumes/`
+  (`TAILORED_RESUME_DIR`), never overwritten (`_2`, `_3` …).
 - **Fallback to the original behaviour — upload the file** — on every failure:
-  no readable résumé text (run warning; includes an LLM transcript that fails
-  the name check), no LLM, no job description, an LLM
-  error, a rejected rewrite, or a live form whose paste box can't be revealed.
+  no readable résumé text, no LLM, no job description, an LLM error, a rejected
+  rewrite, or a live form whose paste box can't be revealed.
   `applied[].resume_tailored` tells which jobs got the pasted version; the
   pasted text is in that entry's `answers`.
+- **Evaluate on your own résumé** (read-only; fetches public Greenhouse JDs,
+  never applies): `uv run python scripts/resume_tailor_eval.py --resume
+  ~/Desktop/job_cv_new --first … --last … --email … --jobs deliveroo/8243077,…`
+  — prints keywords / metrics / duplicates base → tailored per job.
+- **Tests**: unit `tests/unit/test_resume_tailor.py` (guard incl. the borrowed
+  terms and stuffed keywords seen in real runs, keyword plan, review, the
+  retry orchestration with a fake LLM); integration
+  `tests/integration/test_resume_tailor_integration.py` (flow → crew → guard →
+  retry; tasks.yaml placeholders == flow inputs, interpolated by the real
+  Crew); browser e2e `tests/e2e/test_greenhouse_apply_browser.py` (the tailored
+  text reaches a submitted form; every fallback submits the file). Live (real
+  LLM, skipped without a key; Gemini 2.5 Flash + gpt-4o-mini) on a three-variant
+  fixture library (`tests/fixtures/resume_library/`), asserting all of the
+  above: `pytest tests/integration/test_resume_tailor_integration.py -m e2e`
+  and `pytest tests/e2e/test_greenhouse_apply_browser.py -k live`.
 
 ## Résumé library (role variants)
 
