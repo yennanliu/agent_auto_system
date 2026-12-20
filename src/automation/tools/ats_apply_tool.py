@@ -200,9 +200,19 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                        submit_selectors: list[str], success_texts: tuple[str, ...],
                        success_path_segments: tuple[str, ...] = (),
                        verify_texts: tuple[str, ...] = (),
-                       error_selector: str = "", log: Callable = noop) -> dict:
+                       error_selector: str = "", log: Callable = noop,
+                       before_click: Callable[[], None] | None = None,
+                       fired: Callable[[], bool] | None = None,
+                       reclicks: int = 2) -> dict:
     """Click Submit (unless dry-run) and wait for proof. Success is ONLY the
-    platform's confirmation — a Submit click alone is never trusted."""
+    platform's confirmation — a Submit click alone is never trusted.
+
+    ``before_click`` runs right before the click (e.g. wait for the form's
+    autosave to finish). ``fired`` says whether the click actually sent the
+    application: when it is still False a few seconds after the click, the
+    page ignored the click (a form still saving), so Submit is clicked again,
+    at most ``reclicks`` times. A re-click only ever happens while ``fired`` is
+    False, so it can never send an application twice."""
     jid = job_ref(job)
     submit = first_visible(page, submit_selectors)
     if submit is None:
@@ -212,9 +222,21 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
         entry.update(status="prepared", submitted=False, reason="dry_run")
         log(f"✓ {jid}: application prepared (dry-run, NOT sent)")
         return entry
+    if before_click is not None:
+        before_click()
     submit.click(timeout=8000)
-    for _ in range(40):
+    clicks = 1
+    for tick_no in range(1, 41):
         page.wait_for_timeout(500)
+        if fired is not None and not fired() and clicks <= reclicks and tick_no == clicks * 8:
+            # 4 s after the last click and nothing was sent: the click was ignored.
+            again = first_visible(page, submit_selectors)
+            if again is not None:
+                log(f"↻ {jid}: Submit click was not sent — clicking again ({clicks + 1})")
+                if before_click is not None:
+                    before_click()
+                again.click(timeout=8000)
+                clicks += 1
         url = page.url or ""
         if url_path_has(url, success_path_segments) or visible_text(page, success_texts):
             entry.update(status="submitted", submitted=True,
@@ -235,6 +257,14 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                      .map(e => e.innerText.trim().slice(0, 120)).slice(0, 3)""", error_selector)
         except Exception:  # noqa: BLE001
             errors = []
+    if fired is not None and not fired():
+        # Provably never sent: a plain failure, so a later run may try again
+        # (an "unconfirmed" entry would block the resend for good).
+        entry.update(status="failed", submitted=False,
+                     reason=("form rejected: " + " | ".join(errors)) if errors
+                     else f"Submit clicked {clicks}x but the application was never sent")
+        log(f"✗ {jid}: the form never sent the application — not counted, safe to retry")
+        return entry
     entry.update(status="unconfirmed", submitted=False,
                  reason=("form rejected: " + " | ".join(errors)) if errors
                  else "clicked Submit but no confirmation")

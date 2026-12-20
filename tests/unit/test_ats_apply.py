@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools.ats_ashby import AshbyAdapter
+from src.automation.tools.ats_ashby import AshbyAdapter, SubmitWatch
 from src.automation.tools.ats_common import (
     build_profile,
     rule_answer,
@@ -285,6 +285,172 @@ def test_ashby_date_from_explicit_extra_answer():
 def test_ashby_unknown_required_type_is_unanswered():
     form = [{"path": "s1", "label": "Rate yourself", "type": "Score", "required": True, "options": []}]
     assert AshbyAdapter().plan(form, {}, PROFILE, None) == ([], ["Rate yourself"])
+
+
+def _survey_posting(*entries):
+    return {"data": {"jobPosting": {
+        "id": "j", "title": "FDE", "locationName": "Paris",
+        "applicationForm": {"sections": [{"fieldEntries": [
+            {"field": {"path": "_systemfield_name", "title": "Full Name", "type": "String"},
+             "isRequired": True}]}]},
+        "surveyForms": [{"sections": [{"fieldEntries": list(entries)}]}],
+    }}}
+
+
+_CONSENT = {"field": {"path": "_systemfield_data_consent_ack", "title": "Data Consent",
+                      "type": "ValueSelect",
+                      "selectableValues": [{"label": "I agree"}, {"label": "No, I do not agree"}]},
+            "isRequired": True}
+_EEO = {"field": {"path": "g1", "title": "What is your gender identity?", "type": "ValueSelect",
+                  "selectableValues": [{"label": "Man"}, {"label": "Woman"}]},
+        "isRequired": False}
+
+
+def test_ashby_required_survey_fields_join_the_form():
+    """Dust (Dec 2026): a required "Data Consent" survey rejected every submit
+    ("Missing entry for required field: Data Consent"); optional EEO surveys
+    stay blank."""
+    client = _Client({"non-user-graphql": _survey_posting(_CONSENT, _EEO)})
+    form = AshbyAdapter().load_form(client, {"token": "dust", "job_id": "j"})
+    assert [f["path"] for f in form] == ["_systemfield_name", "_systemfield_data_consent_ack"]
+    assert "surveyForms" in client.calls[0][2]["json"]["query"]
+
+
+def test_ashby_data_consent_agrees_unless_told_otherwise():
+    form = [{"path": "_systemfield_data_consent_ack", "label": "Data Consent", "type": "ValueSelect",
+             "required": True, "options": ["I agree", "No, I do not agree"]}]
+    answers, unanswered = AshbyAdapter().plan(form, {}, PROFILE, None)
+    assert unanswered == [] and answers[0]["value"] == "I agree"
+    prof = {**PROFILE, "extra_answers": [("data consent", "No, I do not agree")]}
+    assert AshbyAdapter().plan(form, {}, prof, None)[0][0]["value"] == "No, I do not agree"
+
+
+class _Req:
+    def __init__(self, op, method="POST"):
+        self.url = f"https://jobs.ashbyhq.com/api/non-user-graphql?op={op}"
+        self.method = method
+
+
+class _WatchPage:
+    def __init__(self):
+        self.handlers, self.waited = {}, 0
+
+    def on(self, event, fn):
+        self.handlers[event] = fn
+
+    def remove_listener(self, event, fn):
+        self.handlers.pop(event, None)
+
+    def wait_for_timeout(self, ms):
+        self.waited += ms
+
+
+@pytest.mark.parametrize("op", ["ApiSubmitSingleApplicationFormAction", "ApiSubmitMultipleFormsAction"])
+def test_ashby_submit_watch_sees_both_submit_mutations(op):
+    page = _WatchPage()
+    watch = SubmitWatch(page)
+    page.handlers["request"](_Req("ApiSetFormValue"))
+    assert not watch.fired()
+    page.handlers["request"](_Req(op))
+    assert watch.fired()
+    watch.close()
+    assert page.handlers == {}
+
+
+def test_ashby_submit_watch_settles_pending_autosaves():
+    page = _WatchPage()
+    watch = SubmitWatch(page)
+    page.handlers["request"](_Req("ApiSetFormValue"))
+    page.handlers["requestfinished"](_Req("ApiSetFormValue"))
+    assert watch.pending == 0
+    watch.settle()
+    assert page.waited == 1000          # nothing in flight → only the quiet period
+
+
+# ── submit_and_confirm: re-click an ignored Submit, never a sent one ─────────
+
+class _Btn:
+    def __init__(self, page):
+        self.page = page
+
+    def click(self, timeout=0):
+        self.page.clicks += 1
+        self.page.on_click(self.page.clicks)
+
+
+class _SubmitPage:
+    """Submit button page. ``on_click(n)`` decides what the n-th click does."""
+    def __init__(self, on_click):
+        self.clicks, self.on_click, self.url, self.success = 0, on_click, "https://x/apply", False
+
+    def locator(self, sel):
+        page = self
+
+        class _L:
+            first = None
+
+            def count(self):
+                return 1
+
+            def is_visible(self):
+                return True
+
+            def click(self, timeout=0):
+                _Btn(page).click()
+        loc = _L()
+        loc.first = loc
+        return loc
+
+    def get_by_text(self, txt, exact=False):
+        page = self
+
+        class _T:
+            @property
+            def first(self):
+                return self
+
+            def is_visible(self):
+                return page.success and txt == "Thank you"
+        return _T()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, *a):
+        return []
+
+
+def _submit(page, fired):
+    from src.automation.tools.ats_apply_tool import submit_and_confirm
+    return submit_and_confirm(page, {"platform": "x", "token": "t", "job_id": "1"}, {}, dry_run=False, label="X",
+                              submit_selectors=["button"], success_texts=("Thank you",),
+                              fired=fired)
+
+
+def test_ignored_submit_click_is_retried():
+    sent = []
+
+    def on_click(n):
+        if n == 2:                       # the first click was swallowed
+            sent.append(n)
+            page.success = True
+    page = _SubmitPage(on_click)
+    entry = _submit(page, lambda: bool(sent))
+    assert entry["status"] == "submitted" and page.clicks == 2
+
+
+def test_submit_that_never_fires_is_a_retryable_failure():
+    page = _SubmitPage(lambda n: None)
+    entry = _submit(page, lambda: False)
+    assert entry["status"] == "failed" and "never sent" in entry["reason"]
+    assert page.clicks == 3              # 1 + 2 re-clicks, then give up
+
+
+def test_submit_that_fired_is_never_clicked_again():
+    page = _SubmitPage(lambda n: None)   # sent, but no confirmation page
+    entry = _submit(page, lambda: page.clicks >= 1)
+    assert page.clicks == 1
+    assert entry["status"] == "unconfirmed"   # may have been sent → blocks a resend
 
 
 # ── Workable ─────────────────────────────────────────────────────────────────
