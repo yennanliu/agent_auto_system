@@ -486,6 +486,16 @@ def _freelancer_run(case: Case, provider: str, model: str) -> object:
         return _kickoff(case.job_type, payload, provider, model)
 
 
+# proposal_drafts — the pasted posts live in the payload and nothing is fetched,
+# so the case needs no fixtures: the real flow + crews run on the payload alone.
+def _proposal_fixture_problems(case: Case) -> list[str]:
+    return [] if not case.fixtures else ["proposal_drafts takes no fixtures (the posts are in the payload)"]
+
+
+def _proposal_run(case: Case, provider: str, model: str) -> object:
+    return _kickoff(case.job_type, case.payload, provider, model)
+
+
 # custom:<slug> — the definition normally lives in the DB; a case carries it in
 # `fixtures.custom` and runs the same no-tools DynamicCrew as executor._run_custom.
 def _custom_fixture_problems(case: Case) -> list[str]:
@@ -516,6 +526,7 @@ _ADAPTERS: dict[str, Adapter] = {
     "profit_health_check": Adapter(_profit_fixture_problems, _profit_run, _profit_consistency),
     "email_collect": Adapter(_email_fixture_problems, _email_run),
     "freelancer_bids": Adapter(_freelancer_fixture_problems, _freelancer_run),
+    "proposal_drafts": Adapter(_proposal_fixture_problems, _proposal_run),
 }
 _CUSTOM_ADAPTER = Adapter(_custom_fixture_problems, _custom_run)
 

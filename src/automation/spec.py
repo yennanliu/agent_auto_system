@@ -747,6 +747,49 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    job_type="proposal_drafts", summary_lists=("drafted", "skipped"),
+    desc="Paste freelance job posts (Contra, Lancers, Wishket…) and get a tailored proposal for each",
+    name="Proposal Drafts", icon="✍️",
+    flow_module="src.automation.flows.proposal_drafts_flow", flow_class="ProposalDraftsFlow",
+    start_log="Reading pasted job posts", temperature=0.5,
+    steps=(("Start", "Starting"), ("Validate", "Payload validated"),
+           ("Draft", "drafting complete"), *_QA, _DONE),
+    validate=lambda r: (
+        isinstance(r.get("drafted"), list) and r.get("posts_found"),
+        "no job posts parsed",
+    ),
+    rubric=("Each drafted proposal is specific to its pasted job post, is written in the requested "
+            "language, uses only facts from the candidate background (no invented experience, clients "
+            "or links), contains no price or placeholders, and ends with a question. Posts the "
+            "background doesn't fit are declined (skipped with a reason), not drafted."),
+    name_template="Proposals: {platform}",
+    fields=(
+        Field("platform", "text", "Platform", default="Contra", placeholder="Contra",
+              help="Where the posts come from; used only in the wording. Nothing is sent to the site."),
+        Field("jobs_text", "textarea", "Job Posts", required=True,
+              placeholder="Senior Python engineer for an AI agent MVP\nhttps://contra.com/opportunity/…\n"
+                          "We need…\n---\nNext post title\n…",
+              help="Paste up to 25 posts, separated by a line of three dashes (---). The first line of "
+                   "each post is its title; a link anywhere in it is kept with the draft."),
+        Field("candidate_background", "textarea", "Your Background", required=True,
+              help="Skills, experience and links the proposals may use — the only facts about you the "
+                   "LLM is allowed to state. Posts your background doesn't fit are declined, not drafted."),
+        Field("language", "select", "Proposal Language", default="English",
+              options=(("English", "English"), ("Japanese", "日本語"), ("Korean", "한국어"),
+                       ("Traditional Chinese", "繁體中文"))),
+        Field("max_drafts", "number", "Proposals To Draft (1–25)", default=10, min=1, max=25),
+        Field("proposal_template", "textarea", "Proposal Template (optional)",
+              help="Reusable text (portfolio links, sign-off) kept verbatim; the rest is tailored."),
+        Field("task_filter", "textarea", "Relevance Filter (LLM, optional)",
+              placeholder="Only backend / AI / full-stack work; no design-only jobs"),
+    ),
+    help_note=(
+        "For sites whose terms forbid bots (e.g. Contra): copy the posts yourself and paste them here. "
+        "This never opens or logs in to the site — review each draft and submit it there yourself."
+    ),
+))
+
+register(AutomationSpec(
     job_type="ats_apply", side_effects="external",
     # Even a dry run registers a candidate account at each Workday employer when
     # create_workday_accounts is on, so the safe mode pins that off too.
