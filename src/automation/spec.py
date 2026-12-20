@@ -536,7 +536,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="linkedin_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
+    job_type="linkedin_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "external", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
     flow_module="src.automation.flows.linkedin_apply_flow", flow_class="LinkedInApplyFlow",
     start_log="Loading LinkedIn session...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
@@ -547,8 +547,10 @@ register(AutomationSpec(
     ),
     rubric=("Jobs were found and an accurate applied[] list reflects real applications "
             "(a submission counts only when LinkedIn confirmed the 'application was sent' "
-            "banner); jobs skipped as already-applied or 'filtered out' with a reason are "
-            "correct behavior, not failures."),
+            "banner); jobs skipped as already-applied, 'filtered out', or for a job type "
+            "not requested, with a reason, are correct behavior, not failures. With "
+            "include_external, external-apply jobs are listed in external[] (not applied "
+            "to here) — that is correct behavior too."),
     # TODO(verify live): the /jobs/search-results/ "AI search" UI may hydrate
     # its card list over POST (server-driven UI / RSC actions), which the
     # read-only guard aborts — the probe would then report `failed` every night.

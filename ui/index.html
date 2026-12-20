@@ -574,7 +574,7 @@
           <label for="li-expand" style="margin:0">Auto-expand keywords（AI 自動補上相近搜尋詞，例如 Forward Deployed Engineer → FDE、AI Engineer；最多 +3 組）</label>
         </div>
         <div class="field" style="display:flex;gap:0.5rem">
-          <div style="flex:1"><label>Location</label><input type="text" id="li-location" value="Taiwan" placeholder="e.g. Taipei / United Kingdom / Remote（留空 = 不限地區）" /></div>
+          <div style="flex:1"><label>Location</label><input type="text" id="li-location" value="Taiwan" placeholder="e.g. Taipei / United Kingdom / Singapore（請填國家或城市；留空或 Worldwide 時 LinkedIn 會沿用帳號上次搜尋的地區，正式送出會被拒絕）" /></div>
           <div style="flex:1"><label>Nationality</label><input type="text" id="li-nationality" value="Taiwanese" placeholder="e.g. Taiwanese（應徵表單國籍題預設值）" /></div>
         </div>
         <div class="field" style="display:flex;gap:0.5rem">
@@ -589,7 +589,11 @@
           <input type="checkbox" id="li-remote" style="width:auto;margin:0" />
           <label for="li-remote" style="margin:0">Only remote jobs（只搜遠端職缺）</label>
         </div>
-        <div class="field"><label>Job types (optional)</label><input type="text" id="li-job-types" placeholder="留空 = 不限。e.g. part-time, contract（full-time / part-time / contract / temporary / internship）" /></div>
+        <div class="field"><label>Job types (optional)</label><input type="text" id="li-job-types" placeholder="留空 = 不限。e.g. part-time, contract（full-time / part-time / contract / temporary / internship；逐一讀取職缺的雇用類型過濾）" /></div>
+        <div class="field" style="display:flex;align-items:center;gap:0.5rem">
+          <input type="checkbox" id="li-include-external" style="width:auto;margin:0" />
+          <label for="li-include-external" style="margin:0">Include external-apply jobs（也列出需到公司網站應徵的職缺：不會開啟或送出，只列在 external[]，並把 ats_apply 支援的連結整理成 ats_boards）</label>
+        </div>
         <div class="field"><label>Relevance filter (2nd gate, optional)</label><textarea id="li-filter" rows="3" placeholder="留空 = 不篩選，套用該關鍵字下所有 Easy Apply 職缺。填寫後，AI 會在應徵前先判斷每個職缺是否符合此條件，不符合的直接跳過。e.g. Only backend / Python / cloud roles; skip sales, front-end-only.">AI, software, backend, python, cloud, infra</textarea></div>
         <div class="field" style="display:flex;align-items:center;gap:0.5rem">
           <input type="checkbox" id="li-dry-run" checked style="width:auto;margin:0" />
