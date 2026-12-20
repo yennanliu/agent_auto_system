@@ -52,9 +52,11 @@ def _parse_keyword_list(text: str) -> list[str]:
 class LinkedInApplyState(BaseModel):
     keywords: str = ""              # search keyword(s); "A, B、C" = several search terms
     expand_keywords: bool = False   # let the LLM add a few closely related search terms
-    location: str = "Taiwan"       # location text, e.g. "Taipei" / "Remote" (default Taiwan)
+    location: str = "Taiwan"       # location text, e.g. "Taipei" / "United Kingdom" (blank /
+                                   # "worldwide" can't be searched: warns, live run refuses)
     remote: bool = False           # only search remote jobs (LinkedIn f_WT=2)
-    job_types: str = ""            # e.g. "part-time, contract" (LinkedIn f_JT); "" = any
+    job_types: str = ""            # e.g. "part-time, contract" — checked per posting; "" = any
+    include_external: bool = False  # also list external-apply jobs (external[] / ats_boards)
     phone: str = ""                # phone for the Easy Apply contact question
     nationality: str = "Taiwanese"  # default answer to nationality/citizenship questions
     years_experience: int = 3      # default answer to "years of experience" questions
@@ -170,6 +172,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             max_applications=self.state.max_applications,
             max_pages=self.state.max_pages,
             dry_run=self.state.dry_run,
+            include_external=self.state.include_external,
             relevance_fn=relevance_fn,
             log=lambda m: append_log(self.state.run_id, m),
         )

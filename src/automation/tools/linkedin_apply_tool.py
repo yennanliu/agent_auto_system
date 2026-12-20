@@ -20,7 +20,13 @@ Flow per run:
      `keywords` may hold several search terms ("Forward Deployed Engineer, AI
      Engineer、FDE" or a list) — each is searched in turn (up to `max_pages`
      each), sharing one de-dup set and one `max_applications` budget.
-  3. For each job card: read title + company; skip if already applied.
+     A blank / "worldwide" location has no geoId LinkedIn honours (it reuses
+     the account's last location), so it warns and a live run refuses.
+  3. For each job card: read title + company; skip if already applied. With
+     `job_types` (or `include_external`) the posting JSON is read: a job whose
+     employment type isn't wanted is skipped (the search UI drops `f_JT`), and
+     with `include_external` an off-site-apply job is listed in `external[]`
+     (routed to its ATS) — never opened or submitted here.
   4. Optional second gate: an LLM `relevance_fn(title, meta)` decides whether the
      job is worth applying to (natural-language task_filter). Fails open.
   5. Apply: click "Easy Apply", walk the modal (fill defaults → Next/Review →
@@ -200,17 +206,35 @@ _GEO_FALLBACK = {
     "taiwan": "104187078", "taipei": "106907071", "singapore": "102454443", "japan": "101355337",
     "united kingdom": "101165590", "united states": "103644278",
     "hong kong": "103291313", "united arab emirates": "104305776",
-    "worldwide": "92000000",
 }
+# "Anywhere" words. LinkedIn's new search UI has NO working worldwide filter:
+# with no geoId — and with the old "Worldwide" geoId 92000000, which it now
+# ignores — it silently reuses the account's last-searched location (verified
+# Dec 2026: a "Worldwide" search returned Malaysia jobs). So these words (and a
+# blank location) resolve to no geoId and the run warns; a live run refuses
+# (see run_linkedin_apply) rather than apply in whatever market was last used.
+_ANYWHERE_WORDS = frozenset({"", "remote", "anywhere", "any", "worldwide",
+                             "world wide", "global", "everywhere", "international"})
+_IGNORED_GEO_IDS = frozenset({"92000000"})  # "Worldwide" — ignored by the new UI
 _GEO_TYPEAHEAD = (_BASE + "/jobs-guest/api/typeaheadHits?typeaheadType=GEO"
                   "&geoTypes=POPULATED_PLACE,ADMIN_DIVISION_2,MARKET_AREA,COUNTRY_REGION"
                   "&query=")
 
 
 def _wants_geo(location: str) -> bool:
-    """True when the location names a place (not blank / 'remote' / 'anywhere')."""
-    loc = (location or "").strip().lower()
-    return bool(loc) and loc not in ("remote", "anywhere", "any")
+    """True when the location names a place (not blank / 'remote' / 'anywhere'
+    / 'worldwide', nor the ignored Worldwide geoId)."""
+    loc = " ".join((location or "").strip().lower().split())
+    return loc not in _ANYWHERE_WORDS and loc not in _IGNORED_GEO_IDS
+
+
+def _anywhere_message(location: str) -> str:
+    """Why a blank / worldwide location can't be searched honestly."""
+    where = f"'{location.strip()}'" if (location or "").strip() else "a blank location"
+    return (f"LinkedIn's job search has no working worldwide filter: with {where} "
+            "it reuses the account's last-searched location, so results may come "
+            "from an unrelated market. Name a country or city (e.g. 'United "
+            "Kingdom', 'Singapore') or a numeric geoId.")
 
 
 def _resolve_geo_id(location: str, log: Callable = None,
@@ -270,12 +294,166 @@ def job_type_codes(job_types: str | list[str]) -> tuple[str, list[str]]:
     return ",".join(codes), unknown
 
 
+# ── per-job posting details (the real job-type / apply-method source) ─────────
+
+# The search UI drops f_JT/f_WT, so a job's employment type and apply method
+# come from the logged-in posting API instead (the guest jobPosting endpoint no
+# longer exposes the apply URL). Fetched with the run's own browser context, so
+# it carries the saved session cookies; LinkedIn requires the JSESSIONID value
+# echoed back as a csrf-token header.
+_POSTING_API = (_BASE + "/voyager/api/jobs/jobPostings/{job_id}"
+                "?decorationId=com.linkedin.voyager.deco.jobs.web.shared.WebFullJobPosting-65")
+_POSTING_HEADERS = {
+    "x-restli-protocol-version": "2.0.0",
+    "accept": "application/vnd.linkedin.normalized+json+2.1",
+}
+# LinkedIn employment-status URN suffixes → ats_common.EMPLOYMENT_TYPES.
+_EMPLOYMENT_STATUS = {
+    "FULL_TIME": "full_time", "PART_TIME": "part_time", "CONTRACT": "contract",
+    "TEMPORARY": "temporary", "INTERNSHIP": "internship",
+    "VOLUNTEER": "other", "OTHER": "other",
+}
+# Requested types as LinkedIn can express them (no LinkedIn "freelance" type).
+_WANTED_AS_LINKEDIN = {"freelance": "contract"}
+# ATS platforms ats_apply lists for manual apply rather than applying to.
+_MANUAL_ATS = frozenset({"workday", "personio", "bamboohr"})
+
+
+def _walk_json(obj):
+    """Every dict nested anywhere in a JSON value (normalized responses spread
+    the posting across `data` and `included`)."""
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            yield cur
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+
+
+def parse_job_posting(data) -> dict:
+    """The fields we need from a jobPostings response (dict or JSON text):
+
+    ``{employment_type, employment_label, easy_apply, apply_url, closed,
+    location}`` — ``employment_type`` is canonical (``part_time``…) or "" when
+    unknown; ``easy_apply`` is True/False, or None when the apply method is
+    unknown. Missing pieces stay empty rather than raising."""
+    if isinstance(data, (str, bytes)):
+        try:
+            data = json.loads(data)
+        except (ValueError, TypeError):
+            data = {}
+    out = {"employment_type": "", "employment_label": "", "easy_apply": None,
+           "apply_url": "", "closed": False, "location": ""}
+    for d in _walk_json(data):
+        label = d.get("formattedEmploymentStatus")
+        if isinstance(label, str) and label and not out["employment_label"]:
+            out["employment_label"] = label
+        status = d.get("employmentStatus")
+        if isinstance(status, str) and status and not out["employment_type"]:
+            out["employment_type"] = _EMPLOYMENT_STATUS.get(status.rsplit(":", 1)[-1].upper(), "")
+        if d.get("jobState") == "CLOSED":
+            out["closed"] = True
+        loc = d.get("formattedLocation")
+        if isinstance(loc, str) and loc and not out["location"]:
+            out["location"] = loc
+        typ = str(d.get("$type") or "")
+        if typ.endswith("OffsiteApply") or (isinstance(d.get("companyApplyUrl"), str)
+                                            and d.get("companyApplyUrl")):
+            out["easy_apply"] = False
+            url = d.get("companyApplyUrl")
+            if isinstance(url, str) and url.startswith(("http://", "https://")):
+                out["apply_url"] = url
+        elif typ.endswith("OnsiteApply") and out["easy_apply"] is None:
+            out["easy_apply"] = True
+    if not out["employment_type"] and out["employment_label"]:
+        from src.automation.tools.ats_common import normalize_job_types
+        found = normalize_job_types([out["employment_label"]])
+        out["employment_type"] = found[0] if found else ""
+    return out
+
+
+def wanted_employment_types(job_types: str | list[str]) -> set[str]:
+    """Canonical types a ``job_types`` filter asks for, as LinkedIn labels jobs
+    (freelance → contract). Empty set = no filter."""
+    from src.automation.tools.ats_common import parse_employment_types
+    text = ", ".join(job_types) if isinstance(job_types, list) else (job_types or "")
+    types, _unknown = parse_employment_types(text)
+    return {_WANTED_AS_LINKEDIN.get(t, t) for t in types}
+
+
+def job_type_skip_reason(posting: dict, wanted: set[str], wanted_label: str) -> str:
+    """A skip reason when the posting's employment type is known and not one of
+    ``wanted``; "" to keep it (no filter, or the type is unknown — fail open)."""
+    if not wanted:
+        return ""
+    etype = posting.get("employment_type") or ""
+    if not etype or etype in wanted:
+        return ""
+    label = posting.get("employment_label") or etype.replace("_", "-")
+    return f"job type {label} not in {wanted_label}"
+
+
+def _fetch_job_posting(page, job_id: str) -> dict:
+    """GET the posting JSON through the page's browser context (session cookies).
+    Raises on any failure — the caller fails open."""
+    csrf = ""
+    for c in page.context.cookies(_BASE):
+        if c.get("name") == "JSESSIONID":
+            csrf = str(c.get("value") or "").strip('"')
+            break
+    if not csrf:
+        raise RuntimeError("no JSESSIONID cookie in the session")
+    resp = page.request.get(_POSTING_API.format(job_id=urllib.parse.quote(str(job_id))),
+                            headers={**_POSTING_HEADERS, "csrf-token": csrf},
+                            timeout=15000)
+    if not resp.ok:
+        raise RuntimeError(f"HTTP {resp.status}")
+    return parse_job_posting(resp.text())
+
+
+def external_entry(job: dict, posting: dict) -> dict:
+    """A result row for an external-apply job (``external[]``). Routes the
+    employer's apply URL with ats_router.detect_ats; ``ats_supported`` is True
+    only for platforms ats_apply actually applies to."""
+    from src.automation.tools.ats_router import detect_ats
+    url = posting.get("apply_url") or ""
+    ref = detect_ats(url) if url else None
+    return {
+        "job_id": job.get("job_id", ""),
+        "title": job.get("title", ""),
+        "company": job.get("company", ""),
+        "location": posting.get("location", ""),
+        "employment_type": posting.get("employment_label") or posting.get("employment_type", ""),
+        "linkedin_url": job.get("url", ""),
+        "apply_url": url,
+        "ats": ref.platform if ref else "",
+        "ats_supported": bool(ref and ref.supported and ref.platform not in _MANUAL_ATS),
+    }
+
+
+def ats_boards_string(external: list[dict]) -> str:
+    """Comma-joined apply URLs of the ``external[]`` rows ats_apply can apply
+    to — paste into (or pipe via ``{{steps.N.result.ats_boards}}`` to) an
+    ``ats_apply`` step's ``boards``. Commas inside a URL are escaped."""
+    out: list[str] = []
+    for e in external:
+        url = (e.get("apply_url") or "").replace(",", "%2C")
+        if e.get("ats_supported") and url and url not in out:
+            out.append(url)
+    return ",".join(out)
+
+
 def _search_url(keywords: str, location: str, page_num: int,
                 remote: bool = False, geo_id: str | None = None,
-                job_types: str = "") -> str:
+                job_types: str = "", easy_apply_only: bool = True) -> str:
     from urllib.parse import urlencode
-    # f_AL=true is LinkedIn's Easy Apply filter; results paginate by 25.
-    params = {"keywords": keywords, "f_AL": "true", "start": (page_num - 1) * 25}
+    # f_AL=true is LinkedIn's Easy Apply filter (dropped when external-apply jobs
+    # are wanted too — see include_external); results paginate by 25.
+    params = {"keywords": keywords, "start": (page_num - 1) * 25}
+    if easy_apply_only:
+        params["f_AL"] = "true"
     if geo_id:
         params["geoId"] = geo_id
     if location:
@@ -285,6 +463,9 @@ def _search_url(keywords: str, location: str, page_num: int,
         params["f_WT"] = "2"
     if job_types:
         # f_JT job-type filter: comma-joined codes, e.g. "P,C" (see job_type_codes).
+        # The new search UI drops it on load (verified Dec 2026), so the real
+        # filter is the per-posting check (job_type_skip_reason); kept because
+        # some A/B buckets may still honour it.
         params["f_JT"] = job_types
     return f"{_SEARCH}?{urlencode(params)}"
 
@@ -351,7 +532,8 @@ def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
                        log: Callable, warnings: list,
                        remote: bool = False,
                        geo_id: str | None = None,
-                       job_types: str = "") -> list[dict] | None:
+                       job_types: str = "",
+                       easy_apply_only: bool = True) -> list[dict] | None:
     """Job cards on a single listing page. Scrolls the results list to trigger
     LinkedIn's lazy load, then reads each card's job id / title / company /
     already-applied flag.
@@ -361,7 +543,8 @@ def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
     distinct from []: [] means the page loaded but had no jobs (end of results),
     so the caller stops; None means "try the next page" — a transient blip must
     not look like the end of the listing and abort the whole run."""
-    url = _search_url(keywords, location, page_num, remote, geo_id, job_types)
+    url = _search_url(keywords, location, page_num, remote, geo_id, job_types,
+                      easy_apply_only)
     for attempt in range(3):
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -896,6 +1079,27 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
             _dismiss_and_discard(page, log)
 
 
+def _note_dropped_filters(page, jt_codes: str, remote: bool, log: Callable,
+                          warnings: list) -> None:
+    """Say once when LinkedIn's search UI dropped f_JT / f_WT from the URL it
+    landed on (the new UI keeps only keywords/geoId). Job types are enforced per
+    posting anyway; the remote filter is then NOT enforced, which is a warning."""
+    try:
+        landed = page.url or ""
+    except Exception:  # noqa: BLE001
+        return
+    if "/jobs/search" not in landed:
+        return
+    if jt_codes and "f_JT=" not in landed:
+        log("ℹ LinkedIn's search dropped the f_JT job-type filter; checking each "
+            "job's employment type from its posting instead")
+    if remote and "f_WT=" not in landed:
+        msg = ("LinkedIn's search dropped the f_WT remote filter; results may "
+               "include on-site / hybrid jobs")
+        warnings.append(msg)
+        log(f"⚠ {msg}")
+
+
 # ── orchestration ────────────────────────────────────────────────────────────
 
 def run_linkedin_apply(
@@ -910,9 +1114,11 @@ def run_linkedin_apply(
     max_applications: int = 5,
     max_pages: int = 10,
     dry_run: bool = True,
+    include_external: bool = False,
     relevance_fn: Callable[[str, str], tuple[bool, str]] | None = None,
     log: Callable[[str], None] | None = None,
     state_path: str | None = None,
+    posting_fn: Callable | None = None,
 ) -> dict:
     """Load the saved LinkedIn session and auto-apply to Easy Apply jobs matching
     a keyword.
@@ -922,7 +1128,14 @@ def run_linkedin_apply(
     already applied to or filtered out — until it reaches that target or runs out
     of new jobs (up to ``max_pages``). Several search terms (see
     ``split_keywords``) are scanned one after another, each up to ``max_pages``,
-    sharing the de-dup set and the application budget. See the module docstring."""
+    sharing the de-dup set and the application budget. See the module docstring.
+
+    ``job_types`` is enforced per job from the posting's employment type (the
+    search UI drops ``f_JT``); a failed lookup keeps the job (fail-open).
+    ``include_external`` also searches jobs that apply on the employer's site:
+    they are never opened or submitted here, only listed in ``external[]`` with
+    the routed ATS, and ``ats_boards`` joins the ones ``ats_apply`` can take.
+    ``posting_fn(page, job_id) -> dict`` overrides the posting lookup (tests)."""
     from playwright.sync_api import sync_playwright
 
     log = log or _noop
@@ -947,6 +1160,8 @@ def run_linkedin_apply(
     keywords_label = ", ".join(terms)
     base = {"keywords": keywords_label, "search_terms": terms, "location": location,
             "dry_run": dry_run, "applied": [], "skipped": [], "warnings": []}
+    if include_external:
+        base.update(include_external=True, external=[], ats_boards="")
     if not terms:
         # An empty keyword search matches every job — never run (or submit) one.
         return {**base, "keywords": str(keywords or ""), "error": (
@@ -963,6 +1178,9 @@ def run_linkedin_apply(
         )}
     if jt_codes:
         base["job_types"] = jt_codes
+    wanted_types = wanted_employment_types(job_types)
+    wanted_label = ", ".join(sorted(t.replace("_", "-") for t in wanted_types))
+    posting_fn = posting_fn or _fetch_job_posting
 
     if not (state_path and os.path.exists(state_path)):
         return {**base, "error": (
@@ -987,7 +1205,17 @@ def run_linkedin_apply(
             geo_id, geo_name = _resolve_geo_id(location, log, warnings)
             if geo_id:
                 log(f"Location '{location}' → LinkedIn geoId {geo_id} ({geo_name})")
-            elif not dry_run and _wants_geo(location):
+            elif not _wants_geo(location):
+                # Blank / "worldwide" / "remote": LinkedIn has no worldwide
+                # search and reuses the last-searched location instead.
+                msg = _anywhere_message(location)
+                if not dry_run:
+                    return {**base, "warnings": warnings[:50], "error": (
+                        msg + " Refusing a live run that could submit "
+                        "applications in an unknown market.")}
+                warnings.append(msg)
+                log(f"⚠ {msg}")
+            elif not dry_run:
                 # Without a geoId LinkedIn reuses the account's last location, so
                 # a live run would submit applications in the wrong market.
                 return {**base, "warnings": warnings[:50], "error": (
@@ -995,7 +1223,9 @@ def run_linkedin_apply(
                     "refusing to submit applications in an unknown market. Use a "
                     "country/city name LinkedIn recognises, or pass a numeric geoId."
                 )}
-            first_url = _search_url(terms[0], location, 1, remote, geo_id, jt_codes)
+            easy_only = not include_external
+            first_url = _search_url(terms[0], location, 1, remote, geo_id, jt_codes,
+                                    easy_only)
             log(f"Opening {first_url}")
             page.goto(first_url, wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(2000)
@@ -1005,9 +1235,11 @@ def run_linkedin_apply(
                     "expired — re-run `uv run python scripts/linkedin_login.py`."
                 )}
             log("✓ Authenticated with LinkedIn")
+            _note_dropped_filters(page, jt_codes, remote, log, warnings)
 
             applied: list[dict] = []
             skipped: list[dict] = []
+            external: list[dict] = []
             seen: set[str] = set()
             scanned = 0
             filtered = 0
@@ -1028,7 +1260,8 @@ def run_linkedin_apply(
 
                 while len(applied) < max_applications and page_num <= max_pages:
                     jobs = _collect_page_jobs(page, term, location, page_num,
-                                              log, warnings, remote, geo_id, jt_codes)
+                                              log, warnings, remote, geo_id, jt_codes,
+                                              easy_only)
                     if jobs is None:
                         page_num += 1
                         continue
@@ -1064,6 +1297,28 @@ def run_linkedin_apply(
                                 skipped.append(job)
                                 continue
 
+                            # Posting details: the real job-type filter (the search
+                            # UI drops f_JT) and, with include_external, the apply
+                            # method. Fail open: a failed lookup keeps the job.
+                            posting = None
+                            if wanted_types or include_external:
+                                try:
+                                    posting = posting_fn(page, jid)
+                                except Exception as exc:  # noqa: BLE001
+                                    msg = (f"{jid}: posting lookup failed ({exc}); "
+                                           "keeping job (fail-open)")
+                                    warnings.append(msg)
+                                    log(f"⚠ {msg}")
+                            if posting and posting.get("employment_label"):
+                                job["employment_type"] = posting["employment_label"]
+                            why_type = job_type_skip_reason(posting or {}, wanted_types,
+                                                            wanted_label)
+                            if why_type:
+                                job.update(status="skipped", reason=why_type)
+                                log(f"↷ {jid}: {why_type} — next")
+                                skipped.append(job)
+                                continue
+
                             # Second gate: LLM relevance. Fail open — a raising judge
                             # must never silently drop a good job.
                             meta = f"Company: {job['company']}" if job["company"] else ""
@@ -1078,6 +1333,25 @@ def run_linkedin_apply(
                                 log(f"↷ {jid}: {reason} — next")
                                 skipped.append(job)
                                 filtered += 1
+                                continue
+
+                            if include_external and posting and posting.get("easy_apply") is False:
+                                # Applies on the employer's site: never opened or
+                                # submitted here — listed for ats_apply / by hand.
+                                if posting.get("closed"):
+                                    job.update(status="skipped", reason="job closed")
+                                    log(f"↷ {jid}: job closed — next")
+                                    skipped.append(job)
+                                elif not posting.get("apply_url"):
+                                    job.update(status="skipped",
+                                               reason="external apply without an apply URL")
+                                    log(f"↷ {jid}: external apply, no apply URL — next")
+                                    skipped.append(job)
+                                else:
+                                    ext = external_entry(job, posting)
+                                    external.append(ext)
+                                    log(f"→ {jid}: external apply on "
+                                        f"{ext['ats'] or 'employer site'} — listed in external[]")
                                 continue
 
                             entry = _apply_to_job(page, job, profile, dry_run, log, warnings)
@@ -1108,6 +1382,10 @@ def run_linkedin_apply(
             if scanned == 0:
                 return {**base, "jobs_found": 0, "warnings": warnings_out,
                         "summary": f"No Easy Apply jobs found for '{keywords_label}'."}
+            ext_out = {}
+            if include_external:
+                ext_out = {"external": external, "external_count": len(external),
+                           "ats_boards": ats_boards_string(external)}
 
             submitted_n = sum(1 for e in applied if e.get("submitted"))
             verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
@@ -1117,10 +1395,15 @@ def run_linkedin_apply(
                 f"{len(skipped)} skipped"
             )
             summary += f" ({filtered} filtered by task_filter)." if filtered else "."
+            if include_external:
+                n_ats = sum(1 for e in external if e["ats_supported"])
+                summary += (f" {len(external)} external-apply job(s) listed "
+                            f"({n_ats} on an ATS ats_apply supports).")
             if limit_hit:
                 summary += " Stopped early: LinkedIn's daily Easy Apply limit was reached."
             return {
                 **base,
+                **ext_out,
                 "jobs_found": scanned,
                 "pages_scanned": pages_scanned,
                 "jobs_by_term": per_term,
@@ -1151,6 +1434,7 @@ class LinkedInApplyInput(BaseModel):
     max_applications: int = 5
     max_pages: int = 10
     dry_run: bool = True
+    include_external: bool = False
 
 
 class LinkedInApplyTool(BaseTool):
@@ -1158,10 +1442,13 @@ class LinkedInApplyTool(BaseTool):
     description: str = (
         "Log in to LinkedIn (via a saved session) and auto-apply to 'Easy Apply' "
         "jobs matching a keyword. Args: keywords, location, remote (only remote "
-        "jobs), job_types (e.g. 'part-time, contract'; LinkedIn f_JT), phone, years_experience, max_applications, max_pages, dry_run. "
+        "jobs), job_types (e.g. 'part-time, contract'; checked per job from the "
+        "posting's employment type), phone, years_experience, max_applications, "
+        "max_pages, dry_run, include_external (also list external-apply jobs in "
+        "external[] / ats_boards for ats_apply — never opened or submitted here). "
         "Pages through /jobs/search-results/?f_AL=true&geoId=… (location is "
-        "resolved to a LinkedIn geoId; an unresolvable location warns, and a "
-        "live run aborts rather than apply in the wrong market), opens each job, walks the Easy "
+        "resolved to a LinkedIn geoId; an unresolvable, blank or worldwide location "
+        "warns, and a live run aborts rather than apply in the wrong market), opens each job, walks the Easy "
         "Apply modal (fill → Next/Review → Submit), skips already-applied jobs, "
         "and submits only when dry_run is false (a confirmed 'application was "
         "sent' banner is required)."
@@ -1172,14 +1459,14 @@ class LinkedInApplyTool(BaseTool):
              job_types: str = "", phone: str = "", nationality: str = "Taiwanese",
              years_experience: int = 3,
              max_applications: int = 5, max_pages: int = 10,
-             dry_run: bool = True) -> dict:
+             dry_run: bool = True, include_external: bool = False) -> dict:
         try:
             return run_linkedin_apply(
                 keywords=keywords, location=location, remote=remote,
                 job_types=job_types, phone=phone, nationality=nationality,
                 years_experience=years_experience,
                 max_applications=max_applications, max_pages=max_pages,
-                dry_run=dry_run,
+                dry_run=dry_run, include_external=include_external,
             )
         except Exception as exc:  # noqa: BLE001
             return {"keywords": keywords, "applied": [], "skipped": [],

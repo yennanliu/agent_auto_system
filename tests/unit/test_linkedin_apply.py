@@ -179,3 +179,210 @@ def test_modal_buttons_are_scoped_to_the_dialog():
     # … the modal-scoped lookup picks the dialog's own footer button.
     assert t._modal_first_visible(page, ["button:has-text('Review')"]).name == "inside"
     assert t._modal_first_visible(page, ["button:has-text('Submit application')"]) is None
+
+
+# ── posting JSON: employment type / apply method (no network) ─────────────────
+
+_OFFSITE = {
+    "data": {"$type": "com.linkedin.voyager.jobs.JobPosting", "jobState": "LISTED",
+             "formattedLocation": "London, England, United Kingdom",
+             "employmentStatus": "urn:li:fs_employmentStatus:CONTRACT",
+             "formattedEmploymentStatus": "Contract",
+             "applyMethod": {
+                 "companyApplyUrl": "https://job-boards.eu.greenhouse.io/tavily/jobs/4936041101?gh_src=li",
+                 "$type": "com.linkedin.voyager.jobs.OffsiteApply"}},
+    "included": [],
+}
+_EASY = {
+    "data": {"employmentStatus": "urn:li:fs_employmentStatus:FULL_TIME"},
+    "included": [{"formattedEmploymentStatus": "Full-time",
+                  "applyMethod": {"$type": "com.linkedin.voyager.jobs.ComplexOnsiteApply",
+                                  "easyApplyUrl": "https://www.linkedin.com/x"}}],
+}
+
+
+def test_parse_job_posting_offsite_contract():
+    p = t.parse_job_posting(_OFFSITE)
+    assert p["employment_type"] == "contract" and p["employment_label"] == "Contract"
+    assert p["easy_apply"] is False
+    assert p["apply_url"].startswith("https://job-boards.eu.greenhouse.io/tavily/jobs/4936041101")
+    assert p["closed"] is False and p["location"].startswith("London")
+
+
+def test_parse_job_posting_easy_apply_from_text_and_included():
+    import json
+    p = t.parse_job_posting(json.dumps(_EASY))
+    assert p["employment_type"] == "full_time" and p["employment_label"] == "Full-time"
+    assert p["easy_apply"] is True and p["apply_url"] == ""
+
+
+def test_parse_job_posting_closed_label_only_and_garbage():
+    p = t.parse_job_posting({"jobState": "CLOSED", "formattedEmploymentStatus": "Part-time"})
+    assert p["closed"] and p["employment_type"] == "part_time" and p["easy_apply"] is None
+    for bad in ("not json", None, [], {"companyApplyUrl": None}):
+        p = t.parse_job_posting(bad)
+        assert p["employment_type"] == "" and p["easy_apply"] is None
+    # Every LinkedIn status suffix maps onto a canonical type.
+    for suffix in ("PART_TIME", "TEMPORARY", "INTERNSHIP", "VOLUNTEER"):
+        p = t.parse_job_posting({"employmentStatus": f"urn:li:fs_employmentStatus:{suffix}"})
+        assert p["employment_type"], suffix
+
+
+def test_wanted_types_and_skip_reason():
+    wanted = t.wanted_employment_types("part-time, freelance")
+    assert wanted == {"part_time", "contract"}  # LinkedIn has no freelance type
+    assert t.wanted_employment_types("") == set()
+    ft = {"employment_type": "full_time", "employment_label": "Full-time"}
+    assert t.job_type_skip_reason(ft, {"part_time", "contract"}, "contract, part-time") == \
+        "job type Full-time not in contract, part-time"
+    assert t.job_type_skip_reason({"employment_type": "contract"}, {"contract"}, "contract") == ""
+    # Unknown type or no filter → keep (fail open).
+    assert t.job_type_skip_reason({}, {"contract"}, "contract") == ""
+    assert t.job_type_skip_reason(ft, set(), "") == ""
+
+
+def test_external_entry_routes_ats_and_ats_boards():
+    job = {"job_id": "1", "title": "AI Eng", "company": "Tavily", "url": "https://www.linkedin.com/jobs/view/1/"}
+    e = t.external_entry(job, t.parse_job_posting(_OFFSITE))
+    assert e["ats"] == "greenhouse" and e["ats_supported"] is True
+    assert e["employment_type"] == "Contract" and e["linkedin_url"].endswith("/1/")
+    wd = t.external_entry({**job, "job_id": "2"}, {
+        "apply_url": "https://ngc.wd1.myworkdayjobs.com/en-US/Northrop_Grumman_External_Site/job/x_R1"})
+    assert wd["ats"] == "workday" and wd["ats_supported"] is False
+    other = t.external_entry({**job, "job_id": "3"}, {"apply_url": "https://careers.example.com/1"})
+    assert other["ats"] == "" and other["ats_supported"] is False
+    lever = t.external_entry({**job, "job_id": "4"}, {
+        "apply_url": "https://jobs.lever.co/acme/0b5e7c1a-1234-4abc-8def-0123456789ab?a=1,2"})
+    boards = t.ats_boards_string([e, wd, other, lever, e])
+    assert boards.split(",") == [e["apply_url"], lever["apply_url"].replace(",", "%2C")]
+
+
+def test_search_url_include_external_drops_easy_apply_filter():
+    q = parse_qs(urlparse(t._search_url("x", "", 1, easy_apply_only=False)).query)
+    assert "f_AL" not in q
+
+
+# ── worldwide / blank location ────────────────────────────────────────────────
+
+def test_worldwide_words_have_no_geo(monkeypatch):
+    monkeypatch.setattr(t.urllib.request, "urlopen",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
+    for loc in ("Worldwide", "world wide", "Global", "anywhere", "", "92000000"):
+        assert not t._wants_geo(loc), loc
+        assert t._resolve_geo_id(loc) == (None, ""), loc
+    assert "worldwide" not in t._GEO_FALLBACK
+
+
+# ── run loop with a fake browser (no Playwright, no network) ──────────────────
+
+class _RunPage:
+    def __init__(self, landed): self.url = landed
+    def goto(self, url, **_k): self.url = self.url or url
+    def wait_for_timeout(self, _ms): pass
+
+
+def _fake_run(monkeypatch, tmp_path, jobs, postings, *, landed="", **kw):
+    import playwright.sync_api as sync_api
+
+    class _Ctx:
+        def new_page(self): return _RunPage(landed)
+
+    class _Browser:
+        def new_context(self, **_k): return _Ctx()
+        def close(self): pass
+
+    class _PW:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: _PW())
+    monkeypatch.setattr(t, "_launch_browser", lambda _pw: _Browser())
+    monkeypatch.setattr(t, "_looks_logged_out", lambda _p: False)
+    pages = {1: jobs}
+    monkeypatch.setattr(t, "_collect_page_jobs",
+                        lambda page, term, loc, n, *a, **k: [dict(j) for j in pages.get(n, [])])
+    opened: list[str] = []
+
+    def apply(page, job, profile, dry_run, log, warnings):
+        opened.append(job["job_id"])
+        return {**job, "status": "prepared", "submitted": False}
+    monkeypatch.setattr(t, "_apply_to_job", apply)
+
+    def posting_fn(_page, jid):
+        p = postings[jid]
+        if isinstance(p, Exception):
+            raise p
+        return t.parse_job_posting(p)
+
+    state = tmp_path / "s.json"
+    state.write_text("{}")
+    logs: list[str] = []
+    r = t.run_linkedin_apply(keywords="AI Engineer", location="United Kingdom",
+                             state_path=str(state), posting_fn=posting_fn,
+                             log=logs.append, max_pages=1, **kw)
+    return r, opened, logs
+
+
+def _job(jid, title="AI Engineer"):
+    return {"job_id": jid, "url": f"https://www.linkedin.com/jobs/view/{jid}/",
+            "title": title, "company": "Acme", "applied": False}
+
+
+def test_run_skips_unwanted_job_type_and_fails_open(monkeypatch, tmp_path):
+    jobs = [_job("1"), _job("2"), _job("3")]
+    postings = {"1": _EASY, "2": _OFFSITE | {}, "3": RuntimeError("HTTP 403")}
+    # Job 2 is a contract (wanted); job 1 full-time (skipped); job 3 lookup fails (kept).
+    r, opened, logs = _fake_run(monkeypatch, tmp_path, jobs, postings,
+                                landed="https://www.linkedin.com/jobs/search-results/?keywords=x&geoId=101165590",
+                                job_types="part-time, contract", max_applications=5)
+    reasons = {s["job_id"]: s["reason"] for s in r["skipped"]}
+    assert reasons["1"] == "job type Full-time not in contract, part-time"
+    assert opened == ["2", "3"]
+    assert any("posting lookup failed" in w and "3" in w for w in r["warnings"])
+    assert any("dropped the f_JT" in m for m in logs)
+    assert "external" not in r  # include_external off → no external list
+
+
+def test_run_include_external_lists_without_opening(monkeypatch, tmp_path):
+    closed = {"data": {**_OFFSITE["data"], "jobState": "CLOSED"}}
+    jobs = [_job("1"), _job("2"), _job("3")]
+    postings = {"1": _EASY, "2": _OFFSITE, "3": closed}
+    r, opened, _ = _fake_run(monkeypatch, tmp_path, jobs, postings,
+                             include_external=True, max_applications=5)
+    assert opened == ["1"]  # only the Easy Apply job enters the apply funnel
+    assert [e["job_id"] for e in r["external"]] == ["2"]
+    ext = r["external"][0]
+    assert ext["ats"] == "greenhouse" and ext["ats_supported"]
+    assert set(ext) == {"job_id", "title", "company", "location", "employment_type",
+                        "linkedin_url", "apply_url", "ats", "ats_supported"}
+    assert r["ats_boards"] == ext["apply_url"]
+    assert {s["job_id"]: s["reason"] for s in r["skipped"]}["3"] == "job closed"
+    assert r["external_count"] == 1 and "external-apply" in r["summary"]
+
+
+def test_live_run_refuses_worldwide_dry_run_warns(monkeypatch, tmp_path):
+    import playwright.sync_api as sync_api
+
+    class _Ctx:
+        def new_page(self): return _RunPage("")
+
+    class _Browser:
+        def new_context(self, **_k): return _Ctx()
+        def close(self): pass
+
+    class _PW:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: _PW())
+    monkeypatch.setattr(t, "_launch_browser", lambda _pw: _Browser())
+    monkeypatch.setattr(t, "_looks_logged_out", lambda _p: False)
+    monkeypatch.setattr(t, "_collect_page_jobs", lambda *a, **k: [])
+    state = tmp_path / "s.json"
+    state.write_text("{}")
+    r = t.run_linkedin_apply(keywords="x", location="Worldwide", dry_run=False,
+                             state_path=str(state))
+    assert "no working worldwide filter" in r["error"] and "Refusing" in r["error"]
+    r = t.run_linkedin_apply(keywords="x", location="", dry_run=True, state_path=str(state))
+    assert "error" not in r
+    assert any("no working worldwide filter" in w for w in r["warnings"])

@@ -121,7 +121,7 @@ the search.
 
 | Site | Region | Filter | Access | Fit | Notes |
 |---|---|---|---|---|---|
-| [LinkedIn Jobs](https://www.linkedin.com/jobs) | Global | `f_JT` (F/P/C/T/I…), `f_WT=2` remote | 🔴 Login (session) | **A ✅ in repo** | `linkedin_apply` already uses `f_WT`; add `f_JT` |
+| [LinkedIn Jobs](https://www.linkedin.com/jobs) | Global | `f_JT` (F/P/C/T/I…), `f_WT=2` remote | 🔴 Login (session) | **A ✅ in repo** | `job_types` done — enforced per posting, since the search UI drops `f_JT`/`f_WT` (§6.3) |
 | [Indeed](https://www.indeed.com) | 60+ countries | `jt=parttime/contract`, remote | 🔴 Bot wall (Cloudflare) | C | Indeed Apply needs login. Discovery only, with care |
 | [Glassdoor](https://www.glassdoor.com) | Global | Job type, remote | 🔴 Login wall | C | |
 | [Wellfound (AngelList)](https://wellfound.com) | Global startups | Job type, remote, "contract" | 🔴 Login | B | Many startups link an Ashby / Lever board → `ats_apply` |
@@ -226,7 +226,8 @@ remote_scope:     "worldwide, apac, asia"    # optional; blank = don't check
   | Recruitee / Teamtailor / Personio | employment-type field on the offer |
   | Greenhouse | No standard field. Fall back to the title / `metadata` / text keywords ("Contract", "Part-time", "Freelance") |
   | Remotive / Jobicy / Himalayas / Arbeitnow | `job_type` / `jobType` / `employmentType` / `job_types` |
-  | LinkedIn / Seek / 104 | Filter on the server side through the search URL (§6.3) |
+  | LinkedIn | Posting API `employmentStatus` / `formattedEmploymentStatus`, checked per job (§6.3) |
+  | Seek / 104 | Filter on the server side through the search URL (§6.3) |
 
   > These field names haven't each been checked yet. Confirm them against a real response
   > from each platform when implementing.
@@ -260,11 +261,44 @@ boards' terms ask for. Each gets an HTTP **canary** and a trimmed real-response 
 
 | Tool | Today | Add |
 |---|---|---|
-| `linkedin_apply_tool._search_url` | `f_AL=true`, `f_WT=2` (remote) | `f_JT` from `employment_types` (F, P, C, T, I) |
+| `linkedin_apply_tool._search_url` | `f_AL=true`, `f_WT=2` (remote) | **Done, but not via the URL** — see the LinkedIn note below |
 | `seek_apply_tool` / `ats_sources.seek_search` | keyword + where | Seek's work-type filter (full time / part time / contract / casual) |
 | `tw104_apply_tool._search_url` | `ro=2` (兼職), `remoteWork=1` | Already done. Just map `employment_types: part_time` onto it |
 
 These are small URL-parameter changes. The real apply code doesn't change.
+
+**LinkedIn: the URL filter doesn't stick (verified Dec 2026).** The new
+`/jobs/search-results/` UI rewrites the URL on load and keeps only `keywords`,
+`geoId` and `start`: `f_JT` and `f_WT` are dropped, and a `job_types="part-time,
+contract"` search returned only full-time jobs. So `linkedin_apply` still sends
+`f_JT` (harmless; some A/B buckets may honour it) but enforces `job_types` itself:
+before the relevance gate it reads each job's posting from the logged-in API
+(`/voyager/api/jobs/jobPostings/{id}?decorationId=…WebFullJobPosting-65`, through
+the run's browser context so the session cookies and the JSESSIONID csrf-token go
+along) and skips a job whose `employmentStatus` is not wanted, with the reason
+`job type Full-time not in contract, part-time`. A failed lookup keeps the job and
+adds a warning (fail-open). The run logs once when the landed URL dropped `f_JT`,
+and warns when it dropped `f_WT` (the remote filter is then not enforced).
+
+**LinkedIn has no worldwide search.** With no `geoId` — and with the old
+"Worldwide" geoId `92000000`, which the new UI ignores — LinkedIn reuses the
+account's last-searched location (a "Worldwide" search returned Malaysia jobs). A
+blank location or `worldwide` / `anywhere` / `global` / `remote` / `92000000`
+therefore resolves to no geoId: a dry run warns, a live run refuses, like an
+unresolvable location. Use a country or city (`United Kingdom`, `Singapore`, …) or
+a numeric geoId; run once per market for several.
+
+**External-apply forwarding (`include_external`, opt-in).** Most part-time /
+contract postings apply on the employer's own site, not through Easy Apply. With
+`include_external: true` the search drops `f_AL=true`; Easy Apply jobs still go
+through the Easy Apply funnel, while an off-site job's `companyApplyUrl` (from the
+same posting JSON; closed jobs skipped) is routed with `ats_router.detect_ats` and
+returned in `external[]` (`job_id, title, company, location, employment_type,
+linkedin_url, apply_url, ats, ats_supported`). `linkedin_apply` never opens or
+submits anything on those sites. `ats_boards` is a comma-joined string of the
+supported job URLs (Workday / Personio / BambooHR excluded — `ats_apply` lists
+those for manual apply), ready to paste into `ats_apply`'s `boards` or to pipe in a
+pipeline step: `"boards": "{{steps.0.result.ats_boards}}"`.
 
 ### 6.4 A proposal family: `freelancer_bids` → marketplaces
 
