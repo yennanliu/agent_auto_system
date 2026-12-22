@@ -376,7 +376,8 @@ _RESIDENCE_Q = re.compile(
     r"where you (currently )?(reside|live|are (currently )?based)|"
     r"country (where |that |in which )?you (currently )?(reside|live|are (currently )?based)|"
     r"your (current )?(country of residence|place of residence|country of domicile|current location)|"
-    r"\byour current (country|location)\b")
+    r"\byour current (country|location)\b|"
+    r"\byou(['’]re| are)? plan(ning)? to work from\b")
 
 
 def _home_countries(profile: dict) -> set[str]:
@@ -396,16 +397,25 @@ def _authorized_for(lbl: str, profile: dict):
     allowed = profile.get("authorized_countries") or set()
     if not allowed:
         return None
-    named = countries_in(lbl)
+    # A country named only in a parenthetical is fine print, not the question:
+    # "…eligible to work in the country where you're planning to work from?
+    # (For hires inside the United States, we are not able to sponsor visas…)"
+    # (Enveritas, live 2026-12-22 answered "No" for a Taiwan citizen).
+    asked = re.sub(r"\([^)]*\)?", " ", lbl)
+    named = countries_in(asked)
     if named:
         return named <= allowed
     # "…in the country where you currently reside / are based?", "…in your
-    # country of residence?", "…to remain in your current location?" are about
-    # where you live, not where the job is (Grafana, Okta, GitLab: live
-    # 2026-12-22 answered "No" for a Taiwan citizen living in Taiwan).
-    if _RESIDENCE_Q.search(lbl):
+    # country of residence?", "…to remain in your current location?", "…where
+    # you're planning to work from?" are about where you live, not where the
+    # job is (Grafana, Okta, GitLab: live 2026-12-22 answered "No" for a
+    # Taiwan citizen living in Taiwan).
+    if _RESIDENCE_Q.search(asked):
         here = _home_countries(profile)
         return (here <= allowed) if here else _UNKNOWN
+    named = countries_in(lbl)
+    if named:
+        return named <= allowed
     jc = profile.get("job_countries")
     if jc is None:  # no job context (e.g. planning without a location)
         return None
@@ -740,7 +750,12 @@ def rule_answer(label: str, profile: dict):
         return None
     # "Will you require a work permit…" is a sponsorship question, not "do you
     # have the right to work" — opposite answers.
-    sponsor = re.search(r"sponsor|visa|(require|need)\b.*\bwork permit", lbl)
+    # A sponsorship note in parentheses is fine print, not what is asked
+    # ("…eligible to work where you're planning to work from? (…we are not able
+    # to sponsor visas…)" — Enveritas), unless it qualifies the question
+    # ("…authorized to work in the U.S. (without sponsorship)?").
+    sponsor = re.search(r"sponsor|visa|(require|need)\b.*\bwork permit", re.sub(r"\([^)]*\)?", " ", lbl)) \
+        or re.search(r"\bwithout\b[^.?]{0,40}\b(sponsor|visa)", lbl)
     auth_q = re.search(r"authori[sz]ed|eligible to work|legally (able|permitted|allowed)|"
                        r"right to work|work permit", lbl)
     # "Are you party to an agreement that restricts your right to work for us?"

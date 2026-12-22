@@ -935,6 +935,32 @@ def test_residence_sponsorship_is_no_when_authorized_where_you_live():
     assert _sel(q, ["Yes", "No"], US_JOB) == "Yes"
 
 
+ENVERITAS_Q = ("Work eligibility is extremely important. Are you legally eligible to work in the country "
+               "where you’re planning to work from? (For hires inside the United States, we are not able "
+               "to sponsor visas. For hires outside the United States, we work with a global employer.)")
+
+
+@pytest.mark.parametrize("location", ["Global - Remote Work", "Remote (United States)", "Remote, Taiwan"])
+def test_country_named_only_in_fine_print_is_not_the_question(location):
+    # Enveritas: the United States named in the parenthetical made it "No".
+    prof = ac.with_job_location({**PROFILE, "needs_sponsorship": True}, location)
+    assert _sel(ENVERITAS_Q, ["Yes", "No"], prof) == "Yes"
+
+
+def test_country_named_in_the_question_itself_still_counts():
+    q = "Are you legally authorized to work in the United States (without sponsorship)?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "No"
+    # Only in a parenthetical, and not a residence question: still judged on it.
+    q = "Are you legally authorized to work in the country of this role (United States)?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "No"
+    # "(without sponsorship)" qualifies the question: an F-1 student living in
+    # the U.S. is authorized now but not without sponsorship.
+    f1 = ac.with_job_location({**PROFILE, "authorized_countries": {"united states"}, "location": "Austin, TX, United States",
+                               "needs_sponsorship": True}, "Austin, TX, United States")
+    q = "Are you authorized to work in the country where you're planning to work from (without visa sponsorship)?"
+    assert _sel(q, ["Yes", "No"], f1) == "No"
+
+
 def test_basis_of_right_to_work_picks_the_sponsorship_statement():
     # BeyondTrust: "No" fuzzy-matched "…work permit NOT requiring sponsorship".
     opts = ["I have the right to work in the country of employment on a permanent basis",
