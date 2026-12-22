@@ -300,6 +300,12 @@ supported job URLs (Workday / Personio / BambooHR excluded — `ats_apply` lists
 those for manual apply), ready to paste into `ats_apply`'s `boards` or to pipe in a
 pipeline step: `"boards": "{{steps.0.result.ats_boards}}"`.
 
+In the app, a `linkedin_apply` run whose result has `ats_boards` shows a **🧭 Apply
+with ATS Apply** button in its Result tab: it opens the ATS Apply form with those
+job URLs as `boards`, the candidate profile copied from your most recent
+`ats_apply` job (its search scope — sources, keywords, location… — cleared), and
+dry-run ticked; untick it to really submit.
+
 ### 6.4 A proposal family: `freelancer_bids` → marketplaces
 
 Freelance marketplaces share one shape: **search → filter (budget, type, competition) →

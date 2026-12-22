@@ -661,3 +661,22 @@ test('isActiveStatus: pending/queued/running are active, terminal statuses are n
   for (const st of ['pending', 'queued', 'running']) assert.equal(runs.isActiveStatus(st), true, st);
   for (const st of ['success', 'failed', undefined, null, '']) assert.equal(runs.isActiveStatus(st), false, String(st));
 });
+
+test('linkedin_apply with ats_boards shows "Apply with ATS Apply", which opens the prefilled form', async () => {
+  fetchMock.on('GET', '/api/jobs', () => []);
+  await show([
+    mk({ id: 701, job_type: 'linkedin_apply', result: JSON.stringify({ applied: [], ats_boards: 'https://a.io/1,https://b.io/2' }) }),
+    mk({ id: 702, job_type: 'linkedin_apply', result: JSON.stringify({ applied: [], ats_boards: '' }) }),
+    mk({ id: 703, result: JSON.stringify({ ats_boards: 'https://a.io/1' }) }),
+  ]);
+  const btn = (id) => $(`pane-result-${id}`).querySelector('[data-action="ats-apply"]');
+  assert.match(btn(701).textContent, /Apply with ATS Apply \(2\)/);
+  assert.equal(btn(702), null);
+  assert.equal(btn(703), null);  // only for linkedin_apply runs
+  // The click hands the run's ats_boards to jobs.openAtsApplyFromLinkedIn (its
+  // form prefill is covered in jobs.test.js). This page-only harness has no
+  // manifest, so ats_apply isn't a visible type: the hand-off refuses with a toast.
+  btn(701).click();
+  await flush(10);
+  assert.equal($('toast-banner').textContent, 'ATS Apply is not enabled for your account');
+});
