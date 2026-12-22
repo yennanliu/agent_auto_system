@@ -240,6 +240,7 @@ class GreenhouseApplyState(BaseModel):
     work_authorized: bool = True
     needs_sponsorship: bool = False
     authorized_countries: str = ""  # e.g. "Taiwan" — country-named questions answer from this
+    citizen_countries: str = ""  # citizen / permanent resident: never needs sponsorship there
     school: str = ""                # Education block (boards that require it)
     degree: str = ""                # e.g. "Master's Degree"
     discipline: str = ""
@@ -308,6 +309,7 @@ class GreenhouseApplyFlow(FlowMixin, Flow[GreenhouseApplyState]):
             work_authorized=self.state.work_authorized,
             needs_sponsorship=self.state.needs_sponsorship,
             authorized_countries=self.state.authorized_countries,
+            citizen_countries=self.state.citizen_countries,
             school=self.state.school, degree=self.state.degree, discipline=self.state.discipline,
             school_years=self.state.school_years,
             current_company=self.state.current_company, current_title=self.state.current_title,

@@ -424,6 +424,25 @@ def _authorized_for(lbl: str, profile: dict):
     return (jc <= allowed) if jc else _UNKNOWN
 
 
+def _sponsor_free(lbl: str, profile: dict) -> bool:
+    """Is the country a sponsorship question is about one where the candidate
+    is a citizen / permanent resident? The country is the one the question
+    names, else home for a residence question or a worldwide job (worked from
+    home), else the job's. False when it can't be told."""
+    citizen = profile.get("citizen_countries") or set()
+    if not citizen:
+        return False
+    asked = re.sub(r"\([^)]*\)?", " ", lbl)
+    at_hand = countries_in(asked)
+    if not at_hand:
+        jc = profile.get("job_countries")
+        if _RESIDENCE_Q.search(asked) or (jc and "*" in jc):
+            at_hand = _home_countries(profile)
+        else:
+            at_hand = jc or set()
+    return bool(at_hand) and at_hand <= citizen
+
+
 # Spoken languages a question may name ("Can you speak Chinese fluently?").
 # Values are the words an option or the user's list may use for that language.
 _SPOKEN = {
@@ -776,6 +795,12 @@ def rule_answer(label: str, profile: dict):
             # needs_sponsorship flag is about the job's country, not home.
             # (A job at home keeps it: authorized now on a visa can still
             # need sponsorship later — Intel / F-1.)
+            needs = False
+        if needs and _sponsor_free(lbl, profile):
+            # A citizen / permanent resident of the country at hand never needs
+            # sponsorship there — nor for a worldwide-remote job done from home
+            # (Enveritas, live 2026-12-22: "Yes - I will require sponsorship"
+            # for a Taiwan citizen on a "Global - Remote Work" job).
             needs = False
         authorized = bool(profile.get("work_authorized", True)) if ok is None else ok
         # "Will you require sponsorship…" asks about sponsorship; "Are you
@@ -1265,7 +1290,8 @@ def build_profile(*, first_name: str, last_name: str, email: str, phone: str = "
                   current_location: str = "", linkedin_url: str = "", github_url: str = "",
                   website_url: str = "", years_experience=3, salary_expectation: str = "",
                   work_authorized: bool = True, needs_sponsorship: bool = False,
-                  authorized_countries: str = "", resume_path: str = "",
+                  authorized_countries: str = "", citizen_countries: str = "",
+                  resume_path: str = "",
                   cover_letter_path: str | None = None, cover_letter_text: str = "",
                   extra_answers: str = "", current_salary: str = "", notice_period: str = "",
                   languages: str = "", programming_languages: str = "", ai_experience: str = "",
@@ -1288,7 +1314,12 @@ def build_profile(*, first_name: str, last_name: str, email: str, phone: str = "
         "salary": (salary_expectation or "").strip(),
         "work_authorized": bool(work_authorized),
         "needs_sponsorship": bool(needs_sponsorship),
-        "authorized_countries": set().union(*(countries_in(c) for c in split_list(authorized_countries))),
+        "authorized_countries": set().union(*(countries_in(c) for c in
+                                              split_list(authorized_countries) + split_list(citizen_countries))),
+        # Countries where the candidate holds a permanent right to work (citizen /
+        # permanent resident): sponsorship is never needed there. Unlike
+        # authorized_countries, which also covers a temporary visa (F-1 / OPT).
+        "citizen_countries": set().union(*(countries_in(c) for c in split_list(citizen_countries))),
         "resume_path": resume_path, "cover_letter_path": cover_letter_path,
         "cover_letter_text": (cover_letter_text or "").strip(),
         # The run's own answers first (the first matching keyword wins), then

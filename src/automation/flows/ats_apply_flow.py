@@ -58,6 +58,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
             cover_letter=st.cover_letter, years_experience=st.years_experience,
             salary_expectation=st.salary_expectation, work_authorized=st.work_authorized,
             needs_sponsorship=st.needs_sponsorship, authorized_countries=st.authorized_countries,
+            citizen_countries=st.citizen_countries,
             school=st.school, degree=st.degree, discipline=st.discipline,
             school_years=st.school_years,
             current_company=st.current_company, current_title=st.current_title,

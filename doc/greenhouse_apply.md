@@ -38,6 +38,10 @@ Rules, in order, applied to each custom question's label:
    PR / residency-status questions for a country outside `authorized_countries`
    (answered No / Others). A sponsorship question about "the country where you
    currently reside" is judged on where you are based, not on the job.
+   `citizen_countries` (citizen / permanent resident of) turns "Needs visa
+   sponsorship" off for a job in one of those countries, and for a worldwide-remote
+   job done from there; leave it blank when you are only there on a temporary visa
+   (F-1 / OPT), whose sponsorship need the flag keeps deciding.
 3. Built-in rules: LinkedIn / GitHub / website URLs, sponsorship vs. work authorization
    (they're kept apart: "authorized … *without* sponsorship" is an authorization
    question), "worked here before" → No, how-did-you-hear, years of experience

@@ -989,3 +989,40 @@ def test_located_or_willing_to_relocate_never_claims_to_live_there():
     assert _sel(q, opts, US_JOB) is None  # unknown willingness: skip, don't guess
     tw = "Are you located in or willing to relocate to Taiwan?"
     assert _sel(tw, ["Yes, I live in Taiwan.", "No, but I am willing to relocate."], US_JOB) == "Yes, I live in Taiwan."
+
+
+# --- citizen_countries: no sponsorship where the candidate is a citizen ---
+
+SPONSOR_Q = "Will you now or in the future require visa sponsorship for employment?"
+SPONSOR_OPTS = ["No - I will not require sponsorship", "Yes - I will require sponsorship",
+                "Other (please describe below)"]
+
+
+def _tw_citizen(location):
+    return ac.with_job_location({**PROFILE, "needs_sponsorship": True, "citizen_countries": {"taiwan"}},
+                                location)
+
+
+@pytest.mark.parametrize("location", ["Global - Remote Work", "Remote, Taiwan", "Taipei, Taiwan"])
+def test_citizen_needs_no_sponsorship_at_home_or_worldwide_remote(location):
+    # Enveritas, live 2026-12-22: "Yes - I will require sponsorship" for a
+    # Taiwan citizen on a "Global - Remote Work" job.
+    assert _sel(SPONSOR_Q, SPONSOR_OPTS, _tw_citizen(location)) == SPONSOR_OPTS[0]
+
+
+def test_citizen_still_needs_sponsorship_abroad():
+    assert _sel(SPONSOR_Q, SPONSOR_OPTS, _tw_citizen("Remote (United States)")) == SPONSOR_OPTS[1]
+    q = "Will you now or in the future require sponsorship to work in the United States?"
+    assert _sel(q, ["Yes", "No"], _tw_citizen("Global - Remote Work")) == "Yes"
+
+
+def test_without_citizen_countries_the_flag_still_decides():
+    # An F-1 student is authorized where they live but not a citizen there.
+    f1 = ac.with_job_location({**PROFILE, "needs_sponsorship": True}, "Global - Remote Work")
+    assert _sel(SPONSOR_Q, SPONSOR_OPTS, f1) == SPONSOR_OPTS[1]
+
+
+def test_build_profile_reads_citizen_countries():
+    p = ac.build_profile(first_name="A", last_name="B", email="a@b.c", citizen_countries="Taiwan")
+    assert p["citizen_countries"] == {"taiwan"}
+    assert p["authorized_countries"] == {"taiwan"}  # a citizen is authorized there
