@@ -640,6 +640,10 @@ register(AutomationSpec(
         Field("authorized_countries", "text", "Authorized To Work In", placeholder="Taiwan",
               help="Countries you may work in. A question naming another country "
                    "(e.g. 'authorized to work in the US?') is answered No / needs sponsorship."),
+        Field("citizen_countries", "text", "Citizen / Permanent Resident Of", placeholder="Taiwan",
+              help="Countries where you never need visa sponsorship. A sponsorship question for a job "
+                   "there, or for a worldwide-remote job you would do from there, is answered No even "
+                   "with 'Needs visa sponsorship' on. Leave blank if you are there on a temporary visa."),
         Field("school", "text", "School (highest degree)", placeholder="National Taiwan University",
               help="Used by boards that require an Education section."),
         Field("degree", "text", "Degree", placeholder="Master's Degree"),
