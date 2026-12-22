@@ -915,3 +915,34 @@ def test_runner_resume_folder_uploads_the_variant_matching_each_title(runner, tm
                     "Backend Engineer": "swe_template.pdf"}
     assert [e.get("resume") for e in out["applied"]] == \
         ["ai_eng_template.pdf", "infra_eng_template.pdf", "swe_template.pdf"]
+
+
+# --- remote_scope also filters the employer board's own location (live 2026-12-22) ---
+
+def test_outside_scope_drops_jobs_pinned_to_other_countries():
+    from src.automation.tools.ats_apply_tool import _outside_scope
+    scope = ("Taiwan", "Asia", "APAC")
+    for loc in ("Remote (United States)", "Canada Remote", "US | Remote | United States (Remote)",
+                "Remote - India", "Remote, USA"):
+        assert _outside_scope(loc, scope), loc
+    for loc in ("Remote", "", "Remote - Worldwide", "Anywhere", "Taipei, Taiwan", "Remote (APAC)"):
+        assert not _outside_scope(loc, scope), loc
+
+
+def test_discover_applies_remote_scope_only_to_sourced_refs(monkeypatch):
+    from src.automation.tools import ats_apply_tool as t
+    from src.automation.tools.ats_router import BoardRef
+    jobs = [{"platform": "greenhouse", "token": "acme", "job_id": "1", "title": "Software Engineer",
+             "location": "Remote (United States)"},
+            {"platform": "greenhouse", "token": "acme", "job_id": "2", "title": "Software Engineer",
+             "location": "Remote - Worldwide"}]
+    monkeypatch.setattr(t, "discover_with_hint", lambda *a, **k: list(jobs))
+    ref = BoardRef("greenhouse", "acme")
+    stats: dict = {}
+    picked, _ = t._discover(None, [ref], {"greenhouse": object()}, ["software engineer"], [],
+                            lambda *_: None, [], {ref}, ("Taiwan", "APAC"), stats)
+    assert [j["job_id"] for j in picked] == ["2"] and stats == {"filtered_by_scope": 1}
+    # A board the user pasted is their pick: no scope filter.
+    picked, _ = t._discover(None, [ref], {"greenhouse": object()}, ["software engineer"], [],
+                            lambda *_: None, [], set(), ("Taiwan", "APAC"), {})
+    assert [j["job_id"] for j in picked] == ["1", "2"]
