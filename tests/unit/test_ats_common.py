@@ -902,3 +902,64 @@ def test_listing_filter_reject_reasons():
     assert f.reject(["contract"], ["USA"]) == "scope"
     assert f.reject(["contract"], [], onsite=True) == "scope"  # onsite is never remote
     assert ac.ListingFilter(["contract"]).reject(["contract"], [], onsite=True) == ""
+
+
+# --- Live 2026-12-22 dry run (remote boards): residence / location / basis ---
+
+def _sel(label, options, profile):
+    a = ac.answer_question(Question("q", label, "select", required=True, options=options), profile)
+    return a and a["value"]
+
+
+US_JOB = ac.with_job_location({**PROFILE, "needs_sponsorship": True}, "Remote (United States)")
+
+
+@pytest.mark.parametrize("label", [
+    "Are you currently eligible to work in your country of residence?",
+    "Are you legally authorized to work in the country you reside?",
+])
+def test_residence_authorization_is_judged_where_you_live(label):
+    # Grafana / Okta: a Taiwan citizen living in Taiwan was answered "No".
+    assert _sel(label, ["Yes", "No"], US_JOB) == "Yes"
+
+
+def test_residence_sponsorship_is_no_when_authorized_where_you_live():
+    # Grafana: "…sponsorship to continue working in your country of residence?"
+    q = "Do you now or in the future require visa sponsorship to continue working in your country of residence?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "No"
+    # GitLab: "No" — not "Yes, EU Blue Card".
+    q = "Will you now or in the future require sponsorship for a visa to remain in your current location?"
+    assert _sel(q, ["No", "Yes, Netherlands Highly Skilled Migrant Visa", "Yes, EU Blue Card"], US_JOB) == "No"
+    # The job's own country still needs sponsorship.
+    q = "Will you now or at any point in the future require visa sponsorship to work in the United States?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "Yes"
+
+
+def test_basis_of_right_to_work_picks_the_sponsorship_statement():
+    # BeyondTrust: "No" fuzzy-matched "…work permit NOT requiring sponsorship".
+    opts = ["I have the right to work in the country of employment on a permanent basis",
+            "I have or will obtain a work permit not requiring sponsorship/immigration support from BeyondTrust",
+            "I will require sponsorship or other immigration support to obtain the right to work in the country of employment"]
+    q = "Please confirm the basis of your right to work in the country of employment:"
+    assert _sel(q, opts, US_JOB) == opts[2]
+    # Without a sponsorship statement it is skipped, never guessed.
+    assert _sel(q, opts[:2], US_JOB) is None
+
+
+def test_located_in_the_jobs_location_is_a_fact_no_extra_answer_overrides():
+    # CircleCI: a "willing to work: Yes" keyword answer claimed "Yes".
+    p = {**US_JOB, "extra_answers": [("willing to work", "Yes")]}
+    q = "Are you located in and willing to work in the location where the job is posted? (Remote, US/UK/CAN)"
+    assert _sel(q, ["Yes", "No"], p) == "No"
+    assert _sel(q, ["Yes", "No"], ac.with_job_location(p, "Taipei, Taiwan")) == "Yes"
+
+
+def test_located_or_willing_to_relocate_never_claims_to_live_there():
+    # Tailscale: "relocate: Yes" mapped onto "Yes, I live in the US."
+    opts = ["Yes, I live in the US.", "No, but I am willing to relocate.", "No, and I am not willing to relocate."]
+    q = "Are you located in or willing to relocate to the United States?"
+    assert _sel(q, opts, {**US_JOB, "extra_answers": [("relocate", "Yes")]}) == opts[1]
+    assert _sel(q, opts, {**US_JOB, "extra_answers": [("relocate", "No")]}) == opts[2]
+    assert _sel(q, opts, US_JOB) is None  # unknown willingness: skip, don't guess
+    tw = "Are you located in or willing to relocate to Taiwan?"
+    assert _sel(tw, ["Yes, I live in Taiwan.", "No, but I am willing to relocate."], US_JOB) == "Yes, I live in Taiwan."

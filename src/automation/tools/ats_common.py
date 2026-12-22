@@ -372,6 +372,19 @@ def job_countries(location: str) -> set[str] | None:
 _UNKNOWN = object()
 
 
+_RESIDENCE_Q = re.compile(
+    r"where you (currently )?(reside|live|are (currently )?based)|"
+    r"country (where |that |in which )?you (currently )?(reside|live|are (currently )?based)|"
+    r"your (current )?(country of residence|place of residence|country of domicile|current location)|"
+    r"\byour current (country|location)\b")
+
+
+def _home_countries(profile: dict) -> set[str]:
+    """Countries the candidate lives in, from the profile's location."""
+    loc = (profile.get("location") or "").lower()
+    return countries_in(loc) | {n for n, pat in _CITIES.items() if re.search(pat, loc)}
+
+
 def _authorized_for(lbl: str, profile: dict):
     """Authorization the question is about, from authorized_countries.
 
@@ -386,11 +399,12 @@ def _authorized_for(lbl: str, profile: dict):
     named = countries_in(lbl)
     if named:
         return named <= allowed
-    # "…in the country where you currently reside / are based?" is about where
-    # you live, not where the job is.
-    if re.search(r"where you (currently )?(reside|live|are (currently )?based)", lbl):
-        loc = (profile.get("location") or "").lower()
-        here = countries_in(loc) | {n for n, pat in _CITIES.items() if re.search(pat, loc)}
+    # "…in the country where you currently reside / are based?", "…in your
+    # country of residence?", "…to remain in your current location?" are about
+    # where you live, not where the job is (Grafana, Okta, GitLab: live
+    # 2026-12-22 answered "No" for a Taiwan citizen living in Taiwan).
+    if _RESIDENCE_Q.search(lbl):
+        here = _home_countries(profile)
         return (here <= allowed) if here else _UNKNOWN
     jc = profile.get("job_countries")
     if jc is None:  # no job context (e.g. planning without a location)
@@ -671,6 +685,10 @@ def company_names(profile: dict) -> list[str]:
     return [n for n in dict.fromkeys(n.strip() for n in names) if n]
 
 
+_LOCATED_IN_JOB_Q = re.compile(
+    r"\b(are you|do you) (currently )?(located|based|living|live|residing|reside) in\b.{0,60}?"
+    r"\b(location|country|countries|country\(s\)|city|region) (where|in which|that) (the |this )?"
+    r"(job|role|position|opening)")
 _NOTE_RE = re.compile(r"\bnote\s*:|for (the )?purposes? of this question|\bplease note\b")
 
 
@@ -690,6 +708,17 @@ def rule_answer(label: str, profile: dict):
         mine = {_norm(c) for c in profile.get("applied_companies") or ()}
         if mine and any(_norm(n) in mine for n in company_names(profile)):
             return "Yes"
+    # "Are you located in and willing to work in the location where the job is
+    # posted?" is a fact about where you live: no keyword answer ("willing to
+    # work: Yes") may override it (CircleCI, live 2026-12-22 answered "Yes").
+    if _LOCATED_IN_JOB_Q.search(asked):
+        jc = profile.get("job_countries")
+        here = _home_countries(profile)
+        if jc is None or not here:
+            return None
+        if "*" in jc:
+            return "Yes"
+        return yes_no(bool(jc) and here <= jc) if jc else "__skip__"
     for kw, ans in profile.get("extra_answers") or []:
         if kw.lower() in asked:
             return ans
@@ -725,6 +754,14 @@ def rule_answer(label: str, profile: dict):
         # Not authorized in the country at hand means "not authorized there" and
         # "would need sponsorship there" — never the blanket flags.
         needs = bool(profile.get("needs_sponsorship")) if ok is not False else True
+        jc = profile.get("job_countries") or set()
+        if ok is True and _RESIDENCE_Q.search(lbl) and "*" not in jc \
+                and not (jc & _home_countries(profile)):
+            # Asked about where you live, for a job in another country: the
+            # needs_sponsorship flag is about the job's country, not home.
+            # (A job at home keeps it: authorized now on a visa can still
+            # need sponsorship later — Intel / F-1.)
+            needs = False
         authorized = bool(profile.get("work_authorized", True)) if ok is None else ok
         # "Will you require sponsorship…" asks about sponsorship; "Are you
         # authorized to work … without sponsorship?" about authorization.
@@ -931,6 +968,36 @@ def _from_extra_answers(label: str, profile: dict, ans) -> bool:
     return False
 
 
+_LOCATED_OR_RELOCATE_Q = re.compile(
+    r"\b(located|based|living|live|reside|residing) in,? (and/)?or (be )?(willing|open|able) to relocate")
+_AUTH_BASIS_Q = re.compile(r"basis of (your )?(right|eligibility|authori[sz]ation) to work|"
+                           r"(right|eligibility) to work.{0,40}\b(basis|status|type)\b|"
+                           r"(work|immigration|visa) (authori[sz]ation )?status")
+_PLAIN_YES_NO = re.compile(r"\s*(yes|no)\s*[.!]?\s*$", re.I)
+_NEEDS_SPONSOR_OPT = re.compile(r"\b(will|would|do|shall|currently)\s+(require|need)\b.*"
+                                r"\b(sponsor\w*|immigration support|visa)\b", re.I)
+_NO_SPONSOR_OPT = re.compile(r"\bnot (require|need)|\bwithout\b|\bno sponsor", re.I)
+
+
+def _located_or_relocate_option(label: str, profile: dict, options: list[str]) -> str | None:
+    """The option for "located in or willing to relocate to <country>?": live
+    there → the "yes, I live there" one; else the "willing / not willing to
+    relocate" one, by the profile's own relocation answer. None if unsure."""
+    named, here = countries_in(label.lower()), _home_countries(profile)
+    if not named or not here:
+        return None
+    if named <= here:
+        return next((o for o in options if re.match(r"\s*yes\b", o, re.I)
+                     and not re.search(r"relocat", o, re.I)), None)
+    willing = rule_answer("Are you willing to relocate?", profile)
+    if willing == "Yes":
+        return next((o for o in options if re.search(r"willing to relocate|open to relocat", o, re.I)
+                     and not re.search(r"\bnot (willing|open)", o, re.I)), None)
+    if willing == "No":
+        return next((o for o in options if re.search(r"\bnot (willing|open)", o, re.I)), None)
+    return None
+
+
 _YES_NO_Q = re.compile(r"\s*(are|am|do|does|did|have|has|had|is|was|were|will|would|can|could|"
                        r"should|shall|may)\b", re.I)
 
@@ -951,9 +1018,27 @@ def answer_question(q: Question, profile: dict,
     def ans_dict(value) -> dict:
         return {"field": q.key, "kind": kind, "value": value, "label": label}
 
+    if kind == "select" and _LOCATED_OR_RELOCATE_Q.search(label.lower()):
+        # "Are you located in or willing to relocate to the United States?"
+        # with "Yes, I live in the US." / "No, but I am willing to relocate."
+        # options: a plain "Yes" (from "relocate: Yes") picked the first — a
+        # claim to live there (Tailscale, live 2026-12-22). Decide it here.
+        pick = _located_or_relocate_option(label, profile, options)
+        return ans_dict(pick) if pick else None
     ans = rule_answer(label, profile)
     if ans == "__skip__":
         return None  # must not be guessed — neither by rules nor the LLM
+    if kind == "select" and ans in ("Yes", "No") and _AUTH_BASIS_Q.search(label.lower()) \
+            and not any(_PLAIN_YES_NO.match(o) for o in options):
+        # "Please confirm the basis of your right to work" with statements for
+        # options: "No" fuzzy-matched "…work permit NOT requiring sponsorship"
+        # (BeyondTrust, live 2026-12-22). Only the "will require sponsorship"
+        # statement is safe to pick for "not authorized"; skip otherwise.
+        if ans == "No":
+            pick = next((o for o in options if _NEEDS_SPONSOR_OPT.search(o)
+                         and not _NO_SPONSOR_OPT.search(o)), None)
+            return ans_dict(pick) if pick else None
+        return None
     if kind == "multiselect" and isinstance(ans, list):
         picks = to_options(ans, options, label)
         return ans_dict(picks) if picks else None

@@ -37,6 +37,7 @@ from src.automation.tools.ats_common import (
     build_profile,
     first_visible,
     interleave,
+    job_countries,
     launch_browser,
     load_ledger,
     match_title,
@@ -44,6 +45,7 @@ from src.automation.tools.ats_common import (
     off_loop,
     parse_employment_types,
     record_applied,
+    scope_matches,
     split_list,
     url_path_has,
     visible_text,
@@ -351,13 +353,26 @@ def _unresolve(resolved_leads: dict, candidates: list[dict], manual: list[dict],
     return manual
 
 
+def _outside_scope(location: str, remote_scope: tuple) -> bool:
+    """Does a board job's location name only countries outside ``remote_scope``?
+    Unknown / country-less ("Remote") and worldwide locations stay in."""
+    jc = job_countries(location)
+    if not jc or "*" in jc:
+        return False
+    return not scope_matches([location], list(remote_scope))
+
+
 def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
               locations: list[str], log: Callable, warnings: list,
-              sourced: set | frozenset = frozenset()) -> tuple[list[dict], int]:
+              sourced: set | frozenset = frozenset(), remote_scope: tuple = (),
+              stats: dict | None = None) -> tuple[list[dict], int]:
     """Matching jobs across ``refs``, interleaved by board. A job ref the user
     pasted is an explicit pick and skips the filters; a ref found by a discovery
-    source (``sourced``) is still filtered by title and location. Each board is
-    listed once, however many refs point at it."""
+    source (``sourced``) is still filtered by title and location — and, with a
+    ``remote_scope``, by where the board says the job is: a job that names only
+    other countries ("Remote (United States)") is dropped and counted in
+    ``stats["filtered_by_scope"]``. Each board is listed once, however many refs
+    point at it."""
     by_board: dict[tuple, list[dict]] = {}  # picked jobs, grouped per board for round-robin
     total = 0
     listings: dict[tuple, list[dict] | None] = {}
@@ -393,6 +408,13 @@ def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
                 continue
             if not (ref.job_id and explicit) and \
                     not match_title(j.get("title", ""), j.get("location", ""), keywords, locations):
+                continue
+            if remote_scope and not explicit and _outside_scope(j.get("location", ""), remote_scope):
+                # The source listed it as remote, but the employer's own board
+                # pins it to countries outside the scope (live 2026-12-22: 19
+                # US/Canada-only roles prepared for a Taiwan-based candidate).
+                if stats is not None:
+                    stats["filtered_by_scope"] = stats.get("filtered_by_scope", 0) + 1
                 continue
             key = (j["platform"], j["token"].lower(), j["job_id"].lower())
             if key in seen:
@@ -547,8 +569,14 @@ def run_ats_apply(
                     sourced.add(ref)
             base["manual"] = source_manual[:100]
         log("Discovering jobs via each ATS's public API...")
+        scope_stats: dict = {}
         candidates, total_listed = _discover(client, refs, adapters, split_list(keywords),
-                                             split_list(location), log, warnings, sourced)
+                                             split_list(location), log, warnings, sourced,
+                                             listing_filter.remote_scope, scope_stats)
+        if scope_stats.get("filtered_by_scope"):
+            base["filtered_by_scope"] = base.get("filtered_by_scope", 0) + scope_stats["filtered_by_scope"]
+            log(f"{scope_stats['filtered_by_scope']} board job(s) outside remote scope "
+                f"{', '.join(listing_filter.remote_scope)} dropped")
         if resolved_leads:
             source_manual = _unresolve(resolved_leads, candidates, source_manual, base)
         # A résumé is only needed when something can actually be auto-applied
