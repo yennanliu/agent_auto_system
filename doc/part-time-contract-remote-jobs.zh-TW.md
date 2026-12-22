@@ -282,6 +282,15 @@ employment_type, linkedin_url, apply_url, ats, ats_supported`）。`linkedin_app
 BambooHR，`ats_apply` 只把它們列為手動應徵），可直接貼到 `ats_apply` 的 `boards`，或在 pipeline
 中串接：`"boards": "{{steps.0.result.ats_boards}}"`。
 
+**只收集外部應徵職缺（`external_only`）。** `external_only: true`（隱含 `include_external`）只列出
+外部應徵職缺：Easy Apply 職缺（或讀不到職缺 JSON 的）在相關性判斷前就略過、絕不開啟，所以
+LinkedIn 每日 Easy Apply 上限不會中斷掃描；`max_applications` 改為計算 ats_apply 支援的
+`external[]` 筆數。完整的「LinkedIn → 公司網站應徵」可以做成一個 `pipeline` job：每個市場一個
+`linkedin_apply` 步驟，最後接一個 `ats_apply`，其 `boards` 設為
+`"{{steps.0.result.ats_boards}},{{steps.1.result.ats_boards}}"`。先用 `ats_apply` 的
+`dry_run: true` 檢查 `applied[]`／`skipped[]`，確認後再以 `dry_run: false` 重跑。不支援的平台
+仍留在 `external[]` 供手動應徵。
+
 ### 6.4 提案流程：`freelancer_bids` → 多個接案平台
 
 接案平台的流程都長一樣：**搜尋 → 篩選（預算、類型、競爭程度）→ LLM 只依事實起草提案 →

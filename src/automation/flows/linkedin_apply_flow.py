@@ -57,6 +57,7 @@ class LinkedInApplyState(BaseModel):
     remote: bool = False           # only search remote jobs (LinkedIn f_WT=2)
     job_types: str = ""            # e.g. "part-time, contract" — checked per posting; "" = any
     include_external: bool = False  # also list external-apply jobs (external[] / ats_boards)
+    external_only: bool = False     # only list external-apply jobs; never open Easy Apply
     phone: str = ""                # phone for the Easy Apply contact question
     nationality: str = "Taiwanese"  # default answer to nationality/citizenship questions
     years_experience: int = 3      # default answer to "years of experience" questions
@@ -173,6 +174,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             max_pages=self.state.max_pages,
             dry_run=self.state.dry_run,
             include_external=self.state.include_external,
+            external_only=self.state.external_only,
             relevance_fn=relevance_fn,
             log=lambda m: append_log(self.state.run_id, m),
         )

@@ -300,6 +300,29 @@ supported job URLs (Workday / Personio / BambooHR excluded — `ats_apply` lists
 those for manual apply), ready to paste into `ats_apply`'s `boards` or to pipe in a
 pipeline step: `"boards": "{{steps.0.result.ats_boards}}"`.
 
+**External-only discovery (`external_only`).** `external_only: true` (implies
+`include_external`) lists *only* external-apply jobs: an Easy Apply job — or one
+whose posting JSON couldn't be read — is skipped before the relevance judge and
+never opened, so LinkedIn's daily Easy Apply limit can't stop the scan, and
+`max_applications` counts the ATS-supported `external[]` rows instead of
+submissions. This is the LinkedIn → employer-site apply path end to end, as one
+`pipeline` job (one `linkedin_apply` step per market, then one `ats_apply`):
+
+```json
+{"steps": [
+  {"job_type": "linkedin_apply", "payload": {"keywords": "Forward Deployed Engineer, AI Engineer",
+    "location": "Singapore", "job_types": "full-time", "external_only": true, "max_applications": 30}},
+  {"job_type": "linkedin_apply", "payload": {"keywords": "Forward Deployed Engineer, AI Engineer",
+    "location": "United Kingdom", "job_types": "full-time", "external_only": true, "max_applications": 30}},
+  {"job_type": "ats_apply", "payload": {"boards": "{{steps.0.result.ats_boards}},{{steps.1.result.ats_boards}}",
+    "max_applications": 50, "dry_run": true, "...": "candidate profile fields"}}
+]}
+```
+
+Run it with `ats_apply` `dry_run: true` first, check `applied[]` / `skipped[]`, then
+re-run with `dry_run: false`. Jobs on an ATS `ats_apply` doesn't support stay in
+`external[]` for a manual apply.
+
 ### 6.4 A proposal family: `freelancer_bids` → marketplaces
 
 Freelance marketplaces share one shape: **search → filter (budget, type, competition) →
