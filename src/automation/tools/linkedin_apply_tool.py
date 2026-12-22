@@ -416,7 +416,9 @@ def _fetch_job_posting(page, job_id: str) -> dict:
 def external_entry(job: dict, posting: dict) -> dict:
     """A result row for an external-apply job (``external[]``). Routes the
     employer's apply URL with ats_router.detect_ats; ``ats_supported`` is True
-    only for platforms ats_apply actually applies to."""
+    only for platforms ats_apply actually applies to, and only when the URL names
+    one job: a board-only link would let ats_apply pick *any* opening on that
+    board, so it stays a manual lead."""
     from src.automation.tools.ats_router import detect_ats
     url = posting.get("apply_url") or ""
     ref = detect_ats(url) if url else None
@@ -429,7 +431,8 @@ def external_entry(job: dict, posting: dict) -> dict:
         "linkedin_url": job.get("url", ""),
         "apply_url": url,
         "ats": ref.platform if ref else "",
-        "ats_supported": bool(ref and ref.supported and ref.platform not in _MANUAL_ATS),
+        "ats_supported": bool(ref and ref.supported and ref.job_id
+                              and ref.platform not in _MANUAL_ATS),
     }
 
 
@@ -1338,7 +1341,8 @@ def run_linkedin_apply(
                                 # Never open an Easy Apply job (or one whose apply
                                 # method couldn't be read) in this mode — skipped
                                 # before the relevance judge, which would be wasted.
-                                why = ("Easy Apply job (external_only)" if posting
+                                why = ("Easy Apply job (external_only)"
+                                       if posting and posting.get("easy_apply") is True
                                        else "apply method unknown (external_only)")
                                 job.update(status="skipped", reason=why)
                                 log(f"↷ {jid}: {why} — next")

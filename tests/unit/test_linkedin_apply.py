@@ -422,3 +422,22 @@ def test_run_external_only_budget_counts_ats_supported(monkeypatch, tmp_path):
     # The manual (unsupported) job doesn't count: stops after 2 supported ones.
     assert [e["job_id"] for e in r["external"]] == ["1", "2", "3"]
     assert r["jobs_found"] == 3
+
+
+def test_external_only_unknown_apply_method_reason(monkeypatch, tmp_path):
+    no_method = {"data": {"jobState": "LISTED", "formattedEmploymentStatus": "Full-time"},
+                 "included": []}
+    r, opened, _ = _fake_run(monkeypatch, tmp_path, [_job("1")], {"1": no_method},
+                             external_only=True)
+    assert t.parse_job_posting(no_method)["easy_apply"] is None
+    assert opened == []
+    assert r["skipped"][0]["reason"] == "apply method unknown (external_only)"
+
+
+def test_external_entry_board_only_link_is_not_supported():
+    job = _job("9")
+    board = t.external_entry(job, {"apply_url": "https://jobs.lever.co/acme"})
+    one = t.external_entry(job, {"apply_url": "https://jobs.lever.co/acme/1b2c3d4e-0000-4000-8000-000000000000"})
+    assert board["ats"] == "lever" and board["ats_supported"] is False
+    assert one["ats_supported"] is True
+    assert t.ats_boards_string([board, one]) == one["apply_url"]

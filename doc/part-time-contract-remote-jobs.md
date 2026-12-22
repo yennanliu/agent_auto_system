@@ -319,9 +319,15 @@ submissions. This is the LinkedIn → employer-site apply path end to end, as on
 ]}
 ```
 
-Run it with `ats_apply` `dry_run: true` first, check `applied[]` / `skipped[]`, then
-re-run with `dry_run: false`. Jobs on an ATS `ats_apply` doesn't support stay in
-`external[]` for a manual apply.
+Run it with `ats_apply` `dry_run: true` first and check `applied[]` / `skipped[]`.
+Then submit **those reviewed jobs**: start a standalone `ats_apply` job whose
+`boards` is the dry run's `ats_boards` string with `dry_run: false` — don't re-run
+the whole pipeline live, which searches LinkedIn again and may pick different jobs.
+Only an apply URL naming one job counts as supported (`ats_supported`): a link to a
+whole employer board would let `ats_apply` choose any opening there, so it stays in
+`external[]` for a manual apply, like jobs on an ATS `ats_apply` doesn't support.
+If a step errors (say one market's scan fails), the pipeline stops before any later
+apply/submit/send step instead of running it on the partial result.
 
 ### 6.4 A proposal family: `freelancer_bids` → marketplaces
 

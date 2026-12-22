@@ -288,8 +288,11 @@ LinkedIn 每日 Easy Apply 上限不會中斷掃描；`max_applications` 改為�
 `external[]` 筆數。完整的「LinkedIn → 公司網站應徵」可以做成一個 `pipeline` job：每個市場一個
 `linkedin_apply` 步驟，最後接一個 `ats_apply`，其 `boards` 設為
 `"{{steps.0.result.ats_boards}},{{steps.1.result.ats_boards}}"`。先用 `ats_apply` 的
-`dry_run: true` 檢查 `applied[]`／`skipped[]`，確認後再以 `dry_run: false` 重跑。不支援的平台
-仍留在 `external[]` 供手動應徵。
+`dry_run: true` 檢查 `applied[]`／`skipped[]`；確認後，另開一個獨立的 `ats_apply` job，`boards`
+填 dry run 結果的 `ats_boards`、設 `dry_run: false` 送出——不要把整個 pipeline 以正式模式重跑，那會
+重新搜尋 LinkedIn，可能挑到不同的職缺。只有指向單一職缺的網址才算支援（`ats_supported`）：指向整個
+公司職缺板的連結會讓 `ats_apply` 自行挑選任一職缺，因此和不支援的平台一樣留在 `external[]` 供手動應徵。
+若某個步驟出錯（例如某個市場的掃描失敗），pipeline 會在之後的應徵／送出步驟前停止，不會用不完整的結果繼續。
 
 ### 6.4 提案流程：`freelancer_bids` → 多個接案平台
 
