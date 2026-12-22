@@ -44,7 +44,8 @@ import time
 from collections.abc import Callable
 
 from src.automation.tools.ats_common import noop
-from src.automation.tools.ats_router import BoardRef
+from src.automation.tools.ats_router import BoardRef, detect_ats
+from src.automation.tools.ats_sources import _links, _route
 
 RESOLVER_PLATFORMS = ("greenhouse", "lever", "ashby", "workable", "recruitee", "teamtailor")
 _WIDE = ("greenhouse", "lever", "ashby")           # probed with every token spelling
@@ -53,6 +54,14 @@ _NARROW = ("workable", "recruitee", "teamtailor")  # compact token only
 # (a header, not a title) and Seek / JobStreet (applied by seek_apply) are not.
 RESOLVABLE_SOURCES = frozenset({"remoteok", "remotive", "weworkremotely", "himalayas", "jobicy",
                                 "arbeitnow", "workingnomads"})
+# Leads whose link is the employer's OWN site (an HN post's careers page): the
+# resolver reads that page for ATS links, then falls back to a name probe
+# corroborated by the roles the post names (see ``_resolve_sites``).
+SITE_SOURCES = frozenset({"hn"})
+MAX_SITE_FETCHES = 30       # careers pages fetched per run
+SITE_MAX_BYTES = 800_000
+_BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+               "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 DEFAULT_CACHE_PATH = "data/ats_resolver.json"
 BOARD_CACHE_PATHS = ("data/greenhouse_boards.json", "data/ats_boards.json")
 MAX_COMPANIES = 30          # companies probed live per run (cache answers are free)
@@ -237,10 +246,130 @@ class _Run:
         return None
 
 
+# ── employer sites (HN posts) ────────────────────────────────────────────────
+
+def fetch_page(client, url: str) -> str | None:
+    """The HTML at ``url`` (a GET, like a browser would), or None on any
+    failure — a bot wall (403), a non-HTML answer, a timeout."""
+    try:
+        resp = client.get(url, headers={"User-Agent": _BROWSER_UA, "Accept": "text/html,*/*;q=0.8"})
+    except Exception:  # noqa: BLE001 — a lookup aid, never a run failure
+        return None
+    if getattr(resp, "status_code", 0) != 200 or "html" not in (resp.headers.get("content-type") or "html"):
+        return None
+    return (resp.text or "")[:SITE_MAX_BYTES]
+
+
+def page_refs(page_html: str) -> list[BoardRef]:
+    """Supported ATS refs linked from an employer's page; a company's job links
+    win over its bare board link (as in an HN post)."""
+    return _route(_links(page_html))[0]
+
+
+_ROLE_NOISE = re.compile(r"\b(remote|onsite|on-site|hybrid|full[- ]?time|part[- ]?time|contract(or)?|"
+                         r"intern(ship)?s?|visa|equity|salary|worldwide|anywhere|global|relocation)\b|"
+                         r"[$€£¥]|\d|https?:|www\.|\.(com|io|ai|dev|org|so|co)\b", re.I)
+
+
+def clean_company(name: str) -> str:
+    """"Enveritas (YC S18, non-profit)" → "Enveritas"; "Tether / Holepunch" → "Tether"."""
+    name = re.sub(r"\([^)]*\)|\[[^]]*\]", " ", name or "")
+    return re.split(r"\s+[/–—-]\s+|,", name)[0].strip()
+
+
+def header_roles(header: str) -> list[str]:
+    """The role titles an HN header names ("Acme | Backend Engineer, SRE |
+    Remote | Full-time" → ["backend engineer"]): every pipe part after the
+    company that isn't a location / type / pay / link, split on commas and
+    slashes, normalised, two words or more."""
+    roles: list[str] = []
+    for part in (header or "").split("|")[1:]:
+        for bit in re.split(r",|;|\s/\s|\band\b|&", re.sub(r"\([^)]*\)", " ", part)):
+            if _ROLE_NOISE.search(bit):
+                continue
+            role = norm_title(bit)
+            if len(role.split()) >= 2 and role not in roles:
+                roles.append(role)
+    return roles
+
+
+def role_listed(jobs: list[dict], roles: list[str]) -> bool:
+    """Does the board list one of the post's ``roles``? A role of three words
+    or more may sit inside a longer title ("backend software engineer" in
+    "Backend Software Engineer - Python/Postgres [Remote / Global]"); a
+    two-word one ("software engineer") is so common that only a title that IS
+    that role counts — "Lead Software Engineer, Backend" on another company's
+    board of the same name is not corroboration (CORTEX vs Cortex, live)."""
+    titles = [norm_title(re.sub(r"\([^)]*\)|\[[^]]*\]", " ", j.get("title", ""))) for j in jobs]
+    for r in roles:
+        if len(r.split()) >= 3 and any(f" {r} " in f" {t} " for t in titles):
+            return True
+        if r in titles:
+            return True
+    return False
+
+
+def _resolve_sites(run: _Run, leads: list[dict], fetch: Callable[[str], str | None],
+                   log: Callable) -> tuple[list[BoardRef], dict, list[dict], set[int]]:
+    """Site leads (an HN post's careers page) → ATS refs.
+
+    1. The page itself: ATS links on the employer's own careers page are the
+       employer's word — job links become job refs, a bare board link a board
+       ref (the run's keyword / location / scope filters then pick its jobs).
+    2. When the page is unreadable (a bot wall) or links no ATS: the name
+       probe ``run.board`` uses for board leads, accepted only when that board
+       lists one of the roles the post's header names — a token alone can be
+       another company with the same name.
+
+    Returns (refs, lead per ref, resolved records, ids of the leads used)."""
+    refs: list[BoardRef] = []
+    lead_for: dict[BoardRef, dict] = {}
+    resolved: list[dict] = []
+    used: set[int] = set()
+    fetched = 0
+    seen: set[str] = set()
+    for lead in leads:
+        company = clean_company(lead.get("company", ""))
+        key = norm_title(company)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        found: list[BoardRef] = []
+        via = ""
+        url = lead.get("url") or ""
+        if url.startswith("http") and detect_ats(url) is None and fetched < MAX_SITE_FETCHES:
+            fetched += 1
+            page = fetch(url)
+            found = page_refs(page) if page else []
+            via = "careers page"
+        roles = header_roles(lead.get("title", ""))
+        if not found and roles:
+            hit = run.board(company, "")
+            if hit and role_listed(hit[2], roles):
+                found, via = [BoardRef(hit[0], hit[1])], "name + role"
+        found = [r for r in found if r not in refs]
+        if not found:
+            continue
+        used.add(id(lead))
+        for ref in found:
+            refs.append(ref)
+            lead_for[ref] = lead
+            resolved.append({"source": lead.get("source", ""), "company": lead.get("company", ""),
+                             "title": lead.get("title", ""),
+                             "source_url": lead.get("source_url") or url,
+                             "board": f"{ref.platform}:{ref.company}", "job_id": ref.job_id,
+                             "url": url, "via": via,
+                             "employment_types": lead.get("employment_types", [])})
+        log(f"resolver: {company} → {', '.join(sorted({f'{r.platform}:{r.company}' for r in found}))} "
+            f"(via {via})")
+    return refs, lead_for, resolved, used
+
+
 def resolve_employers(client, leads: list[dict], adapters: dict, discover: Callable, *,
                       log: Callable = noop, cache_path: str | None = None,
                       board_cache_paths=BOARD_CACHE_PATHS, sleep: Callable = time.sleep,
-                      today: datetime.date | None = None) -> dict:
+                      today: datetime.date | None = None,
+                      fetch: Callable[[str], str | None] | None = None) -> dict:
     """Turn board leads into job refs on the employer's own ATS board.
 
     ``discover(adapter, client, ref)`` lists a board (``ats_apply_tool``'s
@@ -251,7 +380,8 @@ def resolve_employers(client, leads: list[dict], adapters: dict, discover: Calla
     cache_path = cache_path or os.getenv("ATS_RESOLVER_CACHE", DEFAULT_CACHE_PATH)
     candidates = [m for m in leads if m.get("source") in RESOLVABLE_SOURCES
                   and m.get("company") and m.get("title")]
-    if not candidates:
+    sites = [m for m in leads if m.get("source") in SITE_SOURCES and m.get("company")]
+    if not (candidates or sites):
         return {"refs": [], "resolved": [], "manual": list(leads), "warnings": [], "leads": {}}
     run = _Run(client, adapters, discover, load_cache(cache_path), load_board_caches(board_cache_paths),
                log, sleep, today or datetime.date.today())
@@ -298,12 +428,22 @@ def resolve_employers(client, leads: list[dict], adapters: dict, discover: Calla
                          "board": f"{platform}:{token}", "job_id": ref.job_id,
                          "url": job.get("url", ""), "employment_types": lead.get("employment_types", [])})
 
+    resolved_leads = {id(lead) for lead in lead_for.values()}
+    if sites:
+        site_refs, site_leads, site_resolved, used = _resolve_sites(
+            run, sites, fetch or (lambda url: fetch_page(client, url)), log)
+        refs += [r for r in site_refs if r not in refs]
+        lead_for.update(site_leads)
+        resolved += site_resolved
+        manual = [m for m in manual if id(m) not in used]
+        resolved_leads |= used
+
     if run.writes:
         try:
             save_cache(cache_path, run.writes)
         except OSError as exc:
             run.warnings.append(f"resolver: could not save its cache ({exc})")
-    log(f"resolver: {len(resolved)} of {len(candidates)} board lead(s) found on the employer's ATS "
+    log(f"resolver: {len(resolved_leads)} of {len(candidates) + len(sites)} lead(s) found on the employer's ATS "
         f"({run.requests} lookup(s))")
     return {"refs": refs, "resolved": resolved, "manual": manual, "warnings": run.warnings,
             "leads": lead_for}
