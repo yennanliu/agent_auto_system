@@ -6,7 +6,7 @@ import {
   setupDom, importUi, flush, setValue, jsonResponse, FakeEventSource, $,
 } from './harness.js';
 
-const ADMIN = { username: 'admin', is_admin: true, allowed_automations: '*' };
+const ADMIN = { id: 1, username: 'admin', is_admin: true, allowed_automations: '*' };
 const bespoke = (job_type, name) => ({ job_type, name, icon: '•', desc: '', custom_ui: true, fields: [], steps: [] });
 const MANIFEST = [
   { job_type: 'web_scraper', name: 'Web Scraper', icon: '🌐', desc: '', custom_ui: false,
@@ -642,9 +642,11 @@ describe('openAtsApplyFromLinkedIn', () => {
   test('prefills boards + the latest ats_apply profile, clears its search scope, forces dry-run', async () => {
     fetchMock.on('GET', '/api/jobs', () => [
       { id: 3, job_type: 'linkedin_apply', name: 'LI', payload: '{}' },
-      { id: 8, job_type: 'ats_apply', name: 'ATS old', payload: JSON.stringify({
+      { id: 9, job_type: 'ats_apply', name: 'Someone else', created_by: 99, payload: '{"first_name":"Other"}' },
+      { id: 8, job_type: 'ats_apply', name: 'ATS old', created_by: 1, payload: JSON.stringify({
         boards: 'old', sources: 'hn', keywords: 'SRE', location: 'Remote', first_name: 'Yen',
-        email: 'y@x.io', max_applications: 50, dry_run: false, school: 'NTU' }) },
+        email: 'y@x.io', max_applications: 50, dry_run: false, school: 'NTU',
+        create_workday_accounts: true }) },
       { id: 2, job_type: 'ats_apply', name: 'ATS older', payload: '{}' },
     ]);
     await jobs.openAtsApplyFromLinkedIn(77, BOARDS);
@@ -667,6 +669,7 @@ describe('openAtsApplyFromLinkedIn', () => {
     assert.equal(body.payload.boards, BOARDS);
     assert.equal(body.payload.school, 'NTU');  // non-form profile keys carried over
     assert.equal(body.payload.dry_run, true);
+    assert.equal(body.payload.create_workday_accounts, false);  // never inherited
     assert.ok(!('sources' in body.payload) || body.payload.sources === '');
   });
 

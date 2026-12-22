@@ -16,6 +16,7 @@ import { classifyCsv } from './forms/profit-health.js';
 import { addPipelineStep, collectPipelineSteps } from './forms/pipeline.js';
 import { cachedRuns, scrollToRun, loadHistory } from './runs.js';
 import { showProgress, startSSE } from './progress.js';
+import { CURRENT_USER } from './auth.js';
 
 // ── Form submit ───────────────────────────────────────────────────────────────
 
@@ -490,13 +491,20 @@ export async function openAtsApplyFromLinkedIn(runId, atsBoards) {
   let base = null;
   try {
     const resp = await fetch('/api/jobs');
-    if (resp.ok) base = (await resp.json()).find(j => j.job_type === 'ats_apply') || null;
+    // Admins get every user's jobs here: only ever copy the caller's own profile.
+    const me = CURRENT_USER ? CURRENT_USER.id : undefined;
+    if (resp.ok && me != null) {
+      base = (await resp.json()).find(j => j.job_type === 'ats_apply' && j.created_by === me) || null;
+    }
   } catch { base = null; }  // no profile to copy: open the form blank
   let prev = {};
   try { prev = base ? (typeof base.payload === 'string' ? JSON.parse(base.payload) : (base.payload || {})) : {}; }
   catch { prev = {}; }
   const nJobs = boards.split(',').filter(Boolean).length;
-  const payload = { ...prev, boards, max_applications: nJobs, dry_run: true };
+  // create_workday_accounts registers real accounts even in a dry run (it is one
+  // of ats_apply's safe_overrides): never inherit it into a hand-off.
+  const payload = { ...prev, boards, max_applications: nJobs, dry_run: true,
+    create_workday_accounts: false };
   ATS_HANDOFF_CLEARED.forEach(k => { delete payload[k]; });
 
   runForm.reset();
