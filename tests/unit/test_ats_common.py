@@ -260,6 +260,38 @@ def test_years_option_ranges_open_ended_and_exact():
     assert ac.years_option(["5+ years"], 12) == "5+ years"
     assert ac.years_option(["0", "1", "2"], 1) == "1"
     assert ac.years_option(["0-2", "3-5"], 9) is None
+    assert ac.years_option(["Less than 1 year", "1-3 years"], 0) == "Less than 1 year"
+    assert ac.years_option(["Less than 1 year", "1-3 years"], 1) == "1-3 years"
+
+
+def test_amounts_read_thousands_separators_and_k():
+    assert ac.amounts("70,000€ - 80,000€") == [70000, 80000]
+    assert ac.amounts("70.000 € or 70 000 €") == [70000, 70000]
+    assert ac.amounts("40k - 60k") == [40000, 60000]
+    assert ac.amounts("3-5 years, 1.5 yrs") == [3, 5, 1.5]
+
+
+_EUR_RANGES = ["Up to 70,000€", "70,000€ - 80,000€", "80,000€ - 90,000€", "More than 130,000€"]
+_EUR_Q = "What's your expected annual compensation (gross, in EUR)?"
+
+
+def test_pay_answer_maps_onto_the_range_that_contains_it():
+    # Regression (everai, live 2026-12-22): "50000" read "More than 130,000€"
+    # as "more than 130", so 50,000 picked the top bracket.
+    assert ac.to_option("50000", _EUR_RANGES, _EUR_Q) == "Up to 70,000€"
+    for answer in ("50,000€", "50,000 EUR per year", "50k EUR", "€50,000 gross / year"):
+        assert ac.to_option(answer, _EUR_RANGES, _EUR_Q) == "Up to 70,000€", answer
+    assert ac.to_option("75.000 €", _EUR_RANGES, _EUR_Q) == "70,000€ - 80,000€"
+    assert ac.to_option("200000", _EUR_RANGES, _EUR_Q) == "More than 130,000€"
+    assert ac.to_option("50,000€", ["Less than 40k", "40k - 60k", "60k - 80k"], "Salary") == "40k - 60k"
+
+
+def test_pay_answer_in_another_currency_or_period_picks_nothing():
+    assert ac.to_option("50,000 USD", _EUR_RANGES, _EUR_Q) is None
+    assert ac.to_option("1000 USD / month", _EUR_RANGES, _EUR_Q) is None
+    assert ac.to_option("4,000€ per month", _EUR_RANGES, _EUR_Q) is None
+    # Not a bare amount: a sentence is left to the other rules.
+    assert ac.to_option("I expect 50,000€ but am flexible", _EUR_RANGES, _EUR_Q) is None
 
 
 # ── country / location context ───────────────────────────────────────────────
