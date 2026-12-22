@@ -800,7 +800,7 @@ register(AutomationSpec(
     job_type="ats_apply", side_effects="external",
     # Even a dry run registers a candidate account at each Workday employer when
     # create_workday_accounts is on, so the safe mode pins that off too.
-    safe_overrides={"dry_run": True, "create_workday_accounts": False}, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
+    safe_overrides={"dry_run": True, "create_workday_accounts": False}, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
     name="ATS Apply", icon="🧭",
     flow_module="src.automation.flows.ats_apply_flow", flow_class="ATSApplyFlow",
     start_log="Discovering jobs via each ATS", temperature=0.2, browser=True,
@@ -831,8 +831,8 @@ register(AutomationSpec(
         for g in (
             (Field("boards", "text", "Job Boards",
                    placeholder="lever:palantir, https://jobs.ashbyhq.com/openai, workable:huggingface",
-                   help="Board or job URLs on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
-                        "Personio / BambooHR (listed for manual apply: CAPTCHA-protected forms) or "
+                   help="Board or job URLs on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
+                        "Lever / Personio / BambooHR (listed for manual apply: CAPTCHA-protected forms) or "
                         "Workday, or platform:token (greenhouse:figma). A job URL applies to that one job. "
                         "SmartRecruiters' apply page needs headed Chrome (its bot wall blocks headless). Optional when "
                         "Discovery Sources are set."),

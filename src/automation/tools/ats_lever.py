@@ -9,7 +9,13 @@
   * Apply: resume first (Lever parses it and may overwrite text fields), then
     every planned field by ``name``; the location box is an autocomplete.
     Confirmation: the ``/thanks`` page.
+
+Manual by default: Lever's apply pages carry hCaptcha, which is never solved or
+bypassed, and no automated Submit has ever reached the confirmation page (0 of
+64, Dec 2026). Jobs are still discovered and filtered, then listed under
+``manual``. ``ATS_LEVER_AUTO_APPLY=1`` turns the form filling back on.
 """
+import os
 import re
 
 from bs4 import BeautifulSoup
@@ -99,6 +105,11 @@ def parse_form(html: str) -> list[dict]:
 class LeverAdapter(Adapter):
     platform = "lever"
     label = "Lever"
+    manual_reason = ("its application form is protected by hCaptcha, which is never solved "
+                     "automatically — open apply_url to apply by hand")
+
+    def manual_reason_for(self, job: dict, profile: dict | None = None) -> str | None:
+        return None if os.getenv("ATS_LEVER_AUTO_APPLY", "0") == "1" else self.manual_reason
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{_API[ref.region]}/{ref.company}", params={"mode": "json"})

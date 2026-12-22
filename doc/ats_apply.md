@@ -1,9 +1,10 @@
 # ATS Apply (`ats_apply`)
 
 Auto-apply on employers' job boards across applicant-tracking systems, with no login.
-It applies on **Greenhouse, Lever, Ashby, Workable and SmartRecruiters**, and on **Workday**
+It applies on **Greenhouse, Ashby, Workable, Recruitee, Teamtailor and SmartRecruiters**, and on **Workday**
 at employers where you have an account and stored its password. Workday jobs at employers
-without a stored account are discovered and listed for manual apply. A sibling of `greenhouse_apply`: same profile
+without a stored account are discovered and listed for manual apply, and so are **Lever** jobs
+([why](#lever-listed-for-manual-apply-hcaptcha)). A sibling of `greenhouse_apply`: same profile
 fields, same LLM gates, same answer rules (shared through `tools/ats_common.py`).
 
 ## Boards
@@ -218,6 +219,10 @@ planned **before** the browser opens:
 - built-ins `candidate[first_name|last_name|email|phone]` (required when the label says
   "Required"), the résumé upload (`forms--inputs--upload`, `…-required-value`), the cover
   letter, and consent boxes;
+- an **Address** box some employers add (`candidate[location][query]`), answered with
+  `current_location` only when it is required. It is an autocomplete: typed text alone is
+  rejected ("Address can't be blank"), so a suggestion is picked, and the job is not sent
+  when none matches or the match is in another country;
 - questions: each `[data-question-mandatory]` block, with a hidden `question_id` and a
   `forms--inputs--<kind>` control: `text` (`[text]` / `[number]`), `boolean` (Yes/No),
   `choice` (radios, or checkboxes when multiple choice). Anything else is never guessed.
@@ -231,8 +236,22 @@ are set by the page's own script, as for any visitor.
 HTTP, filled, résumé uploaded, Submit found and not clicked. A long "Background check?"
 question there showed a shared-rule bug: the text mentions "criminal record", so the
 criminal-record rule answered **No**, but the question asks whether you *accept* the check.
-That rule now answers only questions about having a record. The confirmation after Submit
-hasn't been seen live.
+That rule now answers only questions about having a record.
+
+**Confirmation seen live** (Bluprintx, 2026-12-22): a real application with the Address box
+was sent and the confirmation text appeared.
+
+## Lever: listed for manual apply (hCaptcha)
+
+Lever's apply pages load hCaptcha. In real use no automated Submit ever reached the
+`/thanks` page: every one of 64 attempts up to 2026-12-22 ended `unconfirmed`, and each one
+used up `max_applications`. A CAPTCHA is never solved or bypassed, so Lever jobs are found
+and filtered as before, then listed under `manual[]` with the apply link.
+
+- A Lever job already in the ledger is **skipped, not listed**. For a `pending` one, check
+  your e-mail before applying by hand: the employer may have received it.
+- `ATS_LEVER_AUTO_APPLY=1` turns form filling back on (the live smoke script sets it, to keep
+  dry-running the form).
 
 ## Personio and BambooHR: discovery only (a bot check guards the form)
 
@@ -490,7 +509,7 @@ text.
 
 Every adapter has been **dry-run against real boards** (Palantir on Lever, OpenAI on
 Ashby, Hugging Face on Workable): the forms were opened and filled and the Submit button
-was found. The **post-submit confirmation** for Lever, Ashby and Workable has **not**
+was found. The **post-submit confirmation** for Lever and Workable has **not**
 been observed on a live site, because that would mean sending a real application. The
 markers (`/thanks`, the "Thank you for applying" and "Application submitted" texts) come
 from the platforms' known flows and are covered by the hermetic e2e fixtures. A wrong
@@ -528,6 +547,7 @@ uv run python scripts/ats_region_report.py asia --create-issue   # body + commen
 ATS_RESUME_PATH=/abs/path/resume.pdf   # falls back to GREENHOUSE_RESUME_PATH
 ATS_LEDGER=data/ats_applied.json
 ATS_HEADLESS=0                         # headed real Chrome by default (captchas)
+ATS_LEVER_AUTO_APPLY=0                 # 1 = fill Lever forms instead of listing them (hCaptcha)
 ```
 
 ## Tests

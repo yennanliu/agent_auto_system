@@ -946,3 +946,28 @@ def test_discover_applies_remote_scope_only_to_sourced_refs(monkeypatch):
     picked, _ = t._discover(None, [ref], {"greenhouse": object()}, ["software engineer"], [],
                             lambda *_: None, [], set(), ("Taiwan", "APAC"), {})
     assert [j["job_id"] for j in picked] == ["1", "2"]
+
+
+# ── Lever is manual by default (hCaptcha) ────────────────────────────────────
+
+class _LeverBoard(LeverAdapter):
+    def discover(self, client, ref, search=()):
+        return [{"platform": "lever", "token": "acme", "job_id": i, "title": "AI Engineer", "company": "acme",
+                 "location": "Remote", "url": f"u/{i}", "apply_url": f"u/{i}/apply"} for i in ("new", "maybe", "done")]
+
+
+def test_lever_jobs_are_manual_and_seen_ones_are_not_offered_again(runner, tmp_path, monkeypatch):
+    monkeypatch.delenv("ATS_LEVER_AUTO_APPLY", raising=False)
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"lever:acme/maybe": {"status": "pending"}, "lever:acme/done": {"status": "applied"}}))
+    out = runner({"lever": _LeverBoard()}, boards="lever:acme", dry_run=False)
+    assert [m["job_id"] for m in out["manual"]] == ["new"] and "hCaptcha" in out["manual"][0]["reason"]
+    reasons = {s["job_id"]: s["reason"] for s in out["skipped"]}
+    assert "never confirmed" in reasons["maybe"] and reasons["done"] == "already applied (ledger)"
+    assert out["applied_count"] == out["unconfirmed_count"] == 0
+    runner.launch.assert_not_called()
+
+
+def test_lever_form_filling_can_be_switched_back_on(monkeypatch):
+    monkeypatch.setenv("ATS_LEVER_AUTO_APPLY", "1")
+    assert LeverAdapter().manual_reason_for({}) is None

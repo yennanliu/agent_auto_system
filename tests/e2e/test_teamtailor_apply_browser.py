@@ -23,6 +23,33 @@ pytestmark = pytest.mark.e2e
 FORM = (Path(__file__).resolve().parents[1] / "fixtures" / "ats" / "teamtailor_form.html").read_text(encoding="utf-8")
 FACTS = "What is your citizenship: The rest of the world\naccept this step: Yes"
 
+# The Address box as served live by Bluprintx (2026-12-22), with a shim for its
+# suggestions: typing lists places, and only a click fills the hidden inputs.
+ADDRESS = r"""
+<div><label for="candidate_location">Address <sup>*</sup><span>Required</span></label>
+<input id="candidate_location" name="candidate[location][query]" role="combobox" type="text"
+       aria-controls="id_1-location-listbox">
+<input id="candidate_place_id" name="candidate[location][place_id]" type="hidden">
+<input id="candidate_country" name="candidate[location][country]" type="hidden">
+<ul role="listbox"><li role="option" style="display:none">Taiwan (+886)</li></ul>
+<div id="id_1-location-listbox" role="listbox"></div></div>
+<script>
+(function () {
+  const box = document.getElementById('candidate_location'), list = document.getElementById('id_1-location-listbox');
+  box.addEventListener('input', () => setTimeout(() => {
+    list.innerHTML = '';
+    for (const [text, country] of window.__places) {
+      const o = document.createElement('div');
+      o.setAttribute('role', 'option'); o.textContent = text;
+      o.onclick = () => { box.value = text; list.innerHTML = '';
+        document.getElementById('candidate_place_id').value = 'p1';
+        document.getElementById('candidate_country').value = country; };
+      list.appendChild(o);
+    }
+  }, 50));
+})();
+</script>"""
+
 SHIM = r"""
 <script>
 (function () {
@@ -142,3 +169,17 @@ def test_dry_run_never_sends(site, page, resume):
     before = len(submissions)
     entry = _run(page, base, resume, dry_run=True)
     assert entry["status"] == "prepared" and len(submissions) == before
+
+
+@pytest.mark.parametrize("places, ok", [
+    ([["Taipei City, Taiwan", "Taiwan"], ["New Taipei City, Taiwan", "Taiwan"]], True),
+    ([["Taipei Road, London, UK", "United Kingdom"]], False),    # another country's match
+    ([["Tapei Street, Oslo", "Norway"]], False),                 # nothing matches
+])
+def test_address_autocomplete_picks_a_place_or_refuses(page, places, ok):
+    page.set_content(f"<script>window.__places = {json.dumps(places)}</script>{ADDRESS}")
+    failed = tt.fill(page, [{"field": tt.LOCATION_FIELD, "kind": "location", "value": "Taipei, Taiwan",
+                             "label": "Address"}], print)
+    assert failed == ([] if ok else ["Address"])
+    if ok:
+        assert page.locator("#candidate_location").input_value() == "Taipei City, Taiwan"
