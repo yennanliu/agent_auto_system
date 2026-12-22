@@ -191,7 +191,7 @@ describe('submit builds the payload per job type', () => {
     assert.equal(body.name, 'LinkedIn 應徵: FDE (dry-run)');
     assert.deepEqual(body.payload, {
       keywords: 'FDE', years_experience: 3, max_applications: 5, max_pages: 10, remote: false,
-      expand_keywords: false, include_external: false, dry_run: true, location: 'Taiwan', nationality: 'Taiwanese',
+      expand_keywords: false, include_external: false, external_only: false, dry_run: true, location: 'Taiwan', nationality: 'Taiwanese',
       task_filter: 'AI, software, backend, python, cloud, infra', ...LLM,
     });
   });
@@ -202,12 +202,12 @@ describe('submit builds the payload per job type', () => {
       val('li-years', '0'); val('li-location', ''); val('li-nationality', ''); val('li-filter', '');
       val('li-phone', '0912'); chk('li-remote', true); chk('li-dry-run', false);
       val('li-max', 'x'); val('li-max-pages', '3'); val('li-job-types', ' part-time, contract ');
-      chk('li-include-external', true);
+      chk('li-include-external', true); chk('li-external-only', true);
     });
     assert.equal(body.name, 'LinkedIn 應徵: Forward Deployed Engineer, AI Engineer');
     assert.deepEqual(body.payload, {
       keywords: 'Forward Deployed Engineer, AI Engineer', years_experience: 0, max_applications: 5,
-      max_pages: 3, remote: true, expand_keywords: true, include_external: true, dry_run: false, phone: '0912',
+      max_pages: 3, remote: true, expand_keywords: true, include_external: true, external_only: true, dry_run: false, phone: '0912',
       job_types: 'part-time, contract', ...LLM,
     });
     fetchMock.reset();
@@ -450,7 +450,7 @@ describe('rerun', () => {
       payload: JSON.stringify({
         keywords: 'FDE', expand_keywords: true, years_experience: 0, max_applications: 9,
         remote: true, dry_run: false, nationality: 'Japanese', resume_path: '/r.pdf', job_types: 'part-time',
-        include_external: true, llm_provider: 'anthropic', llm_model: 'claude-sonnet-5-5',
+        include_external: true, external_only: true, llm_provider: 'anthropic', llm_model: 'claude-sonnet-5-5',
       }),
     });
     assert.ok(!$('modal').classList.contains('hidden'));
@@ -464,6 +464,7 @@ describe('rerun', () => {
     assert.equal($('li-nationality').value, 'Japanese');
     assert.equal($('li-job-types').value, 'part-time');
     assert.equal($('li-include-external').checked, true);
+    assert.equal($('li-external-only').checked, true);
     // Absent optional text keys mean "was blank": the HTML defaults are cleared.
     assert.equal($('li-location').value, '');
     assert.equal($('li-filter').value, '');

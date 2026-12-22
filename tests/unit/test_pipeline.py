@@ -243,3 +243,45 @@ async def test_execute_pipeline_steps_have_required_keys():
     assert step["step"] == 1
     assert step["job_type"] == "web_scraper"
     assert step["result"] == step_result
+
+
+async def test_execute_pipeline_stops_before_side_effect_step_after_an_error():
+    # A LinkedIn scan that errored returns an empty ats_boards; the later
+    # ats_apply (external side effects) must not run on the other steps' output.
+    from src.automation import checkpoint
+    calls: list[str] = []
+
+    async def fake_run_flow(run_id, job_type, payload, provider, model):
+        calls.append(job_type)
+        if len(calls) == 1:
+            return {"ats_boards": "https://jobs.lever.co/a/1"}, {}, {}
+        return {"error": "Not logged in to LinkedIn", "ats_boards": ""}, {}, {}
+
+    with patch("src.automation.pipeline.append_log"), \
+         patch("src.automation.executor._run_flow", side_effect=fake_run_flow):
+        from src.automation.pipeline import execute_pipeline
+        with pytest.raises(checkpoint.UnsafeToContinue, match="Step 2 'linkedin_apply' returned an error"):
+            await execute_pipeline(1, [
+                {"job_type": "linkedin_apply", "payload": {"location": "Singapore"}},
+                {"job_type": "linkedin_apply", "payload": {"location": "Japan"}},
+                {"job_type": "ats_apply", "payload": {
+                    "boards": "{{steps.0.result.ats_boards}},{{steps.1.result.ats_boards}}"}},
+            ], "openai", "gpt-4o-mini")
+    assert calls == ["linkedin_apply", "linkedin_apply"]
+
+
+async def test_execute_pipeline_error_step_continues_into_side_effect_free_steps():
+    calls: list[str] = []
+
+    async def fake_run_flow(run_id, job_type, payload, provider, model):
+        calls.append(job_type)
+        return ({"error": "boom"} if len(calls) == 1 else {"summary": "ok"}), {}, {}
+
+    with patch("src.automation.pipeline.append_log"), \
+         patch("src.automation.executor._run_flow", side_effect=fake_run_flow):
+        from src.automation.pipeline import execute_pipeline
+        await execute_pipeline(1, [
+            {"job_type": "x_scraper", "payload": {"username": "t"}},
+            {"job_type": "hacker_news_digest", "payload": {}},
+        ], "openai", "gpt-4o-mini")
+    assert calls == ["x_scraper", "hacker_news_digest"]

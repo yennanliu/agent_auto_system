@@ -550,7 +550,8 @@ register(AutomationSpec(
             "banner); jobs skipped as already-applied, 'filtered out', or for a job type "
             "not requested, with a reason, are correct behavior, not failures. With "
             "include_external, external-apply jobs are listed in external[] (not applied "
-            "to here) — that is correct behavior too."),
+            "to here) — that is correct behavior too. With external_only, no Easy Apply "
+            "job is opened: applied[] is empty and Easy Apply jobs are skipped by design."),
     # TODO(verify live): the /jobs/search-results/ "AI search" UI may hydrate
     # its card list over POST (server-driven UI / RSC actions), which the
     # read-only guard aborts — the probe would then report `failed` every night.
