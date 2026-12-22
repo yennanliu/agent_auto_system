@@ -329,6 +329,13 @@ whole employer board would let `ats_apply` choose any opening there, so it stays
 If a step errors (say one market's scan fails), the pipeline stops before any later
 apply/submit/send step instead of running it on the partial result.
 
+In the app, a `linkedin_apply` run whose result has `ats_boards` shows a **🧭 Apply
+with ATS Apply** button in its Result tab: it opens the ATS Apply form with those
+job URLs as `boards`, the candidate profile copied from your own most recent
+`ats_apply` job (its search scope — sources, keywords, location… — cleared), and
+dry-run ticked (`create_workday_accounts` forced off); untick it to really submit.
+That is the review-then-submit path above in two clicks.
+
 ### 6.4 A proposal family: `freelancer_bids` → marketplaces
 
 Freelance marketplaces share one shape: **search → filter (budget, type, competition) →

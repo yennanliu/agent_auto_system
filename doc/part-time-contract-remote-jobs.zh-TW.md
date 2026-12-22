@@ -294,6 +294,11 @@ LinkedIn 每日 Easy Apply 上限不會中斷掃描；`max_applications` 改為�
 公司職缺板的連結會讓 `ats_apply` 自行挑選任一職缺，因此和不支援的平台一樣留在 `external[]` 供手動應徵。
 若某個步驟出錯（例如某個市場的掃描失敗），pipeline 會在之後的應徵／送出步驟前停止，不會用不完整的結果繼續。
 
+在 app 裡，結果含 `ats_boards` 的 `linkedin_apply` run，在 Result 分頁會出現 **🧭 Apply with ATS
+Apply** 按鈕：點下去會開啟 ATS Apply 表單，`boards` 填好這些職缺網址，個人資料沿用你自己最近一次的
+`ats_apply` job（清掉它的搜尋範圍：sources、keywords、location…），並預設勾選 dry-run；取消勾選
+才會真的送出。
+
 ### 6.4 提案流程：`freelancer_bids` → 多個接案平台
 
 接案平台的流程都長一樣：**搜尋 → 篩選（預算、類型、競爭程度）→ LLM 只依事實起草提案 →

@@ -6,7 +6,7 @@ import { extractResultText, escHtml, showToast } from './helpers.js';
 import { confirmDialog } from './confirm.js';
 import { renderStepGraph } from './steps.js';
 import { CURRENT_USER } from './auth.js';
-import { rerun } from './jobs.js';
+import { rerun, openAtsApplyFromLinkedIn } from './jobs.js';
 import { activeEventSource } from './progress.js';
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -159,6 +159,7 @@ document.getElementById('history-tbody').addEventListener('click', (e) => {
       case 'delete': deleteRun(runId);      return;
       case 'abort':  abortRun(runId, actionEl); return;
       case 'copy':   copyResult(runId);     return;
+      case 'ats-apply': openAtsApplyFromLinkedIn(runId, runResult(runId)?.ats_boards); return;
     }
     return;
   }
@@ -168,6 +169,12 @@ document.getElementById('history-tbody').addEventListener('click', (e) => {
   const row = e.target.closest('tr.data-row');
   if (row) toggleDetail(parseInt(row.dataset.runId, 10));
 });
+
+// Parsed result JSON of a cached run (null when absent or not JSON).
+function runResult(runId) {
+  const run = cachedRuns.find(r => r.id === runId);
+  try { return run && run.result ? JSON.parse(run.result) : null; } catch { return null; }
+}
 
 // ── Scroll to & highlight new row ─────────────────────────────────────────────
 
@@ -364,6 +371,7 @@ function renderHistory(runs) {
               <button class="btn-copy" data-action="copy" data-run-id="${run.id}">Copy JSON</button>
               ${resultJson && resultJson.pdf_url ? `<a class="btn-copy" href="/api/runs/${run.id}/report.pdf" target="_blank" rel="noopener">📄 下載 PDF 報告</a>` : ''}
               ${run.job_type === 'email_collect' && resultJson ? `<a class="btn-copy" href="/api/runs/${run.id}/leads.csv">⬇ Download CSV</a>` : ''}
+              ${run.job_type === 'linkedin_apply' && resultJson && resultJson.ats_boards ? `<button class="btn-copy" data-action="ats-apply" data-run-id="${run.id}" title="Open ATS Apply with this run's external-apply jobs (dry-run first)">🧭 Apply with ATS Apply (${String(resultJson.ats_boards).split(',').filter(Boolean).length})</button>` : ''}
             </div>
             ${run.job_type === 'email_collect' && resultJson ? renderLeadsTable(resultJson) : ''}
             <pre>${escHtml(resultJson ? JSON.stringify(resultJson, null, 2) : (run.result || ''))}</pre>
