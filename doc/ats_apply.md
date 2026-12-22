@@ -88,6 +88,25 @@ with that reason. A resolver error is a warning; its leads stay manual.
 | Budget | ≤ 30 companies and ≤ 120 lookups a run, 0.3 s apart (≈ 2 min worst case); companies with the most leads first |
 | Throttle | 403 / 429 skips that platform for the rest of the run. The miss is cached with the platforms it couldn't ask (`unasked`), and the next run asks only those |
 
+**HN posts that link the employer's own site** (no ATS link in the post) get two more
+tries, in this order:
+
+1. **The careers page.** The post's careers link is fetched (one GET, ≤ 30 pages a run) and
+   its ATS links are routed like an HN post's: job links become job refs, a bare board link a
+   board ref. The employer's own page is its word, so no title check is needed. Live:
+   Namespace's page linked 16 Ashby jobs.
+2. **A role-checked name probe**, when the page is unreadable (a bot wall answers 403) or
+   links no ATS. The company name (parentheses dropped: "Enveritas (YC S18)" → `enveritas`)
+   is probed as above, and the board is accepted only when it lists a role the post's header
+   names: a role of three words or more may sit inside a longer title ("Backend Software
+   Engineer" in "Backend Software Engineer - Python/Postgres"); a two-word one ("Software
+   Engineer") must be the whole title. Live, the looser rule took UK "CORTEX" for the US
+   company on `greenhouse:cortex`. An accepted board becomes a board ref, so the run's
+   keywords, location and `remote_scope` still pick its jobs; if none is picked, the lead
+   goes back to `manual[]`.
+
+Each match is logged and listed in `resolved[]` with `via` (`careers page` / `name + role`).
+
 Live (Dec 2026, Himalayas + Jobicy + Remotive + Remote OK, keywords `software engineer,
 developer, python`): 142 leads from 114 companies. Run 1 resolved **21 (15 %)**; run 2,
 reusing the cache, **29 (20 %)**. Most resolved boards are on Greenhouse. Workable

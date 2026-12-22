@@ -338,7 +338,12 @@ def _unresolve(resolved_leads: dict, candidates: list[dict], manual: list[dict],
     job's own location fails the filter) goes back to the manual leads rather
     than vanishing from the result."""
     picked = {(c["platform"], c.get("token"), str(c.get("job_id"))) for c in candidates}
-    lost = {ref for ref in resolved_leads if (ref.platform, ref.company, ref.job_id) not in picked}
+    boards = {(c["platform"], str(c.get("token") or "").lower()) for c in candidates}
+    # A board-level ref (an employer's careers page linked its whole board) is
+    # kept when the funnel picked any job on that board.
+    lost = {ref for ref in resolved_leads
+            if ((ref.platform, ref.company.lower()) not in boards if not ref.job_id
+                else (ref.platform, ref.company, ref.job_id) not in picked)}
     if not lost:
         return manual
     back = [{**resolved_leads[ref], "reason": f"also on {ref.platform}:{ref.company}, but that job "

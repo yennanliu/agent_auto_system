@@ -335,3 +335,79 @@ def test_each_company_probed_gets_a_log_line(tmp_path):
              _Boards({("lever", "acme"): ["Engineer"]}), log=lines.append)
     assert [ln for ln in lines if "looking up" in ln] == ["resolver: looking up Acme's ATS board",
                                                           "resolver: looking up Globex's ATS board"]
+
+
+# --- HN posts: the employer's own careers page, then a role-checked name probe ---
+
+def _hn(company, header, url):
+    return {"source": "hn", "company": company, "title": header, "url": url,
+            "source_url": "https://news.ycombinator.com/item?id=1", "email": ""}
+
+
+def test_header_roles_keep_titles_and_drop_location_type_pay():
+    h = ("Taskdesk | Software Engineer, Student Software Engineer (part-time), Open Source Developer "
+         "Advocate (part-time) | REMOTE (US or anywhere) | Full-time and part-time | $76k-98k")
+    assert res.header_roles(h) == ["software engineer", "student software engineer",
+                                   "open source developer advocate"]
+    assert res.header_roles("Enveritas (YC S18) | Backend Software Engineer | Remote (Global) | "
+                            "https://enveritas.org/jobs/") == ["backend software engineer"]
+    assert res.clean_company("Enveritas (YC S18, non-profit)") == "Enveritas"
+    assert res.clean_company("Tether / Holepunch") == "Tether"
+
+
+def test_careers_page_ats_links_resolve_an_hn_lead(tmp_path):
+    page = ('<a href="https://jobs.ashbyhq.com/namespace/168f6c0b-a28c-4b04-9432-228a297aeedc">Platform Engineer</a>'
+            '<a href="https://jobs.ashbyhq.com/namespace/18263589-98e1-46ff-a8c7-7a117f20cec4">Backend Engineer</a>'
+            '<a href="https://example.com/privacy">Privacy policy</a>')
+    lead = _hn("Namespace", "Namespace | SF / Zurich | REMOTE", "https://namespace.so/careers")
+    boards = _Boards({})
+    out = _resolve(tmp_path, [lead], boards, fetch=lambda url: page)
+    assert {(r.platform, r.company, r.job_id) for r in out["refs"]} == {
+        ("ashby", "namespace", "168f6c0b-a28c-4b04-9432-228a297aeedc"),
+        ("ashby", "namespace", "18263589-98e1-46ff-a8c7-7a117f20cec4")}
+    assert out["manual"] == [] and out["resolved"][0]["via"] == "careers page"
+    assert boards.calls == []  # the page was enough: no name probe
+
+
+def test_bot_walled_page_falls_back_to_a_role_checked_name_probe(tmp_path):
+    lead = _hn("Enveritas (YC S18, non-profit)",
+               "Enveritas (YC S18, non-profit) | Backend Software Engineer | Remote (Global) | "
+               "https://enveritas.org/jobs/", "https://enveritas.org/jobs/")
+    boards = _Boards({("greenhouse", "enveritas"): [
+        "Backend Software Engineer - Python/Postgres [Remote / Global]", "Senior Impact Analyst"]})
+    out = _resolve(tmp_path, [lead], boards, fetch=lambda url: None)   # 403
+    assert out["refs"] == [BoardRef("greenhouse", "enveritas")]     # board-level: the funnel filters
+    assert out["manual"] == [] and out["resolved"][0]["via"] == "name + role"
+
+
+def test_name_probe_without_the_posted_role_stays_manual(tmp_path):
+    # Same token, different company (or the role isn't there): never trusted.
+    lead = _hn("Acme", "Acme | Backend Software Engineer | Remote", "https://acme.example/jobs")
+    boards = _Boards({("greenhouse", "acme"): ["Account Executive", "Nurse Practitioner"]})
+    out = _resolve(tmp_path, [lead], boards, fetch=lambda url: "<p>no ats here</p>")
+    assert out["refs"] == [] and out["manual"] == [lead]
+
+
+def test_unresolve_keeps_a_board_ref_when_any_job_on_the_board_was_picked():
+    ref = BoardRef("greenhouse", "enveritas")
+    lead = _hn("Enveritas", "Enveritas | Backend Software Engineer", "https://enveritas.org/jobs/")
+    base = {"resolved": [{"board": "greenhouse:enveritas", "job_id": ""}], "resolved_count": 1}
+    picked = [{"platform": "greenhouse", "token": "enveritas", "job_id": "4006514008"}]
+    assert ats._unresolve({ref: lead}, picked, [], base) == []
+    back = ats._unresolve({ref: lead}, [], [], dict(base))
+    assert len(back) == 1 and back[0]["company"] == "Enveritas"
+
+
+def test_a_generic_two_word_role_only_counts_as_the_whole_title(tmp_path):
+    # Live: HN "CORTEX" (cortex-labs.ai) vs Greenhouse "cortex" (another company).
+    lead = _hn("CORTEX", "CORTEX | REMOTE (UK) | Staff Engineer, Software Engineer, Product Engineer",
+               "https://www.cortex-labs.ai/careers")
+    boards = _Boards({("greenhouse", "cortex"): ["Lead Software Engineer, Backend", "Engineering Manager"]})
+    out = _resolve(tmp_path, [lead], boards, fetch=lambda url: None)
+    assert out["refs"] == [] and out["manual"] == [lead]
+    boards = _Boards({("greenhouse", "cortex"): ["Software Engineer", "Engineering Manager"]})
+    assert _resolve(tmp_path, [lead], boards, fetch=lambda url: None)["refs"] == [BoardRef("greenhouse", "cortex")]
+    # Three words or more may sit inside a longer title; brackets are ignored.
+    ojin = _hn("Ojin", "Ojin | Staff Platform Engineer | HYBRID (Berlin) or REMOTE", "https://ojin.ai")
+    boards = _Boards({("greenhouse", "ojin"): ["Staff Platform Engineer (m/f/d)"]})
+    assert _resolve(tmp_path, [ojin], boards, fetch=lambda url: None)["refs"] == [BoardRef("greenhouse", "ojin")]
