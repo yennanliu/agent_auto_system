@@ -416,7 +416,9 @@ def _fetch_job_posting(page, job_id: str) -> dict:
 def external_entry(job: dict, posting: dict) -> dict:
     """A result row for an external-apply job (``external[]``). Routes the
     employer's apply URL with ats_router.detect_ats; ``ats_supported`` is True
-    only for platforms ats_apply actually applies to."""
+    only for platforms ats_apply actually applies to, and only when the URL names
+    one job: a board-only link would let ats_apply pick *any* opening on that
+    board, so it stays a manual lead."""
     from src.automation.tools.ats_router import detect_ats
     url = posting.get("apply_url") or ""
     ref = detect_ats(url) if url else None
@@ -429,7 +431,8 @@ def external_entry(job: dict, posting: dict) -> dict:
         "linkedin_url": job.get("url", ""),
         "apply_url": url,
         "ats": ref.platform if ref else "",
-        "ats_supported": bool(ref and ref.supported and ref.platform not in _MANUAL_ATS),
+        "ats_supported": bool(ref and ref.supported and ref.job_id
+                              and ref.platform not in _MANUAL_ATS),
     }
 
 
@@ -1115,6 +1118,7 @@ def run_linkedin_apply(
     max_pages: int = 10,
     dry_run: bool = True,
     include_external: bool = False,
+    external_only: bool = False,
     relevance_fn: Callable[[str, str], tuple[bool, str]] | None = None,
     log: Callable[[str], None] | None = None,
     state_path: str | None = None,
@@ -1135,10 +1139,15 @@ def run_linkedin_apply(
     ``include_external`` also searches jobs that apply on the employer's site:
     they are never opened or submitted here, only listed in ``external[]`` with
     the routed ATS, and ``ats_boards`` joins the ones ``ats_apply`` can take.
+    ``external_only`` (implies ``include_external``) never opens an Easy Apply
+    job at all — so LinkedIn's daily Easy Apply limit can't stop the scan — and
+    ``max_applications`` then counts the external jobs on an ATS ``ats_apply``
+    supports: feed ``ats_boards`` to an ``ats_apply`` step to apply to them.
     ``posting_fn(page, job_id) -> dict`` overrides the posting lookup (tests)."""
     from playwright.sync_api import sync_playwright
 
     log = log or _noop
+    include_external = include_external or external_only
     relevance_fn = relevance_fn or (lambda _t, _m: (True, ""))
     state_path = state_path or session_state_path("linkedin")
     max_applications = max(1, min(int(max_applications), 1000))
@@ -1162,6 +1171,8 @@ def run_linkedin_apply(
             "dry_run": dry_run, "applied": [], "skipped": [], "warnings": []}
     if include_external:
         base.update(include_external=True, external=[], ats_boards="")
+    if external_only:
+        base["external_only"] = True
     if not terms:
         # An empty keyword search matches every job — never run (or submit) one.
         return {**base, "keywords": str(keywords or ""), "error": (
@@ -1249,8 +1260,15 @@ def run_linkedin_apply(
             # not absent.
             per_term: dict[str, int] = dict.fromkeys(terms, 0)
 
+            def progress() -> int:
+                # external_only: the budget is ATS-supported external jobs found.
+                if external_only:
+                    return sum(1 for e in external if e["ats_supported"])
+                return len(applied)
+            unit = "ATS-supported external" if external_only else "applied"
+
             for t_idx, term in enumerate(terms, 1):
-                if len(applied) >= max_applications or limit_hit:
+                if progress() >= max_applications or limit_hit:
                     break
                 if len(terms) > 1:
                     log(f"🔎 Search term {t_idx}/{len(terms)}: '{term}'")
@@ -1258,7 +1276,7 @@ def run_linkedin_apply(
                 page_num = 1
                 prev_ids: set[str] = set()
 
-                while len(applied) < max_applications and page_num <= max_pages:
+                while progress() < max_applications and page_num <= max_pages:
                     jobs = _collect_page_jobs(page, term, location, page_num,
                                               log, warnings, remote, geo_id, jt_codes,
                                               easy_only)
@@ -1284,11 +1302,11 @@ def run_linkedin_apply(
                     pages_scanned += 1
 
                     for job in new_jobs:
-                        if len(applied) >= max_applications:
+                        if progress() >= max_applications:
                             break
                         scanned += 1
                         jid = job["job_id"]
-                        log(f"[{len(applied)}/{max_applications} applied | scan #{scanned}] "
+                        log(f"[{progress()}/{max_applications} {unit} | scan #{scanned}] "
                             f"{jid} — {job['title'][:60]}")
                         try:
                             if job["applied"]:
@@ -1316,6 +1334,18 @@ def run_linkedin_apply(
                             if why_type:
                                 job.update(status="skipped", reason=why_type)
                                 log(f"↷ {jid}: {why_type} — next")
+                                skipped.append(job)
+                                continue
+
+                            if external_only and not (posting and posting.get("easy_apply") is False):
+                                # Never open an Easy Apply job (or one whose apply
+                                # method couldn't be read) in this mode — skipped
+                                # before the relevance judge, which would be wasted.
+                                why = ("Easy Apply job (external_only)"
+                                       if posting and posting.get("easy_apply") is True
+                                       else "apply method unknown (external_only)")
+                                job.update(status="skipped", reason=why)
+                                log(f"↷ {jid}: {why} — next")
                                 skipped.append(job)
                                 continue
 
@@ -1381,7 +1411,8 @@ def run_linkedin_apply(
             warnings_out = warnings[:50]
             if scanned == 0:
                 return {**base, "jobs_found": 0, "warnings": warnings_out,
-                        "summary": f"No Easy Apply jobs found for '{keywords_label}'."}
+                        "summary": (f"No {'' if include_external else 'Easy Apply '}"
+                                    f"jobs found for '{keywords_label}'.")}
             ext_out = {}
             if include_external:
                 ext_out = {"external": external, "external_count": len(external),
@@ -1389,11 +1420,11 @@ def run_linkedin_apply(
 
             submitted_n = sum(1 for e in applied if e.get("submitted"))
             verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
-            summary = (
-                f"'{keywords_label}': {scanned} job(s) scanned across "
-                f"{pages_scanned} page(s), {len(applied)} {verb}, "
-                f"{len(skipped)} skipped"
-            )
+            summary = (f"'{keywords_label}': {scanned} job(s) scanned across "
+                       f"{pages_scanned} page(s), ")
+            if not external_only:
+                summary += f"{len(applied)} {verb}, "
+            summary += f"{len(skipped)} skipped"
             summary += f" ({filtered} filtered by task_filter)." if filtered else "."
             if include_external:
                 n_ats = sum(1 for e in external if e["ats_supported"])
@@ -1435,6 +1466,7 @@ class LinkedInApplyInput(BaseModel):
     max_pages: int = 10
     dry_run: bool = True
     include_external: bool = False
+    external_only: bool = False
 
 
 class LinkedInApplyTool(BaseTool):
@@ -1445,7 +1477,9 @@ class LinkedInApplyTool(BaseTool):
         "jobs), job_types (e.g. 'part-time, contract'; checked per job from the "
         "posting's employment type), phone, years_experience, max_applications, "
         "max_pages, dry_run, include_external (also list external-apply jobs in "
-        "external[] / ats_boards for ats_apply — never opened or submitted here). "
+        "external[] / ats_boards for ats_apply — never opened or submitted here), "
+        "external_only (list only those: Easy Apply jobs are never opened, and "
+        "max_applications counts ATS-supported external jobs). "
         "Pages through /jobs/search-results/?f_AL=true&geoId=… (location is "
         "resolved to a LinkedIn geoId; an unresolvable, blank or worldwide location "
         "warns, and a live run aborts rather than apply in the wrong market), opens each job, walks the Easy "
@@ -1459,7 +1493,8 @@ class LinkedInApplyTool(BaseTool):
              job_types: str = "", phone: str = "", nationality: str = "Taiwanese",
              years_experience: int = 3,
              max_applications: int = 5, max_pages: int = 10,
-             dry_run: bool = True, include_external: bool = False) -> dict:
+             dry_run: bool = True, include_external: bool = False,
+             external_only: bool = False) -> dict:
         try:
             return run_linkedin_apply(
                 keywords=keywords, location=location, remote=remote,
@@ -1467,6 +1502,7 @@ class LinkedInApplyTool(BaseTool):
                 years_experience=years_experience,
                 max_applications=max_applications, max_pages=max_pages,
                 dry_run=dry_run, include_external=include_external,
+                external_only=external_only,
             )
         except Exception as exc:  # noqa: BLE001
             return {"keywords": keywords, "applied": [], "skipped": [],

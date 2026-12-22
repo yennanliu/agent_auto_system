@@ -300,11 +300,41 @@ supported job URLs (Workday / Personio / BambooHR excluded — `ats_apply` lists
 those for manual apply), ready to paste into `ats_apply`'s `boards` or to pipe in a
 pipeline step: `"boards": "{{steps.0.result.ats_boards}}"`.
 
+**External-only discovery (`external_only`).** `external_only: true` (implies
+`include_external`) lists *only* external-apply jobs: an Easy Apply job — or one
+whose posting JSON couldn't be read — is skipped before the relevance judge and
+never opened, so LinkedIn's daily Easy Apply limit can't stop the scan, and
+`max_applications` counts the ATS-supported `external[]` rows instead of
+submissions. This is the LinkedIn → employer-site apply path end to end, as one
+`pipeline` job (one `linkedin_apply` step per market, then one `ats_apply`):
+
+```json
+{"steps": [
+  {"job_type": "linkedin_apply", "payload": {"keywords": "Forward Deployed Engineer, AI Engineer",
+    "location": "Singapore", "job_types": "full-time", "external_only": true, "max_applications": 30}},
+  {"job_type": "linkedin_apply", "payload": {"keywords": "Forward Deployed Engineer, AI Engineer",
+    "location": "United Kingdom", "job_types": "full-time", "external_only": true, "max_applications": 30}},
+  {"job_type": "ats_apply", "payload": {"boards": "{{steps.0.result.ats_boards}},{{steps.1.result.ats_boards}}",
+    "max_applications": 50, "dry_run": true, "...": "candidate profile fields"}}
+]}
+```
+
+Run it with `ats_apply` `dry_run: true` first and check `applied[]` / `skipped[]`.
+Then submit **those reviewed jobs**: start a standalone `ats_apply` job whose
+`boards` is the dry run's `ats_boards` string with `dry_run: false` — don't re-run
+the whole pipeline live, which searches LinkedIn again and may pick different jobs.
+Only an apply URL naming one job counts as supported (`ats_supported`): a link to a
+whole employer board would let `ats_apply` choose any opening there, so it stays in
+`external[]` for a manual apply, like jobs on an ATS `ats_apply` doesn't support.
+If a step errors (say one market's scan fails), the pipeline stops before any later
+apply/submit/send step instead of running it on the partial result.
+
 In the app, a `linkedin_apply` run whose result has `ats_boards` shows a **🧭 Apply
 with ATS Apply** button in its Result tab: it opens the ATS Apply form with those
-job URLs as `boards`, the candidate profile copied from your most recent
+job URLs as `boards`, the candidate profile copied from your own most recent
 `ats_apply` job (its search scope — sources, keywords, location… — cleared), and
-dry-run ticked; untick it to really submit.
+dry-run ticked (`create_workday_accounts` forced off); untick it to really submit.
+That is the review-then-submit path above in two clicks.
 
 ### 6.4 A proposal family: `freelancer_bids` → marketplaces
 

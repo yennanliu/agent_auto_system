@@ -154,6 +154,7 @@ runForm.addEventListener('submit', async (e) => {
       remote: document.getElementById('li-remote').checked,
       expand_keywords: document.getElementById('li-expand').checked,
       include_external: document.getElementById('li-include-external').checked,
+      external_only: document.getElementById('li-external-only').checked,
       dry_run: document.getElementById('li-dry-run').checked,
       ...(location ? { location } : {}),
       ...(nationality ? { nationality } : {}),
@@ -331,6 +332,7 @@ const RERUN_FIELD_MAP = {
     phone: 'li-phone', years_experience: 'li-years', max_applications: 'li-max',
     max_pages: 'li-max-pages', remote: 'li-remote', dry_run: 'li-dry-run', task_filter: 'li-filter',
     expand_keywords: 'li-expand', job_types: 'li-job-types', include_external: 'li-include-external',
+    external_only: 'li-external-only',
   },
   email_collect: {
     query: 'lead-query', region: 'lead-region', industry: 'lead-industry', offer: 'lead-offer',

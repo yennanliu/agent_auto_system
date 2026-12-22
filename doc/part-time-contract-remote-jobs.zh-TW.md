@@ -282,8 +282,20 @@ employment_type, linkedin_url, apply_url, ats, ats_supported`）。`linkedin_app
 BambooHR，`ats_apply` 只把它們列為手動應徵），可直接貼到 `ats_apply` 的 `boards`，或在 pipeline
 中串接：`"boards": "{{steps.0.result.ats_boards}}"`。
 
+**只收集外部應徵職缺（`external_only`）。** `external_only: true`（隱含 `include_external`）只列出
+外部應徵職缺：Easy Apply 職缺（或讀不到職缺 JSON 的）在相關性判斷前就略過、絕不開啟，所以
+LinkedIn 每日 Easy Apply 上限不會中斷掃描；`max_applications` 改為計算 ats_apply 支援的
+`external[]` 筆數。完整的「LinkedIn → 公司網站應徵」可以做成一個 `pipeline` job：每個市場一個
+`linkedin_apply` 步驟，最後接一個 `ats_apply`，其 `boards` 設為
+`"{{steps.0.result.ats_boards}},{{steps.1.result.ats_boards}}"`。先用 `ats_apply` 的
+`dry_run: true` 檢查 `applied[]`／`skipped[]`；確認後，另開一個獨立的 `ats_apply` job，`boards`
+填 dry run 結果的 `ats_boards`、設 `dry_run: false` 送出——不要把整個 pipeline 以正式模式重跑，那會
+重新搜尋 LinkedIn，可能挑到不同的職缺。只有指向單一職缺的網址才算支援（`ats_supported`）：指向整個
+公司職缺板的連結會讓 `ats_apply` 自行挑選任一職缺，因此和不支援的平台一樣留在 `external[]` 供手動應徵。
+若某個步驟出錯（例如某個市場的掃描失敗），pipeline 會在之後的應徵／送出步驟前停止，不會用不完整的結果繼續。
+
 在 app 裡，結果含 `ats_boards` 的 `linkedin_apply` run，在 Result 分頁會出現 **🧭 Apply with ATS
-Apply** 按鈕：點下去會開啟 ATS Apply 表單，`boards` 填好這些職缺網址，個人資料沿用你最近一次的
+Apply** 按鈕：點下去會開啟 ATS Apply 表單，`boards` 填好這些職缺網址，個人資料沿用你自己最近一次的
 `ats_apply` job（清掉它的搜尋範圍：sources、keywords、location…），並預設勾選 dry-run；取消勾選
 才會真的送出。
 

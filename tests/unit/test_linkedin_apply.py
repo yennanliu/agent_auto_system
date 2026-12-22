@@ -386,3 +386,58 @@ def test_live_run_refuses_worldwide_dry_run_warns(monkeypatch, tmp_path):
     r = t.run_linkedin_apply(keywords="x", location="", dry_run=True, state_path=str(state))
     assert "error" not in r
     assert any("no working worldwide filter" in w for w in r["warnings"])
+
+
+_OFFSITE_MANUAL = {"data": {**_OFFSITE["data"], "applyMethod": {
+    "companyApplyUrl": "https://careers.example.com/jobs/42",
+    "$type": "com.linkedin.voyager.jobs.OffsiteApply"}}, "included": []}
+
+
+def test_run_external_only_never_opens_easy_apply(monkeypatch, tmp_path):
+    jobs = [_job("1"), _job("2"), _job("3"), _job("4")]
+    postings = {"1": _EASY, "2": _OFFSITE, "3": RuntimeError("HTTP 403"), "4": _OFFSITE_MANUAL}
+    judged: list[str] = []
+
+    def rel(title, _meta):
+        judged.append(title)
+        return True, ""
+    r, opened, _ = _fake_run(monkeypatch, tmp_path, jobs, postings, external_only=True,
+                             max_applications=5, relevance_fn=rel)
+    assert opened == []  # no Easy Apply modal is ever opened
+    assert r["external_only"] and r["include_external"]
+    reasons = {s["job_id"]: s["reason"] for s in r["skipped"]}
+    assert reasons["1"] == "Easy Apply job (external_only)"
+    assert reasons["3"] == "apply method unknown (external_only)"
+    assert [e["job_id"] for e in r["external"]] == ["2", "4"]
+    assert len(judged) == 2  # the relevance judge only sees external jobs
+    assert r["ats_boards"] == r["external"][0]["apply_url"]
+    assert "prepared" not in r["summary"]
+
+
+def test_run_external_only_budget_counts_ats_supported(monkeypatch, tmp_path):
+    jobs = [_job("1"), _job("2"), _job("3"), _job("4")]
+    postings = {"1": _OFFSITE_MANUAL, "2": _OFFSITE, "3": _OFFSITE, "4": _OFFSITE}
+    r, _, _ = _fake_run(monkeypatch, tmp_path, jobs, postings, external_only=True,
+                        max_applications=2)
+    # The manual (unsupported) job doesn't count: stops after 2 supported ones.
+    assert [e["job_id"] for e in r["external"]] == ["1", "2", "3"]
+    assert r["jobs_found"] == 3
+
+
+def test_external_only_unknown_apply_method_reason(monkeypatch, tmp_path):
+    no_method = {"data": {"jobState": "LISTED", "formattedEmploymentStatus": "Full-time"},
+                 "included": []}
+    r, opened, _ = _fake_run(monkeypatch, tmp_path, [_job("1")], {"1": no_method},
+                             external_only=True)
+    assert t.parse_job_posting(no_method)["easy_apply"] is None
+    assert opened == []
+    assert r["skipped"][0]["reason"] == "apply method unknown (external_only)"
+
+
+def test_external_entry_board_only_link_is_not_supported():
+    job = _job("9")
+    board = t.external_entry(job, {"apply_url": "https://jobs.lever.co/acme"})
+    one = t.external_entry(job, {"apply_url": "https://jobs.lever.co/acme/1b2c3d4e-0000-4000-8000-000000000000"})
+    assert board["ats"] == "lever" and board["ats_supported"] is False
+    assert one["ats_supported"] is True
+    assert t.ats_boards_string([board, one]) == one["apply_url"]
