@@ -612,7 +612,8 @@ def test_accept_rejects_skills_borrowed_from_the_jd(extra, borrowed):
 def test_accept_allows_jd_terms_the_original_states_and_new_headings():
     ok = TAILORED.replace("SKILLS", "PROFESSIONAL SKILLS FOR MLOPS ROLES")  # heading line
     assert rt.accept(ok, RESUME, _IDENTITY, _JD)[1] == ""           # Kubernetes / Go: in original
-    assert rt.accept(TAILORED + "\n- MLOps", RESUME, _IDENTITY)[1] == ""  # no JD → not checked
+    # without a JD nothing can be borrowed from it, but an added skill is still one
+    assert "no résumé version states: MLOps" in rt.accept(TAILORED + "\n- MLOps", RESUME, _IDENTITY)[1]
 
 
 def test_accept_ignores_generic_caps_and_sentence_starts():
@@ -783,6 +784,55 @@ def test_a_term_from_another_resume_variant_is_allowed():
     other = "AI ENGINEER VERSION\n- PyTorch and LLM fine-tuning for RAG search"
     assert rt.accept(BACKEND_TAILORED + "\n" + bullet, BACKEND, _BACKEND_ID, jd,
                      facts=other)[1] == ""
+
+
+# ── names the model adds on its own (no source, not in the JD) ─────────────
+
+_SKILLS = "Python, Java, AWS, Kafka, Kubernetes, Docker, MySQL, Spark, Airflow, Scala"
+
+
+@pytest.mark.parametrize("skills, added", [
+    # Live 2026-12-23: shipped beside a real OpenSearch; the JD named neither.
+    (f"- Observability & Tools: Kafka, Prometheus, Grafana\n- {_SKILLS}", ["Grafana", "Prometheus"]),
+    (f"{_SKILLS}, PyTest", ["PyTest"]),
+    (f"{_SKILLS}, gREST", ["gREST"]),
+    (f"{_SKILLS} (Datadog)", ["Datadog"]),
+])
+def test_a_skill_no_source_states_is_rejected_even_when_the_jd_never_asks(skills, added):
+    text, why = rt.accept(BACKEND_TAILORED.replace(_SKILLS, skills), BACKEND, _BACKEND_ID, "Java role")
+    assert text == "" and why.startswith("tools or skills no résumé version states")
+    assert all(a in why for a in added)
+    # stated by another version of the résumé → the candidate's fact
+    assert rt.accept(BACKEND_TAILORED.replace(_SKILLS, skills), BACKEND, _BACKEND_ID, "Java role",
+                     facts=" ".join(added))[1] == ""
+
+
+def test_a_tech_term_added_to_a_bullet_is_rejected():
+    why = rt.accept(BACKEND_TAILORED + "\n- Traced requests with OpenTelemetry", BACKEND, _BACKEND_ID,
+                    "Java role")[1]
+    assert "OpenTelemetry" in why
+
+
+@pytest.mark.parametrize("skills", [
+    f"- Languages & Technologies: {_SKILLS}",       # the label is not a skill
+    f"- Scripting: {_SKILLS}",
+    f"{_SKILLS}, Data Pipelines",                   # a rephrased area, not a product
+])
+def test_labels_aliases_and_rephrased_areas_are_not_added_skills(skills):
+    assert rt.accept(BACKEND_TAILORED.replace(_SKILLS, skills), BACKEND, _BACKEND_ID, "Java role")[1] == ""
+
+
+def test_postgres_in_a_source_states_postgresql():
+    assert rt._unsourced_names("SKILLS\nPostgreSQL, Golang", "- infra (K8S, Postgres, Go)") == []
+    assert rt._unsourced_names("SKILLS\nKubernetes, Kafka", "- infra (K8S, Kafka)") == []
+    assert rt._unsourced_names("SKILLS\nML, Kafka", "Machine Learning on Kafka") == []
+
+
+def test_an_added_skill_is_retried_with_its_name():
+    bad = BACKEND_TAILORED.replace(_SKILLS, _SKILLS + ", Grafana")
+    ask = _Ask(bad, BACKEND_TAILORED)
+    assert "Grafana" not in rt.tailor_with_checks(ask, BACKEND, "Java and Kafka role", identity=_BACKEND_ID)
+    assert "Grafana" in ask.calls[1][1]
 
 
 # ── the corrective-retry note ───────────────────────────────────────────────

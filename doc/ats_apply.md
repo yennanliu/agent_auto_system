@@ -436,7 +436,10 @@ uploading it (the picked library variant, see below).
   (`PyTorch`, `C++`), names the JD writes mid-sentence or in a list (`Redis`,
   `Go`), acronyms (`GCP`); a plural counts as stated (`VMs` ↔ `VM`), an
   acronym's expansion too (`ML` ↔ `Machine Learning`); Title Case JD headings
-  and generic caps (US, IT, HR) never count.
+  and generic caps (US, IT, HR) never count; a **tool no source states** even
+  when the JD never names it (`_unsourced_names`: one-word SKILLS items and
+  tech terms in bullets, e.g. an invented `Prometheus`; `K8s` ↔ `Kubernetes`
+  and `Postgres` ↔ `PostgreSQL` count as stated).
 - **Quality review** (`resume_tailor.review`, soft): fewer than 80 % of the
   supported keywords used, fewer bullets with a number than the original, or
   duplicate bullets.

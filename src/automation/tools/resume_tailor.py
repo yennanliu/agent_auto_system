@@ -201,6 +201,50 @@ def _injected_terms(text: str, original: str, jd: str) -> list[str]:
     return sorted(out)
 
 
+# Names for the same thing: a résumé stating one states the other.
+_SAME_NAME = {a: group for group in (
+    frozenset({"kubernetes", "k8s"}), frozenset({"postgresql", "postgres"}),
+    frozenset({"go", "golang"}), frozenset({"javascript", "js"}),
+    frozenset({"typescript", "ts"}), frozenset({"mongodb", "mongo"}),
+) for a in group}
+_SKILL_SPLIT = re.compile(r"[,;()|/]|\band\b|&")
+
+
+def _unsourced_names(text: str, known: str) -> list[str]:
+    """Tool names no source states, whether or not the job asks for them:
+    ``_injected_terms`` only sees what the JD names, so a model adding
+    "Prometheus, Grafana" beside a real OpenSearch on its own passed (GSA,
+    live 2026-12-23). Checked where a name is a claim:
+
+    - a SKILLS item that is ONE capitalised word or tech term ("Grafana").
+      Longer items ("Distributed Tracing") are often rephrasings, so only the
+      tech terms in them count;
+    - a bullet's tech terms (PyTorch, gRPC); its other capitals are prose.
+    The label of a skill line ("Languages:") and headlines are never names."""
+    long_forms, short_forms = _expansions(known), _expansions(text)
+
+    def sourced(w: str) -> bool:
+        return (any(_stated(known, n) for n in _SAME_NAME.get(w.lower(), {w}))
+                or w in long_forms                           # ALB ↔ Application Load Balancer
+                or any(w in words and _has_word(known, a) for a, words in short_forms.items()))
+
+    out, in_skills = set(), False
+    for u in _units(text):
+        if u.isupper() and len(u.split()) <= 4:              # a section heading
+            in_skills = "SKILL" in u
+            continue
+        bullet = u[:2] in ("- ", "• ", "* ")
+        if in_skills:
+            for item in _SKILL_SPLIT.split((u[2:] if bullet else u).split(":", 1)[-1]):
+                words = _TOKEN.findall(item)
+                single = len(words) == 1 and words[0][0].isupper() and len(words[0]) > 1 \
+                    and words[0] == item.strip(" .")
+                out |= {w for w in words if (single or _is_term(w)) and not sourced(w)}
+        elif bullet:
+            out |= {w for w in _TOKEN.findall(u) if _is_term(w) and not sourced(w)}
+    return sorted(out)
+
+
 # ── ATS keyword plan: what the job asks for that the candidate can claim ─────
 
 _STOP = frozenset("""a an the and or of for to in on with by at from as into via over per
@@ -459,7 +503,9 @@ def accept(tailored: str, original: str, identity: dict | None = None,
     - no invented facts — numbers are cheap to check: a year, a percentage or a
       "5+ years" the original doesn't contain (digit separators ignored);
     - no borrowed skills — a tech name (MLOps, PyTorch, C++) the job
-      description (``jd``) asks for but the original never states.
+      description (``jd``) asks for but the original never states;
+    - no added skills — a tool name neither the résumé nor ``facts`` states,
+      even when the job never mentions it (``_unsourced_names``).
 
     ``facts`` — the candidate's other résumé variants (``resume_library``):
     a number or skill they state counts as stated, so the rewrite may borrow a
@@ -489,6 +535,9 @@ def accept(tailored: str, original: str, identity: dict | None = None,
     if borrowed:
         return "", "terms from the job description the original never states: " + \
             ", ".join(borrowed[:5])
+    unsourced = _unsourced_names(text, known)
+    if unsourced:
+        return "", "tools or skills no résumé version states: " + ", ".join(unsourced[:5])
     return text, ""
 
 
