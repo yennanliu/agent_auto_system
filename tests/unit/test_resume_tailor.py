@@ -877,6 +877,13 @@ def test_keyword_plan_counts_a_list_that_opens_a_sentence():
     assert "Redis" in rt.keyword_plan("Redis, Kafka and Go.", "Kafka").unsupported
 
 
+def test_keyword_plan_ignores_half_terms_and_shorthand():
+    # live: a résumé listed "SW, AI, Knowledge" and "Multi" as skills
+    known = "SKILLS\n- AI: Multi-Agent Systems, Knowledge Assistant, Kafka\n- Built an SW platform on Kafka"
+    plan = rt.keyword_plan("We need SW skills, Knowledge of Kafka and Multi tasking. The Knowledge base, SW.", known)
+    assert plan.supported == ("Kafka",) and not {"SW", "Knowledge", "Multi"} & set(plan.unsupported)
+
+
 def test_keyword_plan_empty_jd():
     assert rt.keyword_plan("", BACKEND) == rt.KeywordPlan()
 
@@ -1088,3 +1095,28 @@ def test_number_retry_note_says_to_delete_the_number():
     ask = _Ask(BACKEND_TAILORED + "\n- 5 years of Kafka", BACKEND_TAILORED)
     assert _tailor(ask) == BACKEND_TAILORED
     assert "Delete every occurrence" in ask.calls[1][1] and "5" in ask.calls[1][1]
+
+
+# ── the tailored résumé as a PDF (Workday) ──────────────────────────────────
+
+def test_resume_html_keeps_the_text_and_escapes_it():
+    page = rt.resume_html("Ada Lovelace\nada@example.com\n\nSKILLS\n- C++ & <SQL>\n"
+                          "Engineer | Acme | 2020 - 2024")
+    assert "<h1>Ada Lovelace</h1>" in page and "<h2>SKILLS</h2>" in page
+    assert "- C++ &amp; &lt;SQL&gt;" in page
+    assert "<p class=role>Engineer | Acme | 2020 - 2024</p>" in page
+
+
+def test_same_words_ignores_line_breaks_but_not_lost_text():
+    assert rt._same_words("Built Kafka\npipelines at Acme", "Built Kafka pipelines at Acme")
+    assert not rt._same_words("Built Kafka", "Built Kafka pipelines at Acme")
+
+
+def test_tailored_pdf_never_raises_and_rejects_an_unreadable_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path))
+
+    class Boom:
+        def launch(self, **_kw):
+            raise RuntimeError("no browser")
+    assert rt.tailored_pdf(TAILORED, _IDENTITY, {"id": "../R1", "company_name": "Acme"}, Boom()) == ""
+    assert [p.name for p in (tmp_path / "pdf").iterdir()] == ["Acme_-R1"]     # stays inside the folder

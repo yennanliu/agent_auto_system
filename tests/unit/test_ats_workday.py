@@ -1,11 +1,14 @@
 """Workday discovery adapter (ats_workday) against a real captured response. No network."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from src.automation.tools import ats_apply_tool as ats
+from src.automation.tools import ats_workday as wd
+from src.automation.tools.ats_common import noop
 from src.automation.tools.ats_router import BoardRef
 from src.automation.tools.ats_workday import WorkdayAdapter, split_token
 
@@ -196,7 +199,6 @@ def test_board_listing_adapters_still_list_each_board_once(tmp_path, mocker):
 
 # ── apply (Workday wizard, planned in the browser) ──────────────────────────
 
-from src.automation.tools import ats_workday as wd  # noqa: E402
 from src.automation.tools.ats_common import build_profile  # noqa: E402
 
 PROFILE = build_profile(first_name="Ada", last_name="Lovelace", email="ada@example.com",
@@ -806,3 +808,17 @@ def test_a_school_name_never_picks_another_university():
     # The degree itself still maps by level.
     q = Question("d", "What is your highest level of education?", "select", False, ["大學", "碩士"])
     assert answer_question(q, prof)["value"] == "碩士"
+
+
+# ── tailored résumé ─────────────────────────────────────────────────────────
+
+def test_tailored_file_needs_a_description_and_names_the_employer(monkeypatch):
+    monkeypatch.setattr(wd, "tailored_pdf", lambda text, *_a: f"/x/{text}.pdf")
+    page = SimpleNamespace(context=SimpleNamespace(browser=SimpleNamespace(browser_type=None)))
+    job = {"job_id": "Eng_R1", "title": "Eng", "company": "acme"}
+    seen = []
+    profile = {"tailor_resume": lambda d: seen.append(d) or d["company_name"]}
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "", noop) == "" and seen == []
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "<p>Go</p>", noop) == "/x/Acme Inc.pdf"
+    assert wd.tailored_file(page, job, profile, "", "<p>Go</p>", noop) == "/x/acme.pdf"
+    assert seen[0] == {"id": "Eng_R1", "title": "Eng", "content": "<p>Go</p>", "company_name": "Acme Inc"}

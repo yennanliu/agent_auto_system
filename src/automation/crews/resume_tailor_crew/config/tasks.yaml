@@ -45,10 +45,13 @@ tailor_resume_task:
        2–3 line SUMMARY written for this job: the years of experience exactly
        as the sources state them (never worked out from the dates — leave
        years out if no source states them) and the two or three strengths
-       this job asks for that the sources prove. SKILLS
+       this job asks for that the sources prove: every kind of work it names
+       must be one a source bullet describes — never a duty taken from the job
+       description (installations, customer support, on-site service…). SKILLS
        grouped by area, this job's keywords first; it lists tools,
        languages and technologies only — never phrases like "best practices"
-       or "track record".
+       or "operational efficiency", nor half of a term ("Multi" for
+       "Multi-Agent"); a keyword that isn't a technology goes in a bullet.
     2. Interviewer: every line must survive "tell me more". Per role, lead with
        the 3–5 bullets most relevant to this job; merge bullets that describe
        the same work (keep the one with the metric); drop vague or unrelated
