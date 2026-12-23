@@ -281,7 +281,7 @@ class _RunPage:
     def wait_for_timeout(self, _ms): pass
 
 
-def _fake_run(monkeypatch, tmp_path, jobs, postings, *, landed="", **kw):
+def _fake_run(monkeypatch, tmp_path, jobs, postings, *, landed="", outcome=None, **kw):
     import playwright.sync_api as sync_api
 
     class _Ctx:
@@ -305,7 +305,7 @@ def _fake_run(monkeypatch, tmp_path, jobs, postings, *, landed="", **kw):
 
     def apply(page, job, profile, dry_run, log, warnings):
         opened.append(job["job_id"])
-        return {**job, "status": "prepared", "submitted": False}
+        return {**job, "status": "prepared", "submitted": False, **(outcome or {})}
     monkeypatch.setattr(t, "_apply_to_job", apply)
 
     def posting_fn(_page, jid):
