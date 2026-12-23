@@ -17,13 +17,16 @@ locked state file this reuses):
                    throttles us. No run opens LinkedIn before it passes.
 
 ``LinkedInStop`` is how a run learns it must stop; callers must let it through
-their fail-open handlers. LinkedIn publishes no safe rate: the defaults are a
+their fail-open handlers. Unlike tw104's pacer this one fails closed: if the
+state can't be read or saved, the run stops, because an unrecorded request or
+block would leave the account unprotected. LinkedIn publishes no safe rate: the defaults are a
 conservative guess from our own history, tunable with LINKEDIN_DAILY_BUDGET,
 LINKEDIN_MIN_INTERVAL_SECS and LINKEDIN_BLOCK_MARGIN_HOURS.
 
 Postings are cached too (``cached_posting``), so scheduled runs that see the
 same listings every day do not spend the budget on the same lookups again.
 """
+import json
 import os
 import random
 import re
@@ -60,6 +63,35 @@ def _env_float(name: str, default: float) -> float:
 
 def state_path() -> str:
     return os.getenv("LINKEDIN_PACING_STATE") or DEFAULT_STATE_PATH
+
+
+def _load() -> dict:
+    """The saved state ({} before first use). Raises LinkedInStop when it exists
+    but can't be read: a lost block or budget must not look like a fresh start."""
+    path = state_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise LinkedInStop(f"LinkedIn pacing state {path} is unreadable ({exc})") from exc
+    if not isinstance(data, dict):
+        raise LinkedInStop(f"LinkedIn pacing state {path} is not a JSON object")
+    return data
+
+
+def _save(fn: Callable[[dict, float], dict]) -> dict:
+    """Read-modify-write the state under the shared lock; returns the new state.
+    Raises LinkedInStop when it can't be saved."""
+    path = state_path()
+    try:
+        with _shared._locked(path):
+            data = fn(_load(), time.time())
+            _shared._write(path, data)
+            return data
+    except OSError as exc:
+        raise LinkedInStop(f"LinkedIn pacing state {path} can't be saved ({exc})") from exc
 
 
 def postings_path() -> str:
@@ -101,7 +133,7 @@ def _refusal(data: dict, now: float) -> str:
 def check() -> None:
     """Raise LinkedInStop when no request may go out — called before a browser
     is even opened."""
-    why = _refusal(_shared._read(state_path()), time.time())
+    why = _refusal(_load(), time.time())
     if why:
         raise LinkedInStop(why)
 
@@ -119,16 +151,16 @@ def spend(log: Callable[[str], None] = lambda _m: None,
             return data
         start = max(now, float(data.get("next_at") or 0))
         slot["wait"] = start - now
-        return {**data, "spent": [*_recent(data, now), now],
+        return {**data, "spent": [*_recent(data, now), start],
                 "next_at": start + gap * (1 + random.uniform(0, JITTER))}
 
-    _shared._update(reserve, state_path())
+    _save(reserve)
     if slot["why"]:
         raise LinkedInStop(slot["why"])
     _shared._sleep(slot["wait"], log, "LinkedIn pacing", sleep)
     # Another run may have been blocked while this one waited. Only the block is
     # re-checked: this request is already paid for.
-    if why := _blocked(_shared._read(state_path()), time.time()):
+    if why := _blocked(_load(), time.time()):
         raise LinkedInStop(why)
 
 
@@ -141,29 +173,37 @@ def block(secs: float, reason: str) -> str:
             return data
         return {**data, "blocked_until": until, "blocked_reason": reason}
 
-    data = _shared._update(mark, state_path())
+    data = _save(mark)
     return _blocked(data, time.time()) or reason
 
 
 # ── reading LinkedIn's refusals ──────────────────────────────────────────────
 
-# The zh-TW heading is the real one (2026-12-23). The English / zh-CN wordings
-# are guesses at the same page, kept to phrases a job ad would not contain.
-RESTRICTED_RE = re.compile(
-    r"帳戶存取權限已被限制|您的帳戶受限至|账户访问权限已被限制"
+# The zh-TW heading as LinkedIn showed it (2026-12-23): specific enough to trust
+# anywhere on the page.
+RESTRICTED_RE = re.compile(r"帳戶存取權限已被限制|您的帳戶受限至")
+# Guesses at the same notice in other languages. Employers write free text on job
+# pages ("your account has been restricted to…"), so these only count in a
+# heading or a dialog, never in running text.
+RESTRICTED_GUESS_RE = re.compile(
+    r"账户访问权限已被限制"
     r"|access to your account (?:has been|is) (?:temporarily )?(?:restricted|limited)"
     r"|your account(?: access)? (?:has been|is) (?:temporarily )?restricted",
     re.IGNORECASE)
+_NOTICE_PLACES = ("h1, h2, h3, [role='heading'], dialog, dialog *, "
+                  "[role='dialog'], [role='dialog'] *, [role='alertdialog']")
 _UNTIL_ZH = re.compile(
     r"受限至\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\D*?(上午|下午)\s*(\d{1,2}):(\d{2})")
 _HOURS = re.compile(r"(\d{1,3})\s*(?:小時|小时|hours?)", re.IGNORECASE)
 
 
-def restriction_secs(text: str, now: float | None = None) -> float:
-    """Seconds until the restriction described by ``text`` ends (LinkedIn prints
-    it in the browser's timezone, i.e. this machine's)."""
+def restriction_secs(notice: str, body: str = "", now: float | None = None) -> float:
+    """Seconds until the restriction ends (LinkedIn prints it in the browser's
+    timezone, i.e. this machine's). The full end date is unmistakable, so it may
+    come from anywhere in ``body``; a bare "8 hours" only from ``notice``, the
+    matched element — elsewhere it could be a job's working hours."""
     now = time.time() if now is None else now
-    m = _UNTIL_ZH.search(text)
+    m = _UNTIL_ZH.search(f"{notice}\n{body}")
     if m:
         year, month, day, half, hour, minute = m.groups()
         try:
@@ -174,24 +214,42 @@ def restriction_secs(text: str, now: float | None = None) -> float:
                 return left
         except ValueError:
             pass
-    m = _HOURS.search(text)
+    m = _HOURS.search(notice)
     if m and int(m.group(1)):
         return int(m.group(1)) * 3600.0
     return RESTRICTED_FALLBACK_SECS
 
 
+def _visible_match(find: Callable):
+    """First visible element of the locator ``find()`` returns, else None (also
+    when the page can't be read: that is no evidence of a restriction)."""
+    try:
+        loc = find()
+        for i in range(min(loc.count(), 5)):
+            if loc.nth(i).is_visible():
+                return loc.nth(i)
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _text(find: Callable) -> str:
+    try:
+        return find().inner_text(timeout=5000)
+    except Exception:  # noqa: BLE001 — the notice still stands without its text
+        return ""
+
+
 def stop_if_restricted(page) -> None:
     """Block every run and raise when ``page`` shows the restriction notice."""
-    try:
-        loc = page.get_by_text(RESTRICTED_RE)
-        shown = any(loc.nth(i).is_visible() for i in range(min(loc.count(), 5)))
-        if not shown:
-            return
-        text = page.locator("body").inner_text(timeout=5000)
-    except Exception:  # noqa: BLE001 — unreadable page: not evidence of a restriction
+    hit = (_visible_match(lambda: page.get_by_text(RESTRICTED_RE))
+           or _visible_match(lambda: page.locator(_NOTICE_PLACES)
+                             .filter(has_text=RESTRICTED_GUESS_RE)))
+    if hit is None:
         return
+    secs = restriction_secs(_text(lambda: hit), _text(lambda: page.locator("body")))
     margin = _env_float("LINKEDIN_BLOCK_MARGIN_HOURS", DEFAULT_BLOCK_MARGIN_HOURS) * 3600
-    raise LinkedInStop(block(restriction_secs(text) + margin,
+    raise LinkedInStop(block(secs + margin,
                              "LinkedIn restricted the account"))
 
 

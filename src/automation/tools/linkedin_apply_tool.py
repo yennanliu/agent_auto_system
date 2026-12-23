@@ -202,14 +202,24 @@ def _open(page, url: str, log: Callable) -> None:
     """Load a LinkedIn page within the shared request budget. Raises
     pacing.LinkedInStop when LinkedIn must be left alone."""
     pacing.spend(log, sleep=lambda secs: page.wait_for_timeout(secs * 1000))
+    # Chrome turns ANY empty-bodied error (404 as well as 429 / 999) into the same
+    # goto exception, so the real status is read from the response itself.
+    statuses: list[int] = []
+
+    def note(resp) -> None:
+        try:
+            if resp.request.is_navigation_request() and resp.frame == page.main_frame:
+                statuses.append(resp.status)
+        except Exception:  # noqa: BLE001 — e.g. a response without a frame
+            pass
+
+    page.on("response", note)
     try:
-        resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    except Exception as exc:
-        # Chrome reports LinkedIn's empty-bodied 999 / 429 as this error.
-        if "ERR_HTTP_RESPONSE_CODE_FAILURE" in str(exc):
-            pacing.stop_if_throttled(999)
-        raise
-    pacing.stop_if_throttled(getattr(resp, "status", None))
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    finally:
+        page.remove_listener("response", note)
+        for status in statuses:
+            pacing.stop_if_throttled(status)
 
 
 def _stop_if_refused(page) -> None:
@@ -1488,6 +1498,7 @@ def run_linkedin_apply(
                             skipped.append(job)
                             break
                         except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
+                            unopened = 0  # not a refusal to open the form
                             job.update(status="failed",
                                        reason=f"{type(exc).__name__}: {exc}")
                             log(f"✗ {jid}: {type(exc).__name__}: {exc}")
