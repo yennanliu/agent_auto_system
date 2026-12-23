@@ -586,7 +586,7 @@ def test_runner_routes_boards_filters_and_lists_manual(runner):
     lever = _FakeAdapter("lever", [("1", "Backend Engineer", "Taipei"), ("2", "Designer", "Taipei")])
     sr = _FakeAdapter("smartrecruiters", [("9", "Backend Engineer", "Berlin")], can_apply=False)
     out = runner({"lever": lever, "smartrecruiters": sr},
-                 boards="lever:acme, smartrecruiters:Beta, https://example.com/x",
+                 boards="lever:acme, smartrecruiters:Beta, not a board",
                  keywords="backend")
     assert lever.applied == ["1"]                                  # Designer filtered by keyword
     assert [m["job_id"] for m in out["manual"]] == ["9"] and out["manual_count"] == 1
