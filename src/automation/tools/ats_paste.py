@@ -60,7 +60,9 @@ def split_boards(text: str) -> list[str]:
         piece = piece.strip()
         if not piece:
             continue
-        words = [w.strip("<>()[]\"'") for w in piece.split()]
+        # Sentence punctuation too: "…/<uuid>." no longer reads as a job id, and
+        # the ref would widen from that one job to the company's whole board.
+        words = [w.lstrip("<([\"'").rstrip(">)]\"'.,:!?") for w in piece.split()]
         for entry in [w for w in words if is_url(w) or parse_board_ref(w)] or [piece]:
             if entry not in out:
                 out.append(entry)
