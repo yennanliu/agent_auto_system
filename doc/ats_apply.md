@@ -404,8 +404,9 @@ file. **Workday** takes a file, so the same checked text is printed to a
 one-column PDF (`resume_tailor.tailored_pdf`, headless Chromium), read back to
 make sure an ATS extracts the same words, and uploaded as
 `<First>_<Last>_Resume.pdf` (kept under `data/tailored_resumes/pdf/`;
-`applied[].resume_tailored` / `resume_file`). A draft that already has a résumé
-keeps it. Lever / Ashby / Workable / … keep uploading the picked library
+`applied[].resume_tailored` / `resume_file`). In a resumed draft the
+tailored PDF replaces a file named like one in the résumé library (left by an
+earlier run); any other attachment is kept. Lever / Ashby / Workable / … keep uploading the picked library
 variant (see below).
 
 **What the rewrite is for** — the three readers of a résumé, in one LLM call:

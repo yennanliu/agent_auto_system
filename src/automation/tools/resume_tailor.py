@@ -816,17 +816,23 @@ def _same_words(a: str, b: str) -> bool:
     return SequenceMatcher(None, words(a), words(b), autojunk=False).ratio() >= 0.97
 
 
+def tailored_name(profile: dict) -> str:
+    """The file name a recruiter sees: ``<First>_<Last>_Resume.pdf``."""
+    name = "_".join(re.sub(r"[^\w-]+", "-", (profile.get(k) or "").strip())
+                    for k in ("first_name", "last_name")).strip("_-") or "Candidate"
+    return f"{name}_Resume.pdf"
+
+
 def tailored_pdf(text: str, profile: dict, job_data: dict, browser_type) -> str:
-    """``text`` as ``<First>_<Last>_Resume.pdf`` (the name a recruiter sees) in
-    its own folder beside the text copies; "" on any failure or when the PDF
+    """``text`` as a PDF (``tailored_name``) in its own folder beside the text copies; "" on any failure or when the PDF
     doesn't read back as the same text. Never raises.
 
     ``browser_type``: the running Playwright's ``chromium`` — printing needs a
     headless browser, and the one that applies is usually headed."""
     try:
         root = os.path.join(os.getenv("TAILORED_RESUME_DIR", DEFAULT_COPY_DIR), "pdf")
-        slug = re.sub(r"[^A-Za-z0-9_-]+", "-", f"{job_data.get('company_name') or 'job'}_"
-                                               f"{job_data.get('id') or 'unknown'}").strip("-")
+        slug = re.sub(r"[^\w-]+", "-", f"{job_data.get('company_name') or 'job'}_"
+                                       f"{job_data.get('id') or 'unknown'}").strip("-")
         os.makedirs(root, exist_ok=True)
         folder = ""
         for n in range(1, 1000):          # never overwrite what an earlier run sent
@@ -836,9 +842,7 @@ def tailored_pdf(text: str, profile: dict, job_data: dict, browser_type) -> str:
                 break
             except FileExistsError:
                 continue
-        name = "_".join(re.sub(r"[^\w-]+", "-", (profile.get(k) or "").strip())
-                        for k in ("first_name", "last_name")).strip("_-") or "Candidate"
-        path = os.path.join(folder, f"{name}_Resume.pdf")
+        path = os.path.join(folder, tailored_name(profile))
         browser = browser_type.launch(headless=True)
         try:
             page = browser.new_page()

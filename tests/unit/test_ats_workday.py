@@ -810,44 +810,15 @@ def test_a_school_name_never_picks_another_university():
     assert answer_question(q, prof)["value"] == "碩士"
 
 
-# ── tailored résumé: reading the posting ────────────────────────────────────
+# ── tailored résumé ─────────────────────────────────────────────────────────
 
-class _JdPage:
-    """Answers the posting's JSON API with the given statuses, in order."""
-    def __init__(self, *statuses):
-        self.statuses, self.urls, self.waits = list(statuses), [], []
-        self.request = self
-        self.context = SimpleNamespace(browser=SimpleNamespace(browser_type=None))
-
-    def get(self, url, **_kw):
-        self.urls.append(url)
-        code = self.statuses.pop(0)
-        return SimpleNamespace(status=code, ok=code == 200,
-                               json=lambda: {"jobPostingInfo": {"jobDescription": "<p>Go</p>"}})
-
-    def wait_for_timeout(self, ms):
-        self.waits.append(ms)
-
-
-_JD_JOB = {"token": "acme.wd1/Ext", "job_id": "Eng_R1", "title": "Eng", "company": "acme",
-           "url": "https://acme.wd1.myworkdayjobs.com/Ext/job/Taipei/Eng_R1"}
-
-
-def test_tailored_file_waits_out_a_throttled_posting(monkeypatch):
+def test_tailored_file_needs_a_description_and_names_the_employer(monkeypatch):
     monkeypatch.setattr(wd, "tailored_pdf", lambda text, *_a: f"/x/{text}.pdf")
-    page = _JdPage(429, 429, 200)
-    got = wd.tailored_file(page, _JD_JOB, {"tailor_resume": lambda d: d["company_name"]}, "Acme Inc", noop)
-    assert got == "/x/Acme Inc.pdf" and page.waits == [5000, 10000]
-    assert page.urls[0] == "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Ext/job/Taipei/Eng_R1"
-
-
-@pytest.mark.parametrize("statuses", [(404,), (429, 429, 429, 429)])
-def test_tailored_file_without_a_posting_keeps_the_original(statuses):
-    called = []
-    assert wd.tailored_file(_JdPage(*statuses), _JD_JOB, {"tailor_resume": called.append}, "", noop) == ""
-    assert called == []
-
-
-def test_tailoring_off_reads_nothing():
-    page = _JdPage()
-    assert wd.tailored_file(page, _JD_JOB, {"tailor_resume": None}, "", noop) == "" and page.urls == []
+    page = SimpleNamespace(context=SimpleNamespace(browser=SimpleNamespace(browser_type=None)))
+    job = {"job_id": "Eng_R1", "title": "Eng", "company": "acme"}
+    seen = []
+    profile = {"tailor_resume": lambda d: seen.append(d) or d["company_name"]}
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "", noop) == "" and seen == []
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "<p>Go</p>", noop) == "/x/Acme Inc.pdf"
+    assert wd.tailored_file(page, job, profile, "", "<p>Go</p>", noop) == "/x/acme.pdf"
+    assert seen[0] == {"id": "Eng_R1", "title": "Eng", "content": "<p>Go</p>", "company_name": "Acme Inc"}
