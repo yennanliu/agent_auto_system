@@ -50,6 +50,12 @@ from src.automation.tools.ats_common import (
     url_path_has,
     visible_text,
 )
+from src.automation.tools.ats_paste import (
+    MAX_PASTED_FETCHES,
+    is_url,
+    resolve_pasted_link,
+    split_boards,
+)
 from src.automation.tools.ats_resolver import enabled as resolver_enabled
 from src.automation.tools.ats_resolver import resolve_employers as find_employer_boards
 from src.automation.tools.ats_router import SUPPORTED, BoardRef, parse_board_ref
@@ -519,11 +525,15 @@ def run_ats_apply(
     for adapter in adapters.values():
         adapter.configure(create_accounts=bool(create_workday_accounts))
 
-    board_list = split_list(boards)
+    board_list = split_boards(boards)
     refs: list[BoardRef] = []
     warnings: list[str] = []
+    pasted_links: list[str] = []    # not an ATS URL: a job board's or an employer's page
     for b in board_list:
         ref = parse_board_ref(b)
+        if ref is None and is_url(b):
+            pasted_links.append(b)
+            continue
         if ref is None:
             warnings.append(f"'{b}': not a recognised ATS board — use a board URL or "
                             "platform:token (e.g. lever:palantir)")
@@ -545,7 +555,7 @@ def run_ats_apply(
     if listing_filter.active:
         base.update(employment_types=wanted_types, remote_scope=list(listing_filter.remote_scope),
                     filtered_by_type=0, filtered_by_scope=0)
-    if not refs and not source_list:
+    if not refs and not source_list and not pasted_links:
         return {**base, "error": "No usable boards or sources given. Paste board URLs, use "
                                  f"platform:token with one of: {', '.join(SUPPORTED)}, or pick "
                                  "discovery sources (e.g. hn)."}
@@ -555,6 +565,16 @@ def run_ats_apply(
                                     headers={"User-Agent": USER_AGENT})
     cover_tmp = None
     try:
+        pasted_manual: list[dict] = []
+        if len(pasted_links) > MAX_PASTED_FETCHES:
+            warnings.append(f"only the first {MAX_PASTED_FETCHES} non-ATS links were checked; "
+                            f"{len(pasted_links) - MAX_PASTED_FETCHES} left out")
+        for link in pasted_links[:MAX_PASTED_FETCHES]:
+            ref, lead = resolve_pasted_link(client, link, log)
+            if lead:
+                pasted_manual.append(lead)
+            elif ref not in refs:
+                refs.append(ref)
         source_manual: list[dict] = []
         resolved_leads: dict[BoardRef, dict] = {}
         sourced: set[BoardRef] = set()
@@ -600,6 +620,10 @@ def run_ats_apply(
                 f"{', '.join(listing_filter.remote_scope)} dropped")
         if resolved_leads:
             source_manual = _unresolve(resolved_leads, candidates, source_manual, base)
+        if pasted_manual:
+            # Links the user picked come before the ones a source found.
+            source_manual = pasted_manual + source_manual
+            base["manual"] = source_manual[:100]
         # A résumé is only needed when something can actually be auto-applied
         # to — not for a run whose matches are all manual leads.
         if any(adapters[c["platform"]].manual_reason_for(c, {"email": email}) is None

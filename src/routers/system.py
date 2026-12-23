@@ -347,7 +347,7 @@ _CATALOG: dict = {
                 "counting success only on the platform's confirmation."
             ),
             "inputs": [
-                {"name": "boards",           "type": "str",  "description": "Board / job URLs or platform:token (lever:palantir), comma-separated"},
+                {"name": "boards",           "type": "str",  "description": "Board / job URLs, employer careers-page job links, or platform:token (lever:palantir); comma- or line-separated"},
                 {"name": "keywords",         "type": "str",  "description": "Title filter phrases, comma-separated (blank = all)"},
                 {"name": "location",         "type": "str",  "description": "Job-location substrings, comma-separated (blank = any)"},
                 {"name": "first_name / last_name / email / phone", "type": "str", "description": "Applicant contact fields"},

@@ -10,7 +10,7 @@ fields, same LLM gates, same answer rules (shared through `tools/ats_common.py`)
 ## Boards
 
 `boards` takes any mix of board or job URLs and `platform:token` shorthand, separated by
-commas. `tools/ats_router.py` resolves each entry:
+commas or new lines. Links inside copied text are picked out. `tools/ats_router.py` resolves each entry:
 
 | Platform | URL forms | Shorthand |
 |---|---|---|
@@ -27,6 +27,31 @@ commas. `tools/ats_router.py` resolves each entry:
 
 A job URL applies to that one job and bypasses the keyword and location filters. A bare
 token (`palantir`) is ambiguous and is rejected.
+
+### Pasting links from a job board you browse yourself
+
+Indeed's terms forbid automated access and automated applying
+([terms, section 21](https://tw.indeed.com/legal?hl=en)), so you do the browsing and this
+job type does the form:
+
+1. On Indeed, open a job marked "Apply on company site" and click through.
+2. Copy the address of the page you land on. Collect several, one per line.
+3. Paste them into **Job Boards / Job Links** and run with dry-run on. Check `applied[]`,
+   `skipped[]` and `manual[]`, then untick dry-run to submit.
+
+`tools/ats_paste.py` handles links that aren't an ATS URL:
+
+| Pasted link | What happens |
+|---|---|
+| Employer's page with `gh_jid=` / `ashby_jid=` in the address | Fetched once; the embed on the page names the board, giving that one job. For `gh_jid` without an embed (Stripe, Databricks), Greenhouse's API is asked for that job on the board named like the domain, and it counts only if Greenhouse says the job is published on that same site |
+| Employer's page with one ATS job link presented as how to apply | Fetched once; that job |
+| A short link that redirects to an ATS job | That job |
+| Employer's page naming only a whole board, several jobs or no supported ATS | `manual[]`: never widened to the company's other jobs |
+| Indeed, LinkedIn, 104, Seek, JobStreet, Glassdoor | `manual[]` with what to do instead. **Never requested**, not even through a redirect |
+
+A resolved job is treated like a pasted job URL: it skips the keyword and location filters.
+Pages built entirely by JavaScript can't be read this way and stay manual. Only public
+addresses are fetched, at most 30 per run.
 
 ## Discovery sources (`sources`)
 
