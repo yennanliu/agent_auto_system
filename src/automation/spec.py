@@ -829,9 +829,12 @@ register(AutomationSpec(
         g
         for f in REGISTRY["greenhouse_apply"].fields
         for g in (
-            (Field("boards", "text", "Job Boards",
+            (Field("boards", "textarea", "Job Boards / Job Links",
                    placeholder="lever:palantir, https://jobs.ashbyhq.com/openai, workable:huggingface",
-                   help="Board or job URLs on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
+                   help="One per line or comma-separated. Browsing Indeed yourself? Click through to the "
+                        "employer's site and paste that link: a careers page is checked for the one ATS "
+                        "job behind it, else listed for manual apply. Indeed links are never opened. "
+                        "Takes board or job URLs on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
                         "Personio / BambooHR (listed for manual apply: CAPTCHA-protected forms) or "
                         "Workday, or platform:token (greenhouse:figma). A job URL applies to that one job. "
                         "SmartRecruiters' apply page needs headed Chrome (its bot wall blocks headless). Optional when "
