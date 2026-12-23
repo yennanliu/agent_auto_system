@@ -228,7 +228,7 @@ class WorkdayAdapter(Adapter):
             if any(re.search(r"verify your account", e, re.I) for e in errors):
                 # Yahoo: the account exists but its e-mail isn't confirmed yet.
                 mark_account(host, email, "needs_verification")
-                entry.update(status="needs_verification", submitted=False,
+                entry.update(status="account_unverified", submitted=False,
                              reason=f"the Workday account at {host} isn't verified yet: click the link "
                                     f"Workday e-mailed to {email} (check spam); the next run signs in")
                 return entry
@@ -292,7 +292,9 @@ class WorkdayAdapter(Adapter):
             return True
         if outcome == "verify":
             mark_account(host, email, "needs_verification")
-            return {"status": "needs_verification",
+            # Not "needs_verification": that is an application whose Submit was
+            # clicked, which the runner never resends. Nothing was sent here.
+            return {"status": "account_unverified",
                     "reason": f"Workday account created at {host}; it asks to verify {email}. "
                               "Click the link in that e-mail; the next run signs in."}
         if outcome == "exists":
@@ -608,7 +610,12 @@ def plan_field(f: dict, profile: dict, answer_fn=None) -> dict | None:
             ans = answer_question(Question(label, label, "text", required, []), profile, answer_fn)
             value = ans["value"] if ans else ""
         return {"action": "fill", "value": str(value)} if value else None
-    return None  # date widgets, multi-select prompts: left to the user
+    if kind == "date":
+        # "What is your desired start date?" (Darktrace, live 2026-12-23).
+        from src.automation.tools.ats_common import date_answer
+        value = date_answer(label, profile)
+        return {"action": "date", "value": value} if value else None
+    return None  # multi-select prompts: left to the user
 
 
 def national_number(phone: str, phone_code: str) -> str:

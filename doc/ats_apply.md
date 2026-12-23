@@ -188,7 +188,7 @@ vs. authorization, languages, "decline" for EEO questions, and acknowledgements.
 required question with no confident answer **skips the job**, never guessed. The LLM
 answerer only runs with `candidate_background`. Platform specifics:
 
-- **Ashby date questions** ("When can you start?") are answered from the notice period
+- **Ashby and Workday date questions** ("When can you start?") are answered from the notice period
   (`2 weeks` → today + 14 days) or from an explicit `start date: 2027-01-15` extra answer.
 - **Contact fields** on Ashby and Workable are recognised by label
   (`ats_common.standard_for_label`). A sentence that only mentions GitHub or LinkedIn
@@ -345,8 +345,8 @@ POST https://<tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs
     The e-mail and password are saved to **`data/workday_accounts.json`** *before* the form is
     sent, so the account can't be lost. The file is mode 0600 and under `data/`, which is
     git-ignored (a unit test checks this). **Never commit or push it.** If Workday asks to
-    verify the e-mail, the job reports `needs_verification`; click the link, and the next
-    run signs in. An e-mail that already has an account there fails with a pointer to store its
+    verify the e-mail, the job reports `account_unverified`; click the link, and the next
+    run signs in and applies (nothing was sent, so it isn't written to the ledger). An e-mail that already has an account there fails with a pointer to store its
     password. This happens in a dry run too: creating the account is the one step a dry
     run doesn't hold back.
   - **Or create it yourself** on the employer's careers site with the run's `email`, then

@@ -710,6 +710,16 @@ def test_job_country_from_the_url_when_the_location_is_a_count():
     assert wd.job_country("US-Minnesota-Maplewood", url) == "United States"
 
 
+def test_a_start_date_widget_is_answered_from_the_notice_period():
+    """Darktrace, live 2026-12-23: six jobs stopped on this required date."""
+    from datetime import datetime, timedelta
+    f = _sec("formField-9a1c", label="What is your desired start date?", kind="date")
+    want = (datetime.now() + timedelta(days=30)).strftime("%m/%d/%Y")
+    assert wd.plan_field(f, {**PROFILE, "extra_answers": [("start date", "1 month")]}) == \
+        {"action": "date", "value": want}
+    assert wd.plan_field(_sec("formField-77", label="Date of birth", kind="date"), PROFILE) is None
+
+
 def test_an_acknowledgement_date_is_today():
     """PayPal, live 2026-11-24."""
     from datetime import datetime
