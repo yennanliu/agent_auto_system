@@ -689,7 +689,7 @@ def _usable(text: str, resume_path: str, log: Callable[[str], None],
         msg = (f"tailor_resume: '{name}' is {len(text)} chars of text, over the "
                f"{MAX_RESUME_CHARS}-char limit — uploading the file as is")
     else:
-        log(f"tailor_resume on: forms with a paste-résumé option get a JD-tailored version "
+        log(f"tailor_resume on: Greenhouse (pasted) and Workday (PDF) get a JD-tailored version "
             f"({len(text)} chars of résumé text)")
         return True
     warnings.append(msg)
@@ -774,5 +774,78 @@ def tailored_text(profile: dict, job_data: dict) -> str:
         return ""
     try:
         return (off_loop(tailor, job_data) or "").strip()
+    except Exception:  # noqa: BLE001 — tailoring must never cost the application
+        return ""
+
+
+# ── the tailored résumé as a file, for forms that only take an upload ────────
+
+_PDF_CSS = """@page { size: A4; margin: 14mm 15mm }
+body { font: 9.6pt/1.36 Arial, Helvetica, sans-serif; color: #1f1f1f; margin: 0 }
+h1 { font-size: 16pt; margin: 0 0 2pt } p { margin: 0 0 2pt }
+h2 { font-size: 10.5pt; margin: 9pt 0 3pt; border-bottom: 0.6pt solid #999; padding-bottom: 1pt }
+p.role { font-weight: bold; margin-top: 6pt; break-after: avoid } h2 { break-after: avoid }
+p.item { padding-left: 9pt; text-indent: -9pt }"""
+
+
+def resume_html(text: str) -> str:
+    """The plain-text résumé as a simple one-column page: name, section
+    headings, role lines (they carry a year) and bullets. Same words, same
+    order — an ATS parses the text, so nothing is moved into columns."""
+    out = []
+    for i, line in enumerate(_units(text)):
+        s = html.escape(line, quote=False)
+        if i == 0:
+            out.append(f"<h1>{s}</h1>")
+        elif line.isupper() and len(line.split()) <= 4:
+            out.append(f"<h2>{s}</h2>")
+        elif line[:2] in ("- ", "• ", "* "):
+            out.append(f"<p class=item>- {html.escape(line[2:].strip(), quote=False)}</p>")
+        elif "|" in line and _YEAR.search(line):
+            out.append(f"<p class=role>{s}</p>")
+        else:
+            out.append(f"<p>{s}</p>")
+    return f"<!doctype html><meta charset=utf-8><style>{_PDF_CSS}</style>{''.join(out)}"
+
+
+def _same_words(a: str, b: str) -> bool:
+    """The PDF reads back as the résumé: the same words, whatever the line
+    breaks — what an ATS will extract."""
+    def words(t: str) -> list[str]:
+        return re.findall(r"\w+", _normalize(t).lower())
+    return SequenceMatcher(None, words(a), words(b), autojunk=False).ratio() >= 0.97
+
+
+def tailored_pdf(text: str, profile: dict, job_data: dict, browser_type) -> str:
+    """``text`` as ``<First>_<Last>_Resume.pdf`` (the name a recruiter sees) in
+    its own folder beside the text copies; "" on any failure or when the PDF
+    doesn't read back as the same text. Never raises.
+
+    ``browser_type``: the running Playwright's ``chromium`` — printing needs a
+    headless browser, and the one that applies is usually headed."""
+    try:
+        root = os.path.join(os.getenv("TAILORED_RESUME_DIR", DEFAULT_COPY_DIR), "pdf")
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "-", f"{job_data.get('company_name') or 'job'}_"
+                                               f"{job_data.get('id') or 'unknown'}").strip("-")
+        os.makedirs(root, exist_ok=True)
+        folder = ""
+        for n in range(1, 1000):          # never overwrite what an earlier run sent
+            folder = os.path.join(root, slug if n == 1 else f"{slug}_{n}")
+            try:
+                os.mkdir(folder)
+                break
+            except FileExistsError:
+                continue
+        name = "_".join(re.sub(r"[^\w-]+", "-", (profile.get(k) or "").strip())
+                        for k in ("first_name", "last_name")).strip("_-") or "Candidate"
+        path = os.path.join(folder, f"{name}_Resume.pdf")
+        browser = browser_type.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page.set_content(resume_html(text))
+            page.pdf(path=path, prefer_css_page_size=True)
+        finally:
+            browser.close()
+        return path if _same_words(load_resume_text(path), text) else ""
     except Exception:  # noqa: BLE001 — tailoring must never cost the application
         return ""

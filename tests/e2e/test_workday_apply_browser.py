@@ -19,6 +19,7 @@ import pytest
 
 from src.automation.tools import ats_workday as wd
 from src.automation.tools.ats_common import build_profile
+from src.automation.tools.resume_tailor import load_resume_text
 
 pytestmark = pytest.mark.e2e
 
@@ -49,6 +50,13 @@ def site():
             pass
 
         def do_GET(self):  # noqa: N802
+            if self.path.startswith("/wday/cxs/acme/Search/job/"):      # the posting's public JSON
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"jobPostingInfo": {
+                    "jobDescription": "<p>Kafka &amp; Java</p>"}}).encode())
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
@@ -131,6 +139,56 @@ def test_dry_run_answers_every_step_and_stops_at_review(site, browser, resume):
     }                                                                          # no middle name, no job alerts
     assert state["files"] == ["cv.pdf"]
     assert len(submissions) == before                                          # dry run: nothing sent
+    ctx.close()
+
+
+TAILORED = """ADA LOVELACE
+ada@example.com | +1 415 555 0100
+
+SKILLS
+- Languages: Java, C++ & SQL
+
+EXPERIENCE
+Senior Backend Engineer | Acme & Co | US | Jan 2020 - present
+- Built <fast> Kafka pipelines, cutting latency by 40%"""
+
+
+def test_the_tailored_resume_is_uploaded_as_a_pdf(site, browser, resume, monkeypatch, tmp_path):
+    base, _ = site
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path / "copies"))
+    seen = []
+    ctx = browser.new_context()
+    profile = {**_profile(resume, FACTS), "tailor_resume": lambda d: seen.append(d) or TAILORED}
+    entry, state = _run(ctx, base, profile)
+    assert entry["status"] == "prepared" and entry["resume_tailored"] is True, entry
+    assert state["files"] == ["Ada_Lovelace_Resume.pdf"]
+    assert seen[0]["content"] == "<p>Kafka &amp; Java</p>" and seen[0]["title"] == "Senior Engineer"
+    text = load_resume_text(entry["resume_file"])                # what an ATS extracts from the file
+    assert text.split() == TAILORED.split()
+    ctx.close()
+
+
+@pytest.mark.parametrize("answer", ["", RuntimeError("LLM down")])
+def test_without_a_tailored_text_the_original_is_uploaded(site, browser, resume, answer):
+    base, _ = site
+
+    def tailor(_data):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    ctx = browser.new_context()
+    entry, state = _run(ctx, base, {**_profile(resume, FACTS), "tailor_resume": tailor})
+    assert entry["status"] == "prepared" and entry["resume_tailored"] is False
+    assert state["files"] == ["cv.pdf"] and "resume_file" not in entry
+    ctx.close()
+
+
+def test_a_failed_pdf_uploads_the_original(site, browser, resume, monkeypatch):
+    base, _ = site
+    monkeypatch.setattr(wd, "tailored_pdf", lambda *_a: "")
+    ctx = browser.new_context()
+    entry, state = _run(ctx, base, {**_profile(resume, FACTS), "tailor_resume": lambda _d: TAILORED})
+    assert entry["resume_tailored"] is False and state["files"] == ["cv.pdf"]
     ctx.close()
 
 

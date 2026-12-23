@@ -400,8 +400,13 @@ Off by default. Where a form lets the candidate paste the résumé as plain text
 today Greenhouse's **Enter manually** beside the upload (`resume_text`), in both
 `greenhouse_apply` and `ats_apply` — the LLM (`ResumeTailorCrew`) rewrites the
 résumé for that one job and the filler pastes it instead of uploading the
-file. Lever / Ashby / Workable / Workday / … only take a file, so they keep
-uploading it (the picked library variant, see below).
+file. **Workday** takes a file, so the same checked text is printed to a
+one-column PDF (`resume_tailor.tailored_pdf`, headless Chromium), read back to
+make sure an ATS extracts the same words, and uploaded as
+`<First>_<Last>_Resume.pdf` (kept under `data/tailored_resumes/pdf/`;
+`applied[].resume_tailored` / `resume_file`). A draft that already has a résumé
+keeps it. Lever / Ashby / Workable / … keep uploading the picked library
+variant (see below).
 
 **What the rewrite is for** — the three readers of a résumé, in one LLM call:
 

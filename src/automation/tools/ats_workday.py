@@ -41,7 +41,8 @@ stops at Review. Behaviours learned on a live tenant (3M):
 * field ids drift after the country changes, so every control is found inside
   its own ``formField-*`` box, never by id;
 * each step first renders blank: wait for an enabled footer button + fields;
-* the résumé is uploaded only when the step has no attachment yet.
+* the résumé is uploaded only when the step has no attachment yet; with
+  ``tailor_resume`` on it is the version tailored to this job, as a PDF.
 """
 import json
 import os
@@ -53,6 +54,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
@@ -75,6 +77,7 @@ from src.automation.tools.ats_common import (
     with_job_location,
 )
 from src.automation.tools.ats_router import BoardRef
+from src.automation.tools.resume_tailor import tailored_pdf, tailored_text
 
 PAGE = 20                  # Workday's maximum page size
 MAX_PAGES_LISTING = 10     # no search terms: the first 200 jobs
@@ -252,8 +255,12 @@ class WorkdayAdapter(Adapter):
             if "Review" in step:
                 return wiz.finish(entry, jid, dry_run)
             log(f"{jid}: {step}")
-            if "My Experience" in step:
-                wiz.upload_resume(profile.get("resume_path", ""))
+            if "My Experience" in step and not wiz.has_resume():
+                original = profile.get("resume_path", "")
+                tailored = tailored_file(page, job, profile, wiz.employer, log) if original else ""
+                entry["resume_tailored"] = wiz.upload_resume(tailored or original) and bool(tailored)
+                if tailored:
+                    entry["resume_file"] = tailored
             answers, unanswered = wiz.answer_step(profile, answer_fn)
             entry["answers"].extend(answers)
             if unanswered:
@@ -314,6 +321,37 @@ class WorkdayAdapter(Adapter):
 
     def apply(self, page, job, answers, dry_run, log):  # pragma: no cover
         raise NotImplementedError("Workday plans in the browser (apply_live)")
+
+
+def tailored_file(page, job: dict, profile: dict, employer: str, log: Callable) -> str:
+    """The résumé tailored to this job as a PDF (``tailor_resume``), or "" to
+    upload the original: tailoring off, no job description, a rewrite that
+    failed the fact check, or a PDF that couldn't be made. Never raises."""
+    if profile.get("tailor_resume") is None:
+        return ""
+    try:
+        tenant = split_token(job["token"])[0]
+        u = urlsplit(job["url"])
+        for wait in (*BACKOFF_S[:3], None):       # Workday throttles across tenants
+            resp = page.request.get(f"{u.scheme}://{u.netloc}/wday/cxs/{tenant}{u.path}",
+                                    headers={"Accept": "application/json"}, timeout=20000)
+            if resp.status != 429 or wait is None:
+                break
+            page.wait_for_timeout(wait * 1000)
+        info = (resp.json().get("jobPostingInfo") or {}) if resp.ok else {}
+    except Exception as exc:  # noqa: BLE001 — tailoring must never cost the application
+        log(f"⚠ could not read the job description ({type(exc).__name__})")
+        info = {}
+    if not info.get("jobDescription"):
+        log("no job description to tailor the résumé to: uploading the original")
+        return ""
+    data = {"id": job["job_id"], "title": job["title"], "content": info["jobDescription"],
+            "company_name": employer or job.get("company") or tenant}
+    text = tailored_text(profile, data)
+    path = tailored_pdf(text, profile, data, page.context.browser.browser_type) if text else ""
+    if text and not path:
+        log("⚠ the tailored résumé couldn't be made into a PDF: uploading the original")
+    return path
 
 
 def job_country(location: str, url: str = "") -> str:
@@ -941,15 +979,22 @@ class Wizard:
     def fields(self) -> list[dict]:
         return self.page.evaluate(FIELDS_JS)
 
-    def upload_resume(self, path: str) -> None:
+    def has_resume(self) -> bool:
+        """A résumé is already attached (a resumed draft): never upload twice."""
+        return self.page.locator("[data-automation-id='file-upload-item']").count() > 0
+
+    def upload_resume(self, path: str) -> bool:
+        """True when Workday shows the upload as done."""
         p = self.page
-        if not path or p.locator("[data-automation-id='file-upload-item']").count():
-            return  # a résumé is already attached (a resumed draft): never twice
+        if not path or self.has_resume():
+            return False
         up = p.locator("input[type=file]").first
-        if up.count():
-            up.set_input_files(path)
-            self._wait(lambda: p.locator("[data-automation-id='file-upload-successful']").count(), 30)
-            self.log(f"résumé uploaded ({os.path.basename(path)})")
+        if not up.count():
+            return False
+        up.set_input_files(path)
+        done = self._wait(lambda: p.locator("[data-automation-id='file-upload-successful']").count(), 30)
+        self.log(f"résumé uploaded ({os.path.basename(path)})")
+        return bool(done)
 
     def _listbox_options(self, btn):
         """Open a listbox button; its options, scoped by ``aria-controls`` (the

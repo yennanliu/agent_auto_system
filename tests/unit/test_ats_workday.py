@@ -1,11 +1,14 @@
 """Workday discovery adapter (ats_workday) against a real captured response. No network."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from src.automation.tools import ats_apply_tool as ats
+from src.automation.tools import ats_workday as wd
+from src.automation.tools.ats_common import noop
 from src.automation.tools.ats_router import BoardRef
 from src.automation.tools.ats_workday import WorkdayAdapter, split_token
 
@@ -196,7 +199,6 @@ def test_board_listing_adapters_still_list_each_board_once(tmp_path, mocker):
 
 # ── apply (Workday wizard, planned in the browser) ──────────────────────────
 
-from src.automation.tools import ats_workday as wd  # noqa: E402
 from src.automation.tools.ats_common import build_profile  # noqa: E402
 
 PROFILE = build_profile(first_name="Ada", last_name="Lovelace", email="ada@example.com",
@@ -806,3 +808,46 @@ def test_a_school_name_never_picks_another_university():
     # The degree itself still maps by level.
     q = Question("d", "What is your highest level of education?", "select", False, ["大學", "碩士"])
     assert answer_question(q, prof)["value"] == "碩士"
+
+
+# ── tailored résumé: reading the posting ────────────────────────────────────
+
+class _JdPage:
+    """Answers the posting's JSON API with the given statuses, in order."""
+    def __init__(self, *statuses):
+        self.statuses, self.urls, self.waits = list(statuses), [], []
+        self.request = self
+        self.context = SimpleNamespace(browser=SimpleNamespace(browser_type=None))
+
+    def get(self, url, **_kw):
+        self.urls.append(url)
+        code = self.statuses.pop(0)
+        return SimpleNamespace(status=code, ok=code == 200,
+                               json=lambda: {"jobPostingInfo": {"jobDescription": "<p>Go</p>"}})
+
+    def wait_for_timeout(self, ms):
+        self.waits.append(ms)
+
+
+_JD_JOB = {"token": "acme.wd1/Ext", "job_id": "Eng_R1", "title": "Eng", "company": "acme",
+           "url": "https://acme.wd1.myworkdayjobs.com/Ext/job/Taipei/Eng_R1"}
+
+
+def test_tailored_file_waits_out_a_throttled_posting(monkeypatch):
+    monkeypatch.setattr(wd, "tailored_pdf", lambda text, *_a: f"/x/{text}.pdf")
+    page = _JdPage(429, 429, 200)
+    got = wd.tailored_file(page, _JD_JOB, {"tailor_resume": lambda d: d["company_name"]}, "Acme Inc", noop)
+    assert got == "/x/Acme Inc.pdf" and page.waits == [5000, 10000]
+    assert page.urls[0] == "https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Ext/job/Taipei/Eng_R1"
+
+
+@pytest.mark.parametrize("statuses", [(404,), (429, 429, 429, 429)])
+def test_tailored_file_without_a_posting_keeps_the_original(statuses):
+    called = []
+    assert wd.tailored_file(_JdPage(*statuses), _JD_JOB, {"tailor_resume": called.append}, "", noop) == ""
+    assert called == []
+
+
+def test_tailoring_off_reads_nothing():
+    page = _JdPage()
+    assert wd.tailored_file(page, _JD_JOB, {"tailor_resume": None}, "", noop) == "" and page.urls == []
