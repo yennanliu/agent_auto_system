@@ -1,0 +1,30 @@
+Amazon | Senior Software Development Engineer, SDN Delivery, Amazon LEO | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10636215/senior-software-development-engineer-sdn-delivery-amazon-leo
+Amazon | Software Development Engineer (ML Inference), RIVR | Zurich, CH | https://www.amazon.jobs/en/jobs/10635284/software-development-engineer-ml-inference-rivr
+Amazon | Software Development Engineer II, Amazon Compensation Technology | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10635999/software-development-engineer-ii-amazon-compensation-technology
+Amazon | Software Development Engineer II, Prime Video Resilience, Prime Video App Experience | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10635269/software-development-engineer-ii-prime-video-resilience-prime-video-app-experience
+Amazon | Software Development Engineer in Test, Device Partnerships, Prime Video | London, GB | https://www.amazon.jobs/en/jobs/10635084/software-development-engineer-in-test-device-partnerships-prime-video
+Amazon | Software Development Engineer, Alexa Kids Experience | Hyderabad, TS, IN | https://www.amazon.jobs/en/jobs/10635427/software-development-engineer-alexa-kids-experience
+Amazon | Software Development Engineer, Alexa Kids Experience | Hyderabad, TS, IN | https://www.amazon.jobs/en/jobs/10635429/software-development-engineer-alexa-kids-experience
+Amazon | Software Development Engineer, AWS Data Services, Early Career - 2027 (US) | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10636036/software-development-engineer-aws-data-services-early-career-2027-us
+Amazon | Software Development Engineer, Server Platform Software, Trainium Systems | Austin, TX, US | https://www.amazon.jobs/en/jobs/10634063/software-development-engineer-server-platform-software-trainium-systems
+Amazon | Software Development Engineer, Server Platform Software, Trainium Systems | Austin, TX, US | https://www.amazon.jobs/en/jobs/10634061/software-development-engineer-server-platform-software-trainium-systems
+Amazon | Sr. Software Development Engineer, Server Platform Software, Trainium Systems | Austin, TX, US | https://www.amazon.jobs/en/jobs/10634417/sr-software-development-engineer-server-platform-software-trainium-systems
+Anthropic | Commercial Counsel, Forward Deployed Engineering (FDE) | New York City, NY; San Francisco, CA; Seattle, WA | https://job-boards.greenhouse.io/anthropic/jobs/5517985008
+Cloudflare | Principal Forward Deployed Engineer | Distributed; Hybrid | https://boards.greenhouse.io/cloudflare/jobs/8476821?gh_jid=8476821
+Coinbase | Senior Software Engineer, Native Mobile | Remote - Brazil | https://www.coinbase.com/careers/positions/8509053?gh_jid=8509053
+DoorDash | Senior Software Engineer, Deploy Platform | New York City, NY | https://job-boards.greenhouse.io/doordashusa/jobs/8506755
+Lyft | Backend Engineer (m/f/d) | Barcelona, Spain | https://app.careerpuck.com/job-board/lyft/job/8996937002?gh_jid=8996937002
+Lyft | Backend Engineer (m/f/d) | Hamburg, Germany | https://app.careerpuck.com/job-board/lyft/job/8996924002?gh_jid=8996924002
+MongoDB | Senior Software Engineer | Cork, Ireland; Dublin, Ireland | https://www.mongodb.com/careers/job/?gh_jid=8326871
+MongoDB | Software Engineer 3 | Dublin, Ireland | https://www.mongodb.com/careers/job/?gh_jid=8306658
+Netflix | Senior Software Engineer 5, Java Platform Team | Warsaw, Poland | https://explore.jobs.netflix.net/careers/job/790304544155
+Rocket Lab | Ground Software Engineer II | Long Beach, CA | https://job-boards.greenhouse.io/rocketlab/jobs/8241093003
+Rocket Lab | Principal Embedded Software Engineer | Chantilly, VA | https://job-boards.greenhouse.io/rocketlab/jobs/8242084003
+Salesforce | Lead AI Engineer - Agent Optimization & RL | 3 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Lead-AI-Engineer---Agent-Optimization---RL_JR373421
+Salesforce | Principal Software Engineer, Infrastructure & Service Mesh | 2 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Infrastructure-Service-Mesh-Principal--Software-Engineer_JR368846
+Salesforce | Senior Software Engineer - Management Plane Engineering | 2 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Senior-Software-Engineer---Management-Plane-Engineering_JR369964
+Salesforce | Senior/Principal Forward Deployed Engineer - Public Sector, Nonprofit & Education | 3 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Australia---Sydney/Senior-Principal-Forward-Deployed-Engineer---Public-Sector--Nonprofit---Education_JR373344
+Salesforce | Software Engineer | New York - New York | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/New-York---New-York/Software-Engineering_JR373412
+Salesforce | Software Engineer Junior — AI, Automation & Data | Mexico - Mexico City | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Mexico---Mexico-City/Software-Engineer-Junior---Automation---Reliability_JR364628
+Salesforce | Software Engineer SSR - Software Engineer — AI, Automation & Data | Mexico - Mexico City | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Mexico---Mexico-City/Software-Engineer---Junior---SSR---Automation---Reliability_JR364275
+Salesforce | Staff Software Engineer, Data Infrastructure | 4 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Staff-Software-Engineer--Data-Infrastructure_JR363305-1
