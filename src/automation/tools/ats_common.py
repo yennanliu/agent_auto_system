@@ -1483,6 +1483,30 @@ def start_date_from_notice(notice: str, today=None):
     return today + timedelta(days=n * {"day": 1, "week": 7, "month": 30}[unit])
 
 
+_START_DATE_Q = re.compile(r"\b(start|join|commence|availab|notice)", re.I)
+# Dates of something else: a past job, a course, a document. The notice period
+# says nothing about them.
+_OTHER_DATE_Q = re.compile(r"\bdid\b|\bstarted\b|\bprevious|\bformer\b|\blast\b|"
+                           r"\bcurrent (job|role|position|employ)|graduat|\bschool|universit|\bdegree|"
+                           r"\bbirth|expir|\bvisa\b|\bpermit\b", re.I)
+
+
+def date_answer(label: str, profile: dict) -> str | None:
+    """A date question's answer as ``MM/DD/YYYY``, or None. An extra answer
+    that is already a date wins; "When can you start?" is otherwise worked out
+    from the notice period (an extra answer's "2 weeks", else the profile's)."""
+    raw = rule_answer(label, profile)
+    raw = raw.strip() if isinstance(raw, str) else None
+    if raw and re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", raw):
+        return raw
+    if raw and (m := re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", raw)):
+        return f"{m[2]}/{m[3]}/{m[1]}"
+    if _START_DATE_Q.search(label) and not _OTHER_DATE_Q.search(label):
+        when = start_date_from_notice(raw if raw is not None else profile.get("notice_period", ""))
+        return when.strftime("%m/%d/%Y") if when else None
+    return None
+
+
 # ── local ledger (no site-side "already applied" without a login) ────────────
 
 def load_ledger(path: str) -> dict:

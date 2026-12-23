@@ -5,7 +5,7 @@ Adapter tests run against trimmed REAL responses captured from each platform
 definition, Workable's form API, and each public job-listing API. No network.
 """
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,6 +14,7 @@ from src.automation.tools import ats_apply_tool as ats
 from src.automation.tools.ats_ashby import AshbyAdapter, SubmitWatch
 from src.automation.tools.ats_common import (
     build_profile,
+    date_answer,
     rule_answer,
     standard_for_label,
     standard_value,
@@ -280,6 +281,27 @@ def test_ashby_date_from_explicit_extra_answer():
     prof = {**PROFILE, "extra_answers": [("start date", "2027-01-15")]}
     answers, _ = AshbyAdapter().plan(form, {}, prof, None)
     assert answers[0]["value"] == "01/15/2027"
+
+
+@pytest.mark.parametrize("label,extra,want", [
+    ("What is your desired start date?", [("start date", "2027-01-15")], "01/15/2027"),
+    ("What is your desired start date?", [("start date", "1/15/2027")], "1/15/2027"),
+    ("What is your desired start date?", [("start date", "negotiable")], None),   # unreadable: not guessed
+    ("When did you start your current job?", [], None),            # not about the notice period
+    ("Date you started at your last employer", [], None),
+    ("Visa start date", [], None),
+    ("Date of birth", [], None),
+])
+def test_date_answer(label, extra, want):
+    assert date_answer(label, {**PROFILE, "notice_period": "2 weeks", "extra_answers": extra}) == want
+
+
+def test_date_answer_counts_from_the_notice_period():
+    two_weeks = (date.today() + timedelta(days=14)).strftime("%m/%d/%Y")
+    month = (date.today() + timedelta(days=30)).strftime("%m/%d/%Y")
+    prof = {**PROFILE, "notice_period": "2 weeks", "extra_answers": []}
+    assert date_answer("When can you start?", prof) == two_weeks
+    assert date_answer("Earliest availability", {**prof, "extra_answers": [("availab", "1 month")]}) == month
 
 
 def test_ashby_unknown_required_type_is_unanswered():
@@ -819,6 +841,20 @@ def test_unconfirmed_submission_is_pending_counts_toward_cap_and_is_never_resent
     again = runner({"lever": lever}, boards="lever:acme", dry_run=False, max_applications=1)
     assert lever.applied == ["1", "2"]                             # job 1 not resent
     assert "never confirmed" in again["skipped"][0]["reason"]
+
+
+@pytest.mark.parametrize("status,sent", [("needs_verification", True), ("account_unverified", False)])
+def test_only_an_application_that_may_be_sent_is_pending(runner, tmp_path, status, sent):
+    """Workday, live 2026-12-23: nine jobs stopped at "verify your account" were
+    recorded as maybe-sent, so they were never tried again after verifying."""
+    wday = _FakeAdapter("workday", [("Eng_R1", "Backend", "X")], apply_status=status)
+    run = dict(boards="workday:acme.wd1/External", dry_run=False, max_applications=1)
+    out = runner({"workday": wday}, **run)
+    assert out["submitted_count"] == 0 and out["unconfirmed_count"] == int(sent)
+    assert len(ats.load_ledger(str(tmp_path / "ledger.json"))) == int(sent)
+    assert out["skipped"][0]["status"] == status                   # reported either way
+    runner({"workday": wday}, **run)
+    assert wday.applied == ["Eng_R1"] * (1 if sent else 2)         # retried only when nothing was sent
 
 
 def test_dry_run_unconfirmed_is_not_ledgered(runner, tmp_path):

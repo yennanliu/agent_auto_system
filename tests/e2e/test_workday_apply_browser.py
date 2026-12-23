@@ -316,9 +316,23 @@ def test_an_account_needing_e_mail_verification_is_kept_and_reported(site, brows
     monkeypatch.delenv("WORKDAY_PASSWORD_ACME_WD1")
     ctx = browser.new_context()
     entry, _ = _run(ctx, base, _profile(resume, FACTS, email="ada+verify@example.com"), create=True)
-    assert entry["status"] == "needs_verification" and "Click the link" in entry["reason"]
+    assert entry["status"] == "account_unverified" and "Click the link" in entry["reason"]
     assert wd.load_accounts()["acme.wd1"]["ada+verify@example.com"]["status"] == "needs_verification"
     ctx.close()
+
+
+def test_a_start_date_question_fills_the_date_widget(browser):
+    """Darktrace's "What is your desired start date?": MM / DD / YYYY spinbuttons."""
+    page = browser.new_page()
+    page.set_content("""<div data-automation-id="formField-9a1c"><label>What is your desired start date?*</label>
+      <div data-automation-id="dateInputWrapper">
+        <input data-automation-id="dateSectionMonth-input"><input data-automation-id="dateSectionDay-input">
+        <input data-automation-id="dateSectionYear-input"></div></div>""")
+    wiz = wd.Wizard(page, print)
+    answers, unanswered = wiz.answer_step(_profile("cv.pdf", "start date: 2027-01-15"))
+    assert unanswered == [] and answers[0]["value"] == "01/15/2027"
+    assert [f["value"] for f in wiz.fields()] == ["01/15/2027"]
+    page.close()
 
 
 def test_an_existing_account_is_not_overwritten(site, browser, resume, monkeypatch):
