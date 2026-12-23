@@ -795,6 +795,15 @@ def test_company_source_option(company, options, expected):
     assert ac.company_source_option(options, ac.with_job_location(PROFILE, None, company)) == expected
 
 
+def test_prior_employment_or_otherwise_engaged():
+    asana = {"job_company": "Asana"}
+    q = ("Have you been employed, or otherwise engaged, by {} in the past? "
+         '(Previous independent contractors, select "Yes.")')
+    assert ac.rule_answer(q.format("an Asana entity"), asana) == "No"
+    assert ac.rule_answer("Have you ever been employed or engaged by Asana?", asana) == "No"
+    assert ac.rule_answer(q.format("Epic Systems"), asana) is None      # someone else: never guessed
+
+
 def test_prior_employment_with_a_comma():
     """Capital One (Workday), live 2026-11-24."""
     q = ("Do you currently, or have you previously, worked at Capital One or a company acquired by "

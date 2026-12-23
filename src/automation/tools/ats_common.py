@@ -718,7 +718,11 @@ def _years_required(lbl: str) -> int | None:
     return int(n) if n.isdigit() else _NUM_WORDS[n]
 
 
-_PRIOR_AT = re.compile(r"\b(?:worked|employed|employee|contractor|contracted|intern)\s+(?:for|at|by|with|of)\s+(.{1,60})")
+# "employed, or otherwise engaged, by an Asana entity" (Asana, live): unread, it
+# went to the LLM, which claimed the candidate had worked there.
+_OR_ENGAGED = r"(?:,? or (?:otherwise |previously )?(?:engaged|contracted|retained),?)?"
+_PRIOR_AT = re.compile(r"\b(?:worked|employed|employee|contractor|contracted|intern)" + _OR_ENGAGED
+                       + r"\s+(?:for|at|by|with|of)\s+(.{1,60})")
 _US_TARGET = re.compile(r"(us|our|this|the company|the organi[sz]ation|here)\b")
 
 
@@ -876,7 +880,7 @@ def rule_answer(label: str, profile: dict):
         # Mentions a visa but asks neither: "Have you ever been on a J-1 or J-2
         # exchange visitor visa?" (Intel, live) is a fact about the person.
         return None
-    if re.search(r"(worked|employed) (for|at|by)\b.*\b(before|previously|in the past)|"
+    if re.search(rf"(worked|employed){_OR_ENGAGED} (for|at|by)\b.*\b(before|previously|in the past)|"
                  r"previously,? (worked|been (directly )?employed)|(former|previous|past) employee|"
                  r"ever (worked|been employed)", lbl):
         return _prior_employment(lbl, profile)

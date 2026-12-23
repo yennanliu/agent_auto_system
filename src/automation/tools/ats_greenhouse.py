@@ -55,8 +55,11 @@ class GreenhouseAdapter(Adapter):
         return os.getenv("GREENHOUSE_LEDGER", gh.DEFAULT_LEDGER_PATH)
 
     def ledger_status(self, job, ledger) -> str | None:
-        return (super().ledger_status(job, ledger)
-                or ("applied" if self._gh_entry_blocks(job) else None))
+        status = super().ledger_status(job, ledger)
+        if status or not self._gh_entry_blocks(job):
+            return status
+        # "pending" stays "pending" (check by hand); a live claim blocks as before.
+        return gh._ledger_status(load_ledger(self._gh_ledger_path()), job) or "applied"
 
     def _gh_entry_blocks(self, job) -> bool:
         # A live "claimed" entry (greenhouse_apply is filling this form now)
@@ -66,6 +69,4 @@ class GreenhouseAdapter(Adapter):
 
     def record(self, ledger_path, job, status: str = "applied") -> None:
         super().record(ledger_path, job, status)
-        # greenhouse_apply's ledger has no status: any entry blocks a resend,
-        # which is what a pending (maybe-received) submission needs too.
-        gh.record_applied(self._gh_ledger_path(), job)
+        gh.record_applied(self._gh_ledger_path(), job, status)

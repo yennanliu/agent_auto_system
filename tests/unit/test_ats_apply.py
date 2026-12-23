@@ -532,7 +532,13 @@ def test_greenhouse_adapter_reads_and_writes_both_ledgers(tmp_path, monkeypatch)
     job2 = {**job, "job_id": "2"}
     adapter.record(str(tmp_path / "ats.json"), job2)
     assert "greenhouse:figma/2" in ats.load_ledger(str(tmp_path / "ats.json"))
-    assert "figma/2" in ats.load_ledger(str(gh_ledger))
+    assert ats.load_ledger(str(gh_ledger))["figma/2"]["status"] == "applied"
+    # An unconfirmed submit is "pending" in both, and read back as pending.
+    job3 = {**job, "job_id": "3"}
+    adapter.record(str(tmp_path / "ats.json"), job3, status="pending")
+    assert ats.load_ledger(str(gh_ledger))["figma/3"]["status"] == "pending"
+    assert adapter.ledger_status(job3, {}) == "pending"
+    assert adapter.ledger_status(job2, {}) == "applied"
 
 
 # ── shared runner (fake adapters, no browser) ────────────────────────────────
