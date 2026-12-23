@@ -117,6 +117,9 @@ _GENERIC_CAPS = frozenset(
     "US USA UK EU APAC EMEA LATAM ANZ IT HR CEO CTO CFO COO VP SVP EVP PTO OTE USD EUR "
     "GBP TWD SGD JPY HKD AUD HQ FAQ EEO EOE ADA OK CV PM AM ET PT CET UTC GMT ID TBD "
     "NA I II III IV".split())
+# Words the sources contain only as part of a name or as shorthand ("Knowledge
+# Assistant", "Multi-Agent", "SW testing platform"): alone, none is a skill.
+_NOT_A_SKILL = frozenset("knowledge multi sw hw infra".split())
 _CAP_RUN = re.compile(r"[A-Z][a-z]+(?:[ -][A-Z][a-z]+)+")
 _SENTENCE = re.compile(r"[.!?:;•|()]+")
 
@@ -337,7 +340,7 @@ def keyword_plan(jd: str, known: str, limit: int = 25) -> KeywordPlan:
         counts[pair] = len(re.findall(re.escape(pair), jd))
         for part in pair.split("/"):
             counts.pop(part, None)
-    for t in [t for t in counts if t.lower() in _TITLE_WORDS]:
+    for t in [t for t in counts if t.lower() in _TITLE_WORDS or t.lower() in _NOT_A_SKILL]:
         del counts[t]
     vocab, names = _skill_vocab(known)
     phrases = [t.lower() for t in counts if " " in t and _has_word(vocab, t)]

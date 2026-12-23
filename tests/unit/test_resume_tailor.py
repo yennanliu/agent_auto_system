@@ -877,6 +877,13 @@ def test_keyword_plan_counts_a_list_that_opens_a_sentence():
     assert "Redis" in rt.keyword_plan("Redis, Kafka and Go.", "Kafka").unsupported
 
 
+def test_keyword_plan_ignores_half_terms_and_shorthand():
+    # live: a résumé listed "SW, AI, Knowledge" and "Multi" as skills
+    known = "SKILLS\n- AI: Multi-Agent Systems, Knowledge Assistant, Kafka\n- Built an SW platform on Kafka"
+    plan = rt.keyword_plan("We need SW skills, Knowledge of Kafka and Multi tasking. The Knowledge base, SW.", known)
+    assert plan.supported == ("Kafka",) and not {"SW", "Knowledge", "Multi"} & set(plan.unsupported)
+
+
 def test_keyword_plan_empty_jd():
     assert rt.keyword_plan("", BACKEND) == rt.KeywordPlan()
 
