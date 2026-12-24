@@ -931,7 +931,8 @@ def rule_answer(label: str, profile: dict):
     if re.search(r"how many years|years of (professional |relevant |work )?experience", lbl):
         return None if _skill_specific(lbl) else str(profile.get("years", 3))
     # "Last drawn / current salary" is a fact about the past, not the expectation.
-    if re.search(r"(current|last|previous|present|most recent)( drawn)?( base)? (salary|compensation|pay)|"
+    if re.search(r"(current|last|previous|present|most recent)( drawn)?( (annual|monthly|gross|total))*( base)?"
+                 r" (salary|compensation|pay)|"
                  r"last drawn", lbl) and not re.search(r"expect", lbl):
         return profile.get("current_salary") or None
     if re.search(r"salary|compensation|pay expectation|expected pay", lbl):
@@ -1153,6 +1154,13 @@ def answer_question(q: Question, profile: dict,
     if kind == "multiselect" and isinstance(ans, list):
         picks = to_options(ans, options, label)
         return ans_dict(picks) if picks else None
+    if kind == "multiselect" and isinstance(ans, str) and "," in ans and ans not in options:
+        # A saved answer listing several options ("Python Advanced, Java
+        # Advanced"): all of them, but only when every one is on the list.
+        by_name = {o.strip().lower(): o for o in options}
+        parts = [by_name.get(a.strip().lower()) for a in ans.split(",") if a.strip()]
+        if parts and all(parts):
+            return ans_dict(list(dict.fromkeys(parts)))
     if kind in ("select", "multiselect"):
         pick = source_option(options, profile) if ans == "__source__" else None
         pick = pick or (to_option(ans, options, label) if ans else None)
@@ -1277,9 +1285,12 @@ def degree_level(text: str) -> str | None:
 def degree_option(options: list[str], degree: str) -> str | None:
     """The one option at the profile degree's level ("Master's Degree" →
     "Masters (±18 years of education)"). None when no option, or several
-    ("Master of Science" / "Master of Arts"), are at that level: never a guess."""
+    ("Master of Science" / "Master of Arts"), are at that level: never a guess.
+    A list that also has the plain level ("Master Degree", PwC) gives that one."""
     level = degree_level(degree)
     hits = [o for o in options if level and degree_level(o) == level]
+    if len(hits) > 1:
+        hits = [o for o in hits if re.fullmatch(rf"{level}(['’]?s)?( degree)?", o.strip().lower())]
     return hits[0] if len(hits) == 1 else None
 
 

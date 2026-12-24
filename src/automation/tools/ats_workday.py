@@ -526,9 +526,15 @@ _SKILLS_RE = re.compile(r"\bskills?\b", re.I)
 def search_hit(texts: list[str], term: str, loose: bool = False) -> int | None:
     """Index of the search result that IS ``term`` ("Physics", never "Applied
     Physics"). ``loose`` also takes an item naming it first ("Python
-    (Programming Language)"), for skills."""
+    (Programming Language)"), for skills. A name followed by its translation
+    ("National Example University (國立範例大學)") is the same name; one with
+    more after it ("… University of Arts", "… (Berkeley)") is not."""
     want = term.strip().casefold()
     hit = next((i for i, t in enumerate(texts) if t.strip().casefold() == want), None)
+    if hit is None and want:
+        hit = next((i for i, t in enumerate(texts)
+                    if (m := re.fullmatch(rf"{re.escape(want)}\s*[(（]([^()（）]+)[)）]", t.strip().casefold()))
+                    and not re.search(r"[a-z]", m.group(1))), None)
     if hit is None and loose and want:
         hit = next((i for i, t in enumerate(texts)
                     if re.match(rf"{re.escape(want)}(\s*[(\-,:]|$)", t.strip().casefold())), None)
@@ -592,6 +598,12 @@ def experience_plan(f: dict, profile: dict) -> dict | None | bool:
     if fid == "formField-fieldOfStudy":
         # A long searchable list: search the profile's discipline, pick only an exact item.
         return {"action": "search", "value": edu["discipline"]} if edu.get("discipline") else None
+    if fid == "formField-school" and kind == "selectinput":
+        # The school as a searchable list (PwC, NTU): it opens empty ("No
+        # Items.") until something is typed.
+        if f.get("value"):
+            return {"action": "keep", "value": f["value"]}
+        return {"action": "search", "value": edu["school"]} if edu.get("school") else None
     if fid == "formField-schoolName":
         return fill(edu.get("school"))
     if fid == "formField-degree" and kind == "listbox":

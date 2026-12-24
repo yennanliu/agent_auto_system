@@ -96,6 +96,7 @@ class SmartRecruitersAdapter(Adapter):
                     "company": ((p.get("company") or {}).get("name") or ref.company)[:120],
                     "location": (where or "")[:160],
                     "url": url, "apply_url": url,
+                    "ref_number": str(p.get("refNumber") or ""),
                 })
             offset += len(content)
             if not content or offset >= int(data.get("totalFound") or 0):
@@ -104,6 +105,19 @@ class SmartRecruitersAdapter(Adapter):
             # The API answers an unknown company with an empty list, not a 404.
             raise RuntimeError("no open postings (unknown company identifier?)")
         return jobs
+
+    def listed_job_id(self, client, ref: BoardRef, jobs: list[dict]) -> str:
+        # One job can have several postings (one per ad), only one of them
+        # listed; they share the employer's reference number and the title.
+        resp = client.get(f"{_API}/{ref.company}/postings/{ref.job_id}")
+        if resp.status_code == 404:
+            return ""
+        resp.raise_for_status()
+        posting = resp.json() or {}
+        number, name = str(posting.get("refNumber") or ""), (posting.get("name") or "").strip()[:200]
+        same = [j["job_id"] for j in jobs
+                if number and j.get("ref_number") == number and j["title"] == name]
+        return same[0] if len(same) == 1 else ""
 
     # ── apply (in the browser) ───────────────────────────────────────────────
 
@@ -176,7 +190,7 @@ def plan_question(q: dict, profile: dict, answer_fn=None) -> dict | None:
     if kind in ("SELECT", "RADIO") and DEMOGRAPHIC_RE.search(label):
         pick = decline_option(options)
         return {"value": [pick] if q.get("multiple") else pick} if pick else None
-    if kind == "TEXT":
+    if kind in ("TEXT", "TEXTAREA"):
         if re.search(r"self[- ]describe", label, re.I):
             return None  # the free text behind a "self describe" choice
         ans = answer_question(Question(label, label, "text", required, []), profile, answer_fn)
@@ -399,7 +413,7 @@ class OneClick:
                 if plan and q["type"] == "RADIO":
                     field = p.locator("sr-question-field-radio").nth(q["ordinal"])
                     choose_radio(field.locator("spl-radio").nth(q["options"].index(plan["value"])))
-                elif plan and q["type"] == "TEXT":
+                elif plan and q["type"] in ("TEXT", "TEXTAREA"):
                     box = p.locator(f"input#{q['id']}, textarea#{q['id']}").first
                     box.fill(plan["value"])
                     box.press("Tab")

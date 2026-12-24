@@ -988,3 +988,40 @@ def test_discover_applies_remote_scope_only_to_sourced_refs(monkeypatch):
     picked, _ = t._discover(None, [ref], {"greenhouse": object()}, ["software engineer"], [],
                             lambda *_: None, [], set(), ("Taiwan", "APAC"), {})
     assert [j["job_id"] for j in picked] == ["1", "2"]
+
+
+# ── links whose id / spelling differs from the board's listing ───────────────
+
+def test_lever_site_name_is_retried_as_written():
+    """Lever site names are case-sensitive (jobs.lever.co/Gogolook, live 2026-12-24)."""
+    ref = parse_board_ref("https://jobs.lever.co/Gogolook/50e5a14b-8196-4223-9e3e-5ccf1157b002/apply")
+    assert (ref.company, ref.site) == ("gogolook", "Gogolook")
+    assert ref == BoardRef("lever", "gogolook", ref.job_id)  # the spelling is no part of its identity
+    posting = {"id": ref.job_id, "text": "Senior Backend Engineer", "categories": {}}
+    client = _Client({"postings/Gogolook": [posting]})
+    jobs = LeverAdapter().discover(client, ref)
+    assert [j["token"] for j in jobs] == ["gogolook"]        # ledger keys stay lower-case
+    assert len(client.calls) == 2
+
+
+def test_workable_link_with_another_shortcode_finds_the_listed_job():
+    listed = {"shortcode": "382B6C687E", "title": "Machine Learning Engineer", "state": "published"}
+    client = _Client({"api/v3/accounts/araic/jobs": {"results": [listed]},
+                      "api/v2/accounts/araic/jobs/3E95540EBD": listed})
+    ref = BoardRef("workable", "araic", "3E95540EBD")
+    warnings = []
+    picked, _ = ats._discover(client, [ref], {"workable": WorkableAdapter()}, ["nothing"], [],
+                            lambda _m: None, warnings)
+    assert [(j["job_id"], j["linked_job_id"]) for j in picked] == [("382B6C687E", "3E95540EBD")]
+    assert warnings == []
+    # A lead resolved to this ref counts as found under the listed id.
+    assert ats._unresolve({ref: {"title": "x"}}, picked, [], {"resolved": [], "resolved_count": 1}) == []
+
+
+def test_unknown_job_is_still_reported_not_found():
+    client = _Client({"api/v3/accounts/araic/jobs": {"results": [
+        {"shortcode": "382B6C687E", "title": "ML", "state": "published"}]}})
+    warnings = []
+    picked, _ = ats._discover(client, [BoardRef("workable", "araic", "AAAAAAAAAA")],
+                            {"workable": WorkableAdapter()}, [], [], lambda _m: None, warnings)
+    assert picked == [] and "not found" in warnings[0]

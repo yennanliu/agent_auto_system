@@ -1067,3 +1067,20 @@ def test_build_profile_reads_citizen_countries():
     p = ac.build_profile(first_name="A", last_name="B", email="a@b.c", citizen_countries="Taiwan")
     assert p["citizen_countries"] == {"taiwan"}
     assert p["authorized_countries"] == {"taiwan"}  # a citizen is authorized there
+
+
+def test_current_annual_compensation_is_not_the_expectation():
+    kw = dict(current_salary="4200 USD / month", salary="90000 SGD")
+    assert _rule("Please specify your current annual compensation (in SGD).", **kw) == "4200 USD / month"
+    assert _rule("Please indicate your expected annual compensation (in SGD).", **kw) == "90000 SGD"
+
+
+def test_saved_answer_naming_several_options_ticks_all_of_them():
+    from src.automation.tools.ats_common import Question, answer_question
+    label = "Please select up to 3 programming languages you are familiar with"
+    opts = ["Java Beginner", "Java Advanced", "Python Advanced", "JavaScript Advanced"]
+    q = Question(label, label, "multiselect", True, opts)
+    ask = lambda a: answer_question(q, {"extra_answers": [("up to 3 programming", a)]}, None)  # noqa: E731
+    assert ask("Python Advanced, Java Advanced")["value"] == ["Python Advanced", "Java Advanced"]
+    got = ask("Python Advanced, Cobol Advanced")
+    assert got is None or len(got["value"]) == 1      # one is not on the list: never a partial set

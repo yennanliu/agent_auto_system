@@ -380,6 +380,32 @@ def test_dry_run_never_submits(site, page, resume):
     assert len(site.submissions) == before
 
 
+def test_lever_captcha_is_listed_for_manual_apply_not_as_sent(site, page, resume):
+    """Lever posts the form only after hCaptcha passes. Unsolved, nothing was
+    sent: the job must be a manual one, not an "unconfirmed" submission."""
+    page.add_init_script("""
+      document.addEventListener('DOMContentLoaded', () => {
+        const i = document.createElement('input');
+        i.type = 'hidden'; i.name = 'h-captcha-response';
+        document.querySelector('form').appendChild(i);
+      });
+      window.__clicks = 0;
+      document.addEventListener('click', (e) => {
+        if (e.target.closest('#btn-submit')) { window.__clicks++; e.stopImmediatePropagation(); e.preventDefault(); }
+      }, true);""")
+    before = len(site.submissions)
+    job = {"platform": "lever", "token": "palantir", "job_id": "x", "title": "t", "company": "c",
+           "location": "Singapore", "url": "", "apply_url": f"{site.base}/lever/apply"}
+    adapter = LeverAdapter()
+    form = parse_form((FIXTURE / "lever_form.html").read_text(encoding="utf-8"))
+    answers, _ = adapter.plan(form, job, _profile(resume), _essay)
+    entry = adapter.apply(page, job, answers, dry_run=False, log=print)
+    assert entry["status"] == "manual" and entry["submitted"] is False
+    assert "hCaptcha" in entry["reason"] and entry["apply_url"] == job["apply_url"]
+    assert page.evaluate("window.__clicks") == 1
+    assert len(site.submissions) == before
+
+
 def test_missing_form_fails_only_that_job(site, page, resume):
     job = {"platform": "ashby", "token": "o", "job_id": "x", "title": "t", "company": "c",
            "location": "", "url": "", "apply_url": f"{site.base}/ashby/missing"}
