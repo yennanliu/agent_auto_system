@@ -206,21 +206,23 @@ async function renderAdminSessions() {
         <div class="muted" style="font-size:0.78rem"><span class="badge ${cls}">${escHtml(state)}</span> <code>${escHtml(s.state_path)}</code></div>
         ${taskLine}
       </div>
-      <button class="btn btn-ghost btn-sm" data-session-login="${escHtml(s.name)}" ${busy ? 'disabled' : ''}>
-        ${s.login_in_progress ? 'Logging in…' : 'Refresh login'}</button>
+      <div style="display:flex;gap:0.4rem;flex-shrink:0">
+        ${s.exists ? `<button class="btn btn-ghost btn-sm" data-session-switch="${escHtml(s.name)}" ${busy ? 'disabled' : ''}>Switch account</button>` : ''}
+        <button class="btn btn-ghost btn-sm" data-session-login="${escHtml(s.name)}" ${busy ? 'disabled' : ''}>
+          ${s.login_in_progress ? 'Logging in…' : 'Refresh login'}</button>
+      </div>
     </div>`;
   }).join('');
 
   el.innerHTML = `<div class="admin-card">
-    <div class="muted" style="margin-bottom:0.6rem">Refresh a persisted login session by opening a real browser <strong>on the machine running this server</strong>. Log in there (handle any captcha / OTP); the session is saved automatically once the site confirms you're in.</div>
+    <div class="muted" style="margin-bottom:0.6rem">Refresh a persisted login session by opening a real browser <strong>on the machine running this server</strong>. Log in there (handle any captcha / OTP); the session is saved automatically once the site confirms you're in. <strong>Refresh login</strong> keeps the current account; <strong>Switch account</strong> opens a blank browser so you can log in with a different one.</div>
     ${disabledNote}
     ${rows || '<div class="muted">No browser-login automations.</div>'}
   </div>`;
 
-  el.querySelectorAll('[data-session-login]').forEach(btn => btn.onclick = async () => {
-    const name = btn.dataset.sessionLogin;
+  const startLogin = async (btn, name, query = '') => {
     btn.disabled = true;
-    const r = await fetch(`/api/sessions/${encodeURIComponent(name)}/login`, { method: 'POST' });
+    const r = await fetch(`/api/sessions/${encodeURIComponent(name)}/login${query}`, { method: 'POST' });
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
       alert(err.detail || 'Failed to start login');
@@ -228,6 +230,14 @@ async function renderAdminSessions() {
       return;
     }
     renderAdminSessions();
+  };
+  el.querySelectorAll('[data-session-login]').forEach(btn => {
+    btn.onclick = () => startLogin(btn, btn.dataset.sessionLogin);
+  });
+  el.querySelectorAll('[data-session-switch]').forEach(btn => btn.onclick = async () => {
+    const ok = await confirmDialog('Switch account',
+      'Log in with a different account? Once that login succeeds, every run and schedule using this session switches to the new account. Until then the current one stays in use.');
+    if (ok) startLogin(btn, btn.dataset.sessionSwitch, '?switch=true');
   });
 
   // Poll while a login is running so the UI reflects success/failure live.

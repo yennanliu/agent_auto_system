@@ -16,7 +16,9 @@ whenever a session expires. This module exposes the same headed-login flow as an
     running the server), let the operator log in, then poll until the site
     reports an authenticated session and save the ``storage_state``. Runs in a
     background thread; progress/result is tracked in-memory and polled via
-    ``login_status(name)``.
+    ``login_status(name)``. With ``switch=True`` the login happens in a blank
+    profile instead of the warm one, so a DIFFERENT account can sign in; it
+    replaces the current session only once that login succeeds.
 
 This ONLY works when the server runs locally (the browser opens on the server's
 display). Remote deployments should leave it disabled via
@@ -25,6 +27,7 @@ display). Remote deployments should leave it disabled via
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -333,10 +336,13 @@ def start_login(
     name: str,
     *,
     timeout: int = 300,
+    switch: bool = False,
     runner: Callable[[SessionSpec, Callable[[str], None], int], dict] | None = None,
 ) -> dict:
     """Kick off a headed-browser login in the background and return the task
     state immediately. Poll ``login_status(name)`` for progress/completion.
+
+    ``switch`` signs in to a different account (see ``_browser_switch_login``).
 
     ``runner`` is injectable so tests can drive the flow without a real browser;
     it defaults to the Playwright implementation. It receives
@@ -364,7 +370,7 @@ def start_login(
         }
         task = dict(_TASKS[name])
 
-    run = runner or _browser_login
+    run = runner or (_browser_switch_login if switch else _browser_login)
 
     def _worker() -> None:
         def on_progress(msg: str) -> None:
@@ -392,10 +398,71 @@ def start_login(
     return task
 
 
+# ── switching accounts ────────────────────────────────────────────────────────
+
+def _remove(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _browser_switch_login(
+    spec: SessionSpec, on_progress: Callable[[str], None], timeout: int
+) -> dict:
+    """Log in to another account and make it the current session.
+
+    The warm profile is still signed in to the old account, so a plain refresh
+    would just re-save that one. Log in inside a blank staging profile instead,
+    and swap it in only on success: a cancelled or timed-out switch leaves the
+    current session untouched. The replaced profile + state are kept as
+    ``*.prev`` (one generation), and later refreshes reuse the new profile."""
+    state = Path(state_path(spec))
+    profile = Path(profile_dir(spec.name, str(state)))
+    new_state, new_profile = Path(f"{state}.new"), Path(f"{profile}.new")
+    prev_state, prev_profile = Path(f"{state}.prev"), Path(f"{profile}.prev")
+
+    _remove(new_state)
+    _remove(new_profile)  # leftovers of a switch the server died in
+    try:
+        result = _browser_login(spec, on_progress, timeout,
+                                state=str(new_state), profile=str(new_profile))
+        if not result.get("ok"):
+            return result
+
+        _remove(prev_profile)
+        _remove(prev_state)
+        if state.exists():
+            shutil.copy2(state, prev_state)
+        had_profile = profile.exists()
+        if had_profile:
+            profile.rename(prev_profile)
+        try:
+            new_profile.rename(profile)
+            # Atomic, so a run starting right now never finds the file missing.
+            os.replace(new_state, state)
+        except OSError:
+            # Never leave one account's profile next to the other's state.
+            if had_profile:
+                if profile.exists():
+                    _remove(profile)
+                prev_profile.rename(profile)
+            raise
+        return {
+            "ok": True,
+            "message": f"Switched account — session saved to {state}",
+            "state_path": str(state),
+        }
+    finally:
+        _remove(new_state)
+        _remove(new_profile)
+
+
 # ── the real headed-browser login (not unit-tested) ───────────────────────────
 
 def _browser_login(  # pragma: no cover - drives a real browser
-    spec: SessionSpec, on_progress: Callable[[str], None], timeout: int
+    spec: SessionSpec, on_progress: Callable[[str], None], timeout: int,
+    *, state: str | None = None, profile: str | None = None,
 ) -> dict:
     """Open a headed Chromium at the login page, poll until the site reports an
     authenticated session, then persist the storage_state.
@@ -403,13 +470,14 @@ def _browser_login(  # pragma: no cover - drives a real browser
     Uses a persistent ``user_data_dir`` profile (see ``open_login_context``) so
     the browser keeps Cloudflare's clearance cookie between logins and stops
     getting stuck on the Turnstile "verify you are human" challenge. Downstream
-    scrapers still read the exported ``storage_state`` JSON — unchanged."""
+    scrapers still read the exported ``storage_state`` JSON — unchanged.
+    ``state`` / ``profile`` override where those two live."""
     from playwright.sync_api import sync_playwright
 
-    path = state_path(spec)
+    path = state or state_path(spec)
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    udd = profile_dir(spec.name, path)
+    udd = profile or profile_dir(spec.name, path)
 
     with sync_playwright() as pw:
         ctx = open_login_context(pw, user_data_dir=udd, on_progress=on_progress)

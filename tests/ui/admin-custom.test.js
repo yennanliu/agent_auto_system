@@ -398,6 +398,27 @@ test('sessions: Refresh login POSTs to the URL-encoded session and re-renders', 
   assert.equal(post.url.pathname, '/api/sessions/my%20session/login');
 });
 
+test('sessions: Switch account confirms first, then POSTs ?switch=true', async () => {
+  S.sessions = SESSIONS();
+  await openSessions();
+  const btn = $('admin-sessions').querySelector('[data-session-switch="tasker"]');
+  assert.equal($('admin-sessions').querySelector('[data-session-switch="shopee"]'), null, 'nothing to switch from');
+  fetchMock.reset();
+  click(btn);
+  await flush();
+  assert.equal($('confirm-title').textContent, 'Switch account');
+  click($('confirm-cancel'));
+  await flush();
+  assert.equal(fetchMock.calls.length, 0);
+
+  click(btn);
+  await flush();
+  click($('confirm-ok'));
+  await until(() => fetchMock.callsTo('/api/sessions', 'GET').length === 1, 're-render');
+  const [post] = fetchMock.callsTo(/\/login$/, 'POST');
+  assert.equal(post.url.pathname + post.url.search, '/api/sessions/tasker/login?switch=true');
+});
+
 test('sessions: a rejected login alerts the detail and re-enables the button', async () => {
   S.sessions = SESSIONS();
   S.loginResp = () => jsonResponse({ detail: 'Browser login is disabled on this server' }, { status: 403 });
