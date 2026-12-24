@@ -18,6 +18,13 @@ from src.models import Job  # ensure both tables are in metadata
 
 
 @pytest.fixture(autouse=True)
+def _linkedin_pacing_state(tmp_path_factory, monkeypatch):
+    """Never read or spend the real LinkedIn request budget (data/) in tests."""
+    monkeypatch.setenv("LINKEDIN_PACING_STATE",
+                       str(tmp_path_factory.mktemp("li") / "pacing.json"))
+
+
+@pytest.fixture(autouse=True)
 def _stub_evaluate(mocker):
     """Keep the executor's evaluate node hermetic by default (no real LLM judge call).
 

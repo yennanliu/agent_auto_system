@@ -39,6 +39,11 @@ Flow per run:
 The LLM here is only the relevance judge (so the automation runs with whichever
 provider/model the run selected). The apply itself is pure DOM automation.
 
+Volume: every listing page, job page and posting lookup is paid for out of one
+daily budget shared by all runs (tools/linkedin_pacing.py). The run stops with
+its partial results when the budget is gone, when LinkedIn restricts or throttles
+the account, or when several Easy Apply forms in a row do not open.
+
 Scraper policy (per CLAUDE.md): return partial results + a `warnings` list
 instead of raising; one bad job must never abort the whole run.
 
@@ -57,6 +62,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel
 
 from src.automation.browser_session import session_state_path
+from src.automation.tools import linkedin_pacing as pacing
 from src.automation.tools.ats_common import first_visible as _first_visible
 from src.automation.tools.ats_common import launch_browser
 from src.automation.tools.ats_common import noop as _noop
@@ -155,6 +161,10 @@ _SUCCESS_TEXTS = ("was sent", "Application sent", "已送出", "應徵已送出"
 # Every further job would fail the same way, so the run stops on it.
 _DAILY_LIMIT_TEXT = "Easy Apply limit"
 _LIMIT_STATUS = "limit_reached"
+# Forms that don't open, back to back, before the run gives up. In past runs the
+# first such failure was never followed by a success (up to 29 wasted job pages).
+_MODAL_NOT_OPEN = "Easy Apply modal did not open"
+MAX_UNOPENED_FORMS = 5
 _MAX_MODAL_STEPS = 12  # safety valve against a bad screening question looping forever
 
 
@@ -186,6 +196,38 @@ def _looks_logged_out(page) -> bool:
         return loc.count() > 0 and loc.first.is_visible()
     except Exception:  # noqa: BLE001
         return False
+
+
+def _open(page, url: str, log: Callable) -> None:
+    """Load a LinkedIn page within the shared request budget. Raises
+    pacing.LinkedInStop when LinkedIn must be left alone."""
+    pacing.spend(log, sleep=lambda secs: page.wait_for_timeout(secs * 1000))
+    # Chrome turns ANY empty-bodied error (404 as well as 429 / 999) into the same
+    # goto exception, so the real status is read from the response itself.
+    statuses: list[int] = []
+
+    def note(resp) -> None:
+        try:
+            if resp.request.is_navigation_request() and resp.frame == page.main_frame:
+                statuses.append(resp.status)
+        except Exception:  # noqa: BLE001 — e.g. a response without a frame
+            pass
+
+    page.on("response", note)
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    finally:
+        page.remove_listener("response", note)
+        for status in statuses:
+            pacing.stop_if_throttled(status)
+
+
+def _stop_if_refused(page) -> None:
+    """Raise pacing.LinkedInStop when the loaded page is a restriction notice or
+    a login wall instead of what was asked for."""
+    pacing.stop_if_restricted(page)
+    if any(m in (page.url or "") for m in _LOGIN_URL_MARKERS):
+        raise pacing.LinkedInStop("LinkedIn ended the session (login page shown)")
 
 
 # ── search / listing ─────────────────────────────────────────────────────────
@@ -408,6 +450,7 @@ def _fetch_job_posting(page, job_id: str) -> dict:
     resp = page.request.get(_POSTING_API.format(job_id=urllib.parse.quote(str(job_id))),
                             headers={**_POSTING_HEADERS, "csrf-token": csrf},
                             timeout=15000)
+    pacing.stop_if_throttled(resp.status)
     if not resp.ok:
         raise RuntimeError(f"HTTP {resp.status}")
     return parse_job_posting(resp.text())
@@ -536,7 +579,8 @@ def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
                        remote: bool = False,
                        geo_id: str | None = None,
                        job_types: str = "",
-                       easy_apply_only: bool = True) -> list[dict] | None:
+                       easy_apply_only: bool = True,
+                       navigate: bool = True) -> list[dict] | None:
     """Job cards on a single listing page. Scrolls the results list to trigger
     LinkedIn's lazy load, then reads each card's job id / title / company /
     already-applied flag.
@@ -545,14 +589,19 @@ def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
     if the page could not be read (transient load/parse failure). None is
     distinct from []: [] means the page loaded but had no jobs (end of results),
     so the caller stops; None means "try the next page" — a transient blip must
-    not look like the end of the listing and abort the whole run."""
+    not look like the end of the listing and abort the whole run.
+
+    ``navigate=False`` reads the page already open (the run's login check loads
+    page 1), so it is not requested twice."""
     url = _search_url(keywords, location, page_num, remote, geo_id, job_types,
                       easy_apply_only)
-    for attempt in range(3):
+    for attempt in range(3 if navigate else 0):
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            _open(page, url, log)
             page.wait_for_timeout(2000)
             break
+        except pacing.LinkedInStop:
+            raise
         except Exception as exc:  # noqa: BLE001
             if attempt == 2:
                 warnings.append(f"page {page_num}: failed to load after 3 tries ({exc})")
@@ -560,6 +609,8 @@ def _collect_page_jobs(page, keywords: str, location: str, page_num: int,
                 return None
             log(f"⚠ Page {page_num}: load attempt {attempt + 1} failed, retrying ({exc})")
             page.wait_for_timeout(2000)
+
+    _stop_if_refused(page)
 
     # Scroll the results list so all ~25 cards render.
     prev = -1
@@ -945,7 +996,7 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
     # saved resume (e.g. a backend resume for a backend role).
     fill_profile = {**profile, "job_title": job.get("title", "")}
 
-    page.goto(job["url"], wait_until="domcontentloaded", timeout=30000)
+    _open(page, job["url"], log)
 
     # The job detail pane (which holds the Easy Apply button) hydrates after the
     # initial load, so poll for a few seconds before concluding it's absent —
@@ -957,6 +1008,7 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
         if apply_btn is not None:
             break
     if apply_btn is None:
+        _stop_if_refused(page)
         # No Easy Apply button: either already applied or an off-site apply.
         already = False
         try:
@@ -985,8 +1037,10 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
             break
         page.wait_for_timeout(500)
     if modal is None:
-        entry.update(status="failed", submitted=False,
-                     reason="Easy Apply modal did not open")
+        _stop_if_refused(page)
+        if _hit_daily_limit(page):
+            return _limit_entry(page, entry)
+        entry.update(status="failed", submitted=False, reason=_MODAL_NOT_OPEN)
         return entry
 
     try:
@@ -1199,6 +1253,11 @@ def run_linkedin_apply(
             "`uv run python scripts/linkedin_login.py` once to log in and save it."
         )}
 
+    try:
+        pacing.check()  # blocked or out of budget: don't even open a browser
+    except pacing.LinkedInStop as stop:
+        return {**base, "error": f"{stop}. No request was made."}
+
     warnings: list[str] = []
     with sync_playwright() as pw:
         # LinkedIn aggressively bot-blocks headless browsers (empty results /
@@ -1238,8 +1297,12 @@ def run_linkedin_apply(
             first_url = _search_url(terms[0], location, 1, remote, geo_id, jt_codes,
                                     easy_only)
             log(f"Opening {first_url}")
-            page.goto(first_url, wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_timeout(2000)
+            try:
+                _open(page, first_url, log)
+                page.wait_for_timeout(2000)
+                pacing.stop_if_restricted(page)
+            except pacing.LinkedInStop as stop:
+                return {**base, "warnings": warnings[:50], "error": str(stop)}
             if _looks_logged_out(page):
                 return {**base, "error": (
                     "Not logged in to LinkedIn. The saved session may have "
@@ -1255,6 +1318,8 @@ def run_linkedin_apply(
             scanned = 0
             filtered = 0
             limit_hit = False
+            stopped = ""          # why the run gave up on LinkedIn early
+            unopened = 0          # Easy Apply forms in a row that didn't open
             pages_scanned = 0
             # Seeded with every term so a term the budget never reached reads 0,
             # not absent.
@@ -1267,8 +1332,27 @@ def run_linkedin_apply(
                 return len(applied)
             unit = "ATS-supported external" if external_only else "applied"
 
+            def judge(job: dict) -> bool:
+                """LLM relevance gate; records a rejected job. Fails open — a
+                raising judge must never silently drop a good job."""
+                nonlocal filtered
+                jid = job["job_id"]
+                meta = f"Company: {job['company']}" if job["company"] else ""
+                try:
+                    keep, why = relevance_fn(job["title"], meta)
+                except Exception as exc:  # noqa: BLE001
+                    keep, why = True, ""
+                    log(f"⚠ {jid}: relevance filter errored ({exc}); keeping (fail-open)")
+                if not keep:
+                    reason = f"filtered out: {why}" if why else "filtered out by task_filter"
+                    job.update(status="skipped", reason=reason, filtered=True)
+                    log(f"↷ {jid}: {reason} — next")
+                    skipped.append(job)
+                    filtered += 1
+                return keep
+
             for t_idx, term in enumerate(terms, 1):
-                if progress() >= max_applications or limit_hit:
+                if progress() >= max_applications or limit_hit or stopped:
                     break
                 if len(terms) > 1:
                     log(f"🔎 Search term {t_idx}/{len(terms)}: '{term}'")
@@ -1277,9 +1361,14 @@ def run_linkedin_apply(
                 prev_ids: set[str] = set()
 
                 while progress() < max_applications and page_num <= max_pages:
-                    jobs = _collect_page_jobs(page, term, location, page_num,
-                                              log, warnings, remote, geo_id, jt_codes,
-                                              easy_only)
+                    try:
+                        jobs = _collect_page_jobs(page, term, location, page_num,
+                                                  log, warnings, remote, geo_id, jt_codes,
+                                                  easy_only,
+                                                  navigate=(t_idx, page_num) != (1, 1))
+                    except pacing.LinkedInStop as stop:
+                        stopped = str(stop)
+                        break
                     if jobs is None:
                         page_num += 1
                         continue
@@ -1315,13 +1404,27 @@ def run_linkedin_apply(
                                 skipped.append(job)
                                 continue
 
+                            # Judged on the card's title first: that costs no
+                            # LinkedIn request, a posting lookup does.
+                            # (external_only judges after its lookup, below.)
+                            if not external_only and not judge(job):
+                                continue
+
                             # Posting details: the real job-type filter (the search
                             # UI drops f_JT) and, with include_external, the apply
                             # method. Fail open: a failed lookup keeps the job.
                             posting = None
                             if wanted_types or include_external:
                                 try:
-                                    posting = posting_fn(page, jid)
+                                    posting = pacing.cached_posting(jid)
+                                    if posting is None:
+                                        pacing.spend(log, sleep=lambda secs: page.wait_for_timeout(
+                                            secs * 1000))
+                                        posting = posting_fn(page, jid)
+                                        if posting.get("employment_type"):
+                                            pacing.store_posting(jid, posting)
+                                except pacing.LinkedInStop:
+                                    raise
                                 except Exception as exc:  # noqa: BLE001
                                     msg = (f"{jid}: posting lookup failed ({exc}); "
                                            "keeping job (fail-open)")
@@ -1349,20 +1452,7 @@ def run_linkedin_apply(
                                 skipped.append(job)
                                 continue
 
-                            # Second gate: LLM relevance. Fail open — a raising judge
-                            # must never silently drop a good job.
-                            meta = f"Company: {job['company']}" if job["company"] else ""
-                            try:
-                                keep, why = relevance_fn(job["title"], meta)
-                            except Exception as exc:  # noqa: BLE001
-                                keep, why = True, ""
-                                log(f"⚠ {jid}: relevance filter errored ({exc}); keeping (fail-open)")
-                            if not keep:
-                                reason = f"filtered out: {why}" if why else "filtered out by task_filter"
-                                job.update(status="skipped", reason=reason, filtered=True)
-                                log(f"↷ {jid}: {reason} — next")
-                                skipped.append(job)
-                                filtered += 1
+                            if external_only and not judge(job):
                                 continue
 
                             if include_external and posting and posting.get("easy_apply") is False:
@@ -1396,19 +1486,35 @@ def run_linkedin_apply(
                                 applied.append(entry)
                             else:
                                 skipped.append(entry)
+                            unopened = unopened + 1 if entry.get("reason") == _MODAL_NOT_OPEN else 0
+                            if unopened >= MAX_UNOPENED_FORMS:
+                                stopped = (f"{unopened} Easy Apply forms in a row did not open; "
+                                           "LinkedIn is likely refusing this account for now")
+                                break
                             page.wait_for_timeout(2500)  # human-like pause between jobs
+                        except pacing.LinkedInStop as stop:
+                            stopped = str(stop)
+                            job.update(status="skipped", reason="not processed: run stopped early")
+                            skipped.append(job)
+                            break
                         except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
+                            unopened = 0  # not a refusal to open the form
                             job.update(status="failed",
                                        reason=f"{type(exc).__name__}: {exc}")
                             log(f"✗ {jid}: {type(exc).__name__}: {exc}")
                             skipped.append(job)
 
-                    if limit_hit:
+                    if limit_hit or stopped:
                         break
                     page_num += 1
                 per_term[term] = scanned - scanned_before
 
+            if stopped:
+                warnings.insert(0, f"Stopped early: {stopped}")
+                log(f"⛔ Stopped early: {stopped}")
             warnings_out = warnings[:50]
+            if stopped and scanned == 0:
+                return {**base, "warnings": warnings_out, "error": stopped}
             if scanned == 0:
                 return {**base, "jobs_found": 0, "warnings": warnings_out,
                         "summary": (f"No {'' if include_external else 'Easy Apply '}"
@@ -1432,6 +1538,8 @@ def run_linkedin_apply(
                             f"({n_ats} on an ATS ats_apply supports).")
             if limit_hit:
                 summary += " Stopped early: LinkedIn's daily Easy Apply limit was reached."
+            if stopped:
+                summary += f" Stopped early: {stopped}."
             return {
                 **base,
                 **ext_out,
@@ -1446,6 +1554,7 @@ def run_linkedin_apply(
                 "filtered_count": filtered,
                 "warnings": warnings_out,
                 "limit_reached": limit_hit,
+                "stopped_reason": stopped,
                 "summary": summary,
             }
         finally:
