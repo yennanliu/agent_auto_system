@@ -680,3 +680,21 @@ test('linkedin_apply with ats_boards shows "Apply with ATS Apply", which opens t
   await flush(10);
   assert.equal($('toast-banner').textContent, 'ATS Apply is not enabled for your account');
 });
+
+test('linkedin_apply result groups external jobs by how they can be applied to', async () => {
+  const external = [
+    { company: 'A<b>', title: 'One', status: 'auto', ats: 'lever', via: 'apply link', apply_url: 'https://a.io/1' },
+    { company: 'B', title: 'Two', status: 'manual', reason: 'no ATS', apply_url: 'javascript:alert(1)' },
+  ];
+  await show([
+    mk({ id: 711, job_type: 'linkedin_apply', result: JSON.stringify({ external, external_by_status: { auto: 1, manual: 1 } }) }),
+    mk({ id: 712, job_type: 'linkedin_apply', result: JSON.stringify({ external }) }),  // older run
+  ]);
+  const groups = [...$('pane-result-711').querySelectorAll('.external-jobs')];
+  assert.deepEqual(groups.map(g => g.dataset.status), ['auto', 'manual']);
+  assert.match(groups[0].textContent, /A<b>/);
+  assert.equal(groups[0].querySelector('a').href, 'https://a.io/1');
+  assert.equal(groups[1].querySelector('a'), null);
+  assert.match(groups[1].textContent, /no ATS/);
+  assert.equal($('pane-result-712').querySelector('.external-jobs'), null);
+});

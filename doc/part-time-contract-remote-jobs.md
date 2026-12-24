@@ -300,6 +300,21 @@ supported job URLs (Workday / Personio / BambooHR excluded — `ats_apply` lists
 those for manual apply), ready to paste into `ats_apply`'s `boards` or to pipe in a
 pipeline step: `"boards": "{{steps.0.result.ats_boards}}"`.
 
+**Finding the ATS behind a company link.** After the scan, with the LinkedIn browser
+closed, `tools/apply_target.py` checks each `external[]` row: the link itself, then the
+employer's page (redirects followed, the one ATS job it names), then the employer's ATS
+board when it lists the same title in the same country. It never requests LinkedIn. Each
+row gets `status`, `via` (which check decided), `ref` and `reason`:
+
+| `status` | Meaning | Collected in |
+|---|---|---|
+| `auto` | `ats_apply` can take it | `ats_boards` |
+| `needs_account` | Workday: needs an account at that employer | `needs_account_boards` |
+| `manual` | No single supported ATS job found, or finished by hand (Personio, BambooHR) | — |
+
+Several openings with the same title that the location can't tell apart stay `manual`.
+`ATS_RESOLVER_ENABLED=0` turns off the lookup by company name.
+
 **External-only discovery (`external_only`).** `external_only: true` (implies
 `include_external`) lists *only* external-apply jobs: an Easy Apply job — or one
 whose posting JSON couldn't be read — is skipped before the relevance judge and

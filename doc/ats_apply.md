@@ -575,3 +575,18 @@ ATS_HEADLESS=0                         # headed real Chrome by default (captchas
 | `tests/unit/test_ats_personio_bamboohr.py` | Personio / BambooHR routing and discovery against captured feeds (ottonova, Scribd), and the runner listing them as manual with the reason |
 | `tests/unit/test_ats_sources.py` | each source against **real captured responses** (HN thread, Remote OK, Remotive, We Work Remotely RSS, with e-mail addresses scrubbed to `@example.com`), plus how source refs flow through the runner: filtering, de-duplication, leads-only runs |
 | `scripts/ats_live_smoke.py` | **operational check, not pytest** (tests stay offline): a dry run against live Greenhouse, Lever, Ashby and Workable boards and every discovery source. Never submits. Exits 1 on API or form drift. A board or source whose every failure is a throttle / bot wall (HTTP 403 / 408 / 425 / 429 / 999, the canaries' transient statuses) is reported `blocked`, not `FAILED`, and doesn't fail the exit code unless `--strict` |
+
+## Answering the questions that cost the most jobs
+
+A job is skipped rather than sent with a guessed answer, and its questions are recorded in
+`unanswered`. To answer the common ones once for every later run:
+
+```bash
+uv run python scripts/unanswered_questions.py report     # ranked: jobs missing only this question first
+uv run python scripts/unanswered_questions.py template   # writes data/unanswered_questions.txt to fill in
+uv run python scripts/unanswered_questions.py save       # adds filled-in lines to data/default_answers.txt
+```
+
+A saved answer applies to every question that contains its text, so questions under four
+words ("Degree") are reported but left out of the form. `save` never replaces an answer
+you already have. Both files are personal data: git-ignored and readable only by you.

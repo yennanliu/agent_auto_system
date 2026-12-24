@@ -179,6 +179,11 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             log=lambda m: append_log(self.state.run_id, m),
         )
 
+        if result.get("external"):
+            # After the LinkedIn browser is closed, and without asking LinkedIn anything.
+            from src.automation.tools.apply_target import resolve_external
+            resolve_external(result, log=lambda m: append_log(self.state.run_id, m))
+
         self.state.usage = usage_acc
         append_log(self.state.run_id, "LinkedIn apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)
