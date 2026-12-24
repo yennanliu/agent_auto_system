@@ -196,6 +196,9 @@ answerer only runs with `candidate_background`. Platform specifics:
 - **Ledger:** `ATS_LEDGER` (default `data/ats_applied.json`), keyed
   `<platform>:<token>/<job id>`. Greenhouse jobs also check and write the
   `greenhouse_apply` ledger, so switching between the two job types never re-applies.
+- **Job ids:** one job can have several ids (a Workable shortcode or SmartRecruiters posting per
+  ad), and a LinkedIn link may carry one the board doesn't list. `Adapter.listed_job_id` maps it
+  to the listed id. Lever site names are case-sensitive, so the URL's spelling is tried too.
 - Radio buttons and checkboxes are ticked and then **verified**. A click that lands on an
   overlay falls back to a DOM click (`ats_apply_tool.tick`).
 
@@ -275,8 +278,12 @@ board, then listed under `manual[]` with the apply link and the reason:
   visible **reCAPTCHA "I'm not a robot" checkbox** next to Submit (checked live on Scribd).
   The form also has a honeypot field ("Please leave this field blank").
 
-A CAPTCHA or bot check is **never solved or bypassed** by the automation, so these stay
-discovery-only.
+- **Lever** (applies, but often can't finish): Submit first runs **hCaptcha**, and the form is
+  posted only once that passes. When it asks for a person, nothing is sent. The job goes to
+  `manual[]` with its link and is not written to the ledger, so a later run may try it again.
+
+A CAPTCHA or bot check is **never solved or bypassed** by the automation, so such jobs
+are left to you.
 
 ## SmartRecruiters: guest apply, planned in the browser
 
@@ -524,8 +531,8 @@ text.
 
 Every adapter has been **dry-run against real boards** (Palantir on Lever, OpenAI on
 Ashby, Hugging Face on Workable): the forms were opened and filled and the Submit button
-was found. The **post-submit confirmation** for Lever, Ashby and Workable has **not**
-been observed on a live site, because that would mean sending a real application. The
+was found. Ashby's **post-submit confirmation** has since been seen on
+real applications; Lever's has **not** (hCaptcha holds the form back), nor has Workable's. The
 markers (`/thanks`, the "Thank you for applying" and "Application submitted" texts) come
 from the platforms' known flows and are covered by the hermetic e2e fixtures. A wrong
 marker makes a real application show up as `unconfirmed`. It is still blocked from being

@@ -97,6 +97,12 @@ class Adapter:
         (Workday); the runner still filters what comes back."""
         raise NotImplementedError
 
+    def listed_job_id(self, client, ref: BoardRef, jobs: list[dict]) -> str:
+        """The id the board lists ``ref``'s job under, when it isn't
+        ``ref.job_id``: some platforms give one job several ids (one per ad),
+        and a LinkedIn link carries an id the listing doesn't. "" when unknown."""
+        return ""
+
     def load_form(self, client, job: dict):
         raise NotImplementedError
 
@@ -343,7 +349,8 @@ def _unresolve(resolved_leads: dict, candidates: list[dict], manual: list[dict],
     """A resolved lead whose ATS job wasn't picked (the listing failed, or the
     job's own location fails the filter) goes back to the manual leads rather
     than vanishing from the result."""
-    picked = {(c["platform"], c.get("token"), str(c.get("job_id"))) for c in candidates}
+    picked = {(c["platform"], c.get("token"), jid) for c in candidates
+              for jid in (str(c.get("job_id")), c.get("linked_job_id")) if jid}
     boards = {(c["platform"], str(c.get("token") or "").lower()) for c in candidates}
     # A board-level ref (an employer's careers page linked its whole board) is
     # kept when the funnel picked any job on that board.
@@ -414,8 +421,18 @@ def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
             continue
         explicit = ref not in sourced
         picked = []
+        job_id = ref.job_id.lower()
+        if job_id and all(j["job_id"].lower() != job_id for j in jobs):
+            try:
+                listed = adapter.listed_job_id(client, ref, jobs)
+            except Exception as exc:  # noqa: BLE001 — then it is "not found" as before
+                listed = ""
+                log(f"⚠ {where}/{ref.job_id}: could not look the job up ({exc})")
+            if listed:
+                log(f"{where}/{ref.job_id}: listed as {listed}")
+                job_id = listed.lower()
         for j in jobs:
-            if ref.job_id and j["job_id"].lower() != ref.job_id.lower():
+            if job_id and j["job_id"].lower() != job_id:
                 continue
             if not (ref.job_id and explicit) and \
                     not match_title(j.get("title", ""), j.get("location", ""), keywords, locations):
@@ -431,6 +448,8 @@ def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
             if key in seen:
                 continue
             seen.add(key)
+            if ref.job_id and job_id != ref.job_id.lower():
+                j["linked_job_id"] = ref.job_id
             picked.append(j)
         if ref.job_id and explicit and not picked:
             warnings.append(f"{where}/{ref.job_id}: job not found on the board (closed?)")

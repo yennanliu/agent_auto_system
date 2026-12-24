@@ -82,6 +82,15 @@ class WorkableAdapter(Adapter):
             body = {"token": data["nextPage"]}
         return jobs
 
+    def listed_job_id(self, client, ref: BoardRef, jobs: list[dict]) -> str:
+        # A job advertised in several places has a shortcode for each; any of
+        # them opens the job, whose own shortcode is the listed one.
+        resp = client.get(f"{_BASE}/api/v2/accounts/{ref.company}/jobs/{ref.job_id}")
+        if resp.status_code == 404:
+            return ""
+        resp.raise_for_status()
+        return str((resp.json() or {}).get("shortcode") or "")
+
     def load_form(self, client, job: dict) -> list[dict]:
         resp = client.get(f"{_BASE}/api/v1/jobs/{job['job_id']}/form")
         resp.raise_for_status()

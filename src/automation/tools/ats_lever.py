@@ -9,8 +9,12 @@
   * Apply: resume first (Lever parses it and may overwrite text fields), then
     every planned field by ``name``; the location box is an autocomplete.
     Confirmation: the ``/thanks`` page.
+  * hCaptcha: Submit first runs an hCaptcha check and posts the form only once
+    that passes. When it asks for a person, nothing is sent: the job is listed
+    for manual apply (never solved here, and not put in the ledger as sent).
 """
 import re
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
@@ -102,6 +106,9 @@ class LeverAdapter(Adapter):
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{_API[ref.region]}/{ref.company}", params={"mode": "json"})
+        if resp.status_code == 404 and ref.site and ref.site != ref.company:
+            # Site names are case-sensitive ("Gogolook"); the ref is lower-cased.
+            resp = client.get(f"{_API[ref.region]}/{ref.site}", params={"mode": "json"})
         if resp.status_code == 404:
             raise RuntimeError("no such Lever site")
         resp.raise_for_status()
@@ -189,10 +196,61 @@ class LeverAdapter(Adapter):
             entry.update(status="failed", submitted=False,
                          reason="could not fill: " + "; ".join(f[:60] for f in failed[:3]))
             return entry
-        return submit_and_confirm(
-            page, job, entry, dry_run=dry_run, label="Lever",
-            submit_selectors=SUBMIT_SELECTORS, success_texts=SUCCESS_TEXTS,
-            success_path_segments=("thanks",), error_selector=ERROR_SELECTOR, log=log)
+        sent = _SentWatch(page)
+        try:
+            # No re-click: Submit starts the hCaptcha check, and a second click
+            # would only start it again.
+            submit_and_confirm(
+                page, job, entry, dry_run=dry_run, label="Lever",
+                submit_selectors=SUBMIT_SELECTORS, success_texts=SUCCESS_TEXTS,
+                success_path_segments=("thanks",), error_selector=ERROR_SELECTOR, log=log,
+                fired=sent.fired, reclicks=0)
+        finally:
+            sent.close()
+        if entry.get("status") == "failed" and not sent.fired() and _captcha_unsolved(page):
+            entry.update(status="manual", apply_url=job["apply_url"], reason=CAPTCHA_REASON)
+            log(f"☞ {job['platform']}:{job['token']}/{job['job_id']}: {CAPTCHA_REASON}")
+        return entry
+
+
+CAPTCHA_REASON = ("Lever: hCaptcha asked for a person, so the application was NOT sent — "
+                  "open apply_url to apply by hand")
+
+
+class _SentWatch:
+    """Did the page send the application? Any POST to the form's own host
+    counts, except the résumé parser's: when in doubt it was sent, because an
+    application wrongly thought unsent would be sent twice."""
+
+    def __init__(self, page):
+        self.page = page
+        self.host = urlparse(page.url or "").netloc
+        self.sent = False
+        page.on("request", self._on_request)
+
+    def _on_request(self, request) -> None:
+        url = urlparse(request.url or "")
+        if request.method == "POST" and url.netloc == self.host \
+                and not url.path.rstrip("/").endswith("/parseResume"):
+            self.sent = True
+
+    def fired(self) -> bool:
+        return self.sent
+
+    def close(self) -> None:
+        try:
+            self.page.remove_listener("request", self._on_request)
+        except Exception:  # noqa: BLE001 — page already closed
+            pass
+
+
+def _captcha_unsolved(page) -> bool:
+    """The form has an hCaptcha response field and it is still empty."""
+    try:
+        field = page.locator("input[name='h-captcha-response']")
+        return field.count() > 0 and not field.first.input_value()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _by_name(page, name: str, extra: str = ""):

@@ -832,3 +832,28 @@ def test_tailored_file_needs_a_description_and_names_the_employer(monkeypatch):
     assert wd.tailored_file(page, job, profile, "Acme Inc", "<p>Go</p>", noop) == "/x/Acme Inc.pdf"
     assert wd.tailored_file(page, job, profile, "", "<p>Go</p>", noop) == "/x/acme.pdf"
     assert seen[0] == {"id": "Eng_R1", "title": "Eng", "content": "<p>Go</p>", "company_name": "Acme Inc"}
+
+
+def test_school_as_a_searchable_list_is_searched():
+    f = {"field": "formField-school", "kind": "selectinput", "label": "School or University",
+         "value": "", "options": [], "required": True}
+    profile = {"education": {"school": "National Example University"}}
+    assert wd.experience_plan(f, profile) == {"action": "search", "value": "National Example University"}
+    assert wd.experience_plan({**f, "value": "X"}, profile)["action"] == "keep"
+    assert wd.experience_plan(f, {"education": {}}) is None
+
+
+def test_search_hit_accepts_a_translated_name_only():
+    want = "National Example University"
+    texts = ["National Example Normal University (國立範例師範大學)", "National Example University of Arts",
+             "National Example University (國立範例大學)"]
+    assert wd.search_hit(texts, want) == 2
+    assert wd.search_hit(texts[:2], want) is None
+    assert wd.search_hit(["University of California (Berkeley)"], "University of California") is None
+
+
+def test_degree_option_prefers_the_plain_level():
+    from src.automation.tools.ats_common import degree_option
+    opts = ["Bachelor Degree", "Master Degree", "Master of Arts", "Master of Science"]
+    assert degree_option(opts, "Master's Degree") == "Master Degree"
+    assert degree_option(opts[2:], "Master's Degree") is None
