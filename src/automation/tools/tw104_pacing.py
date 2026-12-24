@@ -113,7 +113,7 @@ def _sleep(secs: float, log: Callable[[str], None], what: str,
         return
     narrate = secs >= _LOG_WAIT_OVER_SECS
     if narrate:
-        log(f"⏳ {what}: waiting {secs:.0f}s before the next 104 request")
+        log(f"⏳ {what}: waiting {secs:.0f}s before the next request")
     # Count down by what `sleep` was asked for, not the wall clock, so the
     # wait is exactly `secs` of sleep() calls (and a test's no-op sleep is instant).
     left, since_note = secs, 0.0

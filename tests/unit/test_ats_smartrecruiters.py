@@ -128,3 +128,36 @@ def test_human_check_wait_only_in_a_headed_run(monkeypatch):
     assert sr.human_check_wait() == 900                                 # capped
     monkeypatch.setenv("ATS_HUMAN_CHECK_WAIT", "soon")
     assert sr.human_check_wait() == 0
+
+
+def test_textarea_question_is_answered_like_text():
+    q = {"type": "TEXTAREA", "label": "What is your annual gross salary expectation?",
+         "required": True, "options": [], "multiple": False}
+    profile = {"extra_answers": [("annual gross salary", "90000 SGD per year")]}
+    assert sr.plan_question(q, profile) == {"value": "90000 SGD per year"}
+
+
+def test_unlisted_posting_maps_to_the_listed_one_by_reference_number():
+    from src.automation.tools.ats_router import BoardRef
+    from src.automation.tools.ats_smartrecruiters import SmartRecruitersAdapter
+
+    class _R:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"refNumber": "JR1", "name": "Backend Engineer"}
+
+    class _C:
+        def get(self, url, params=None):
+            assert url.endswith("/DeliveryHero/postings/111")
+            return _R()
+
+    ref = BoardRef("smartrecruiters", "DeliveryHero", "111")
+    job = lambda jid, num, title="Backend Engineer": {"job_id": jid, "ref_number": num, "title": title}  # noqa: E731
+    find = lambda jobs: SmartRecruitersAdapter().listed_job_id(_C(), ref, jobs)  # noqa: E731
+    assert find([job("222", "JR1"), job("333", "JR2")]) == "222"
+    assert find([job("222", "JR1"), job("333", "JR1")]) == ""        # ambiguous: no guess
+    assert find([job("222", "JR1", "Another job")]) == ""

@@ -26,12 +26,12 @@ from src.automation.tools.ats_common import (
     Question,
     answer_question,
     call_answer_fn,
+    date_answer,
     location_parts,
     match_option,
     rule_answer,
     standard_for_label,
     standard_value,
-    start_date_from_notice,
     with_job_location,
 )
 from src.automation.tools.ats_router import BoardRef
@@ -264,18 +264,10 @@ def _consent_answer(path, label, options, profile) -> dict | None:
 
 
 def _date_answer(path, label, required, profile, answer_fn) -> dict | None:
-    """A date question ("When can you start?"): an explicit extra answer that is
-    already a date wins; otherwise the notice period is turned into a date."""
-    raw = rule_answer(label, profile)
-    if isinstance(raw, str) and re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", raw.strip()):
-        return {"field": path, "kind": "date", "value": raw.strip(), "label": label}
-    if isinstance(raw, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw.strip()):
-        y, m, d = raw.strip().split("-")
-        return {"field": path, "kind": "date", "value": f"{m}/{d}/{y}", "label": label}
-    if re.search(r"start|join|availab|notice", label, re.I):
-        when = start_date_from_notice(raw if isinstance(raw, str) else profile.get("notice_period", ""))
-        if when:
-            return {"field": path, "kind": "date", "value": when.strftime("%m/%d/%Y"), "label": label}
+    """A date question ("When can you start?"): the shared rules, else the LLM."""
+    value = date_answer(label, profile)
+    if value:
+        return {"field": path, "kind": "date", "value": value, "label": label}
     if required and answer_fn is not None:
         txt = call_answer_fn(answer_fn, label, "text", [])
         if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", txt):

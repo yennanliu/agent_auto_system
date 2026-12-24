@@ -41,7 +41,9 @@ stops at Review. Behaviours learned on a live tenant (3M):
 * field ids drift after the country changes, so every control is found inside
   its own ``formField-*`` box, never by id;
 * each step first renders blank: wait for an enabled footer button + fields;
-* the résumé is uploaded only when the step has no attachment yet.
+* the résumé is uploaded only when the step has no attachment yet; with
+  ``tailor_resume`` on it is the version tailored to this job, as a PDF
+  (see ``attach_resume``).
 """
 import json
 import os
@@ -75,6 +77,7 @@ from src.automation.tools.ats_common import (
     with_job_location,
 )
 from src.automation.tools.ats_router import BoardRef
+from src.automation.tools.resume_tailor import tailored_name, tailored_pdf, tailored_text
 
 PAGE = 20                  # Workday's maximum page size
 MAX_PAGES_LISTING = 10     # no search terms: the first 200 jobs
@@ -228,7 +231,7 @@ class WorkdayAdapter(Adapter):
             if any(re.search(r"verify your account", e, re.I) for e in errors):
                 # Yahoo: the account exists but its e-mail isn't confirmed yet.
                 mark_account(host, email, "needs_verification")
-                entry.update(status="needs_verification", submitted=False,
+                entry.update(status="account_unverified", submitted=False,
                              reason=f"the Workday account at {host} isn't verified yet: click the link "
                                     f"Workday e-mailed to {email} (check spam); the next run signs in")
                 return entry
@@ -247,13 +250,17 @@ class WorkdayAdapter(Adapter):
         if wiz.employer:
             # "Have you ever worked at Applied Materials…?" on tenant "amat".
             profile = with_job_location(profile, None, job.get("company"), aliases=(wiz.employer,))
+        resume_step = False
         for _ in range(MAX_STEPS):
             step = wiz.step()
             if "Review" in step:
+                if profile.get("tailor_resume") and not resume_step:
+                    log(f"⚠ {jid}: the draft resumed after the résumé step: its résumé wasn't checked")
                 return wiz.finish(entry, jid, dry_run)
             log(f"{jid}: {step}")
             if "My Experience" in step:
-                wiz.upload_resume(profile.get("resume_path", ""))
+                resume_step = True
+                entry.update(attach_resume(wiz, job, profile, log))
             answers, unanswered = wiz.answer_step(profile, answer_fn)
             entry["answers"].extend(answers)
             if unanswered:
@@ -292,7 +299,9 @@ class WorkdayAdapter(Adapter):
             return True
         if outcome == "verify":
             mark_account(host, email, "needs_verification")
-            return {"status": "needs_verification",
+            # Not "needs_verification": that is an application whose Submit was
+            # clicked, which the runner never resends. Nothing was sent here.
+            return {"status": "account_unverified",
                     "reason": f"Workday account created at {host}; it asks to verify {email}. "
                               "Click the link in that e-mail; the next run signs in."}
         if outcome == "exists":
@@ -314,6 +323,58 @@ class WorkdayAdapter(Adapter):
 
     def apply(self, page, job, answers, dry_run, log):  # pragma: no cover
         raise NotImplementedError("Workday plans in the browser (apply_live)")
+
+
+def tailored_file(page, job: dict, profile: dict, employer: str, description: str,
+                  log: Callable) -> str:
+    """The résumé tailored to this job as a PDF (``tailor_resume``), or "" to
+    use the original: no job description, a rewrite that failed the fact
+    check, or a PDF that couldn't be made. Never raises."""
+    if not description:
+        log("no job description to tailor the résumé to: using the original")
+        return ""
+    data = {"id": job["job_id"], "title": job["title"], "content": description,
+            "company_name": employer or job.get("company") or ""}
+    text = tailored_text(profile, data)
+    path = tailored_pdf(text, profile, data, page.context.browser.browser_type) if text else ""
+    if text and not path:
+        log("⚠ the tailored résumé couldn't be made into a PDF: using the original")
+    return path
+
+
+def attach_resume(wiz: "Wizard", job: dict, profile: dict, log: Callable) -> dict:
+    """Put the résumé on the "My Experience" step: the tailored one with
+    ``tailor_resume`` on, else the original. Returns the entry fields to report.
+
+    A resumed draft keeps its attachment, with one exception: a file named like
+    one of the résumé library's was put there by an earlier run, before this
+    job had a tailored version, so the tailored one replaces it. Any other
+    file is the candidate's own and is never touched."""
+    original = profile.get("resume_path", "")
+    if not original:
+        return {}
+    attached, name = wiz.attachments(), tailored_name(profile)
+    if name in attached:
+        return {"resume_tailored": True}                 # an earlier run's, for this same job
+    tailoring = profile.get("tailor_resume") is not None
+    library = {f for f in os.listdir(os.path.dirname(original) or ".")
+               if f.lower().endswith((".pdf", ".doc", ".docx", ".txt", ".md"))} \
+        if os.path.isdir(os.path.dirname(original) or ".") else set()
+    replace = [f for f in attached if f in library] if tailoring else []
+    if attached and not replace:
+        return {}
+    tailored = tailored_file(wiz.page, job, profile, wiz.employer, wiz.description, log) if tailoring else ""
+    if attached:
+        if not tailored:
+            return {"resume_tailored": False}
+        for f in replace:
+            if not wiz.remove_attachment(f):
+                log(f"⚠ could not remove {f} from the draft: keeping it")
+                return {"resume_tailored": False}
+    if tailored and wiz.upload_resume(tailored):
+        return {"resume_tailored": True, "resume_file": tailored}
+    wiz.upload_resume(original)
+    return {"resume_tailored": False}
 
 
 def job_country(location: str, url: str = "") -> str:
@@ -465,9 +526,15 @@ _SKILLS_RE = re.compile(r"\bskills?\b", re.I)
 def search_hit(texts: list[str], term: str, loose: bool = False) -> int | None:
     """Index of the search result that IS ``term`` ("Physics", never "Applied
     Physics"). ``loose`` also takes an item naming it first ("Python
-    (Programming Language)"), for skills."""
+    (Programming Language)"), for skills. A name followed by its translation
+    ("National Example University (國立範例大學)") is the same name; one with
+    more after it ("… University of Arts", "… (Berkeley)") is not."""
     want = term.strip().casefold()
     hit = next((i for i, t in enumerate(texts) if t.strip().casefold() == want), None)
+    if hit is None and want:
+        hit = next((i for i, t in enumerate(texts)
+                    if (m := re.fullmatch(rf"{re.escape(want)}\s*[(（]([^()（）]+)[)）]", t.strip().casefold()))
+                    and not re.search(r"[a-z]", m.group(1))), None)
     if hit is None and loose and want:
         hit = next((i for i, t in enumerate(texts)
                     if re.match(rf"{re.escape(want)}(\s*[(\-,:]|$)", t.strip().casefold())), None)
@@ -531,6 +598,12 @@ def experience_plan(f: dict, profile: dict) -> dict | None | bool:
     if fid == "formField-fieldOfStudy":
         # A long searchable list: search the profile's discipline, pick only an exact item.
         return {"action": "search", "value": edu["discipline"]} if edu.get("discipline") else None
+    if fid == "formField-school" and kind == "selectinput":
+        # The school as a searchable list (PwC, NTU): it opens empty ("No
+        # Items.") until something is typed.
+        if f.get("value"):
+            return {"action": "keep", "value": f["value"]}
+        return {"action": "search", "value": edu["school"]} if edu.get("school") else None
     if fid == "formField-schoolName":
         return fill(edu.get("school"))
     if fid == "formField-degree" and kind == "listbox":
@@ -608,7 +681,12 @@ def plan_field(f: dict, profile: dict, answer_fn=None) -> dict | None:
             ans = answer_question(Question(label, label, "text", required, []), profile, answer_fn)
             value = ans["value"] if ans else ""
         return {"action": "fill", "value": str(value)} if value else None
-    return None  # date widgets, multi-select prompts: left to the user
+    if kind == "date":
+        # "What is your desired start date?" (Darktrace, live 2026-12-23).
+        from src.automation.tools.ats_common import date_answer
+        value = date_answer(label, profile)
+        return {"action": "date", "value": value} if value else None
+    return None  # multi-select prompts: left to the user
 
 
 def national_number(phone: str, phone_code: str) -> str:
@@ -897,6 +975,11 @@ class Wizard:
             self.employer = clean_company_name(p.evaluate(EMPLOYER_JS) or "")
         except Exception:  # noqa: BLE001 — optional: the tenant id still applies
             self.employer = ""
+        # Read here, not from the posting's JSON API: that one is throttled
+        # across tenants (429 even after a 35 s back-off, live 2026-12-23).
+        body = p.locator("[data-automation-id='jobPostingDescription']").first
+        self._wait(lambda: body.count(), 5)
+        self.description = body.inner_html() if body.count() else ""
         # "Apply" renders first; with a saved draft it turns into "Continue
         # Application" a moment later. Clicking Apply → Apply Manually on a job
         # with a draft gives Workday's "Something went wrong".
@@ -941,15 +1024,34 @@ class Wizard:
     def fields(self) -> list[dict]:
         return self.page.evaluate(FIELDS_JS)
 
-    def upload_resume(self, path: str) -> None:
+    def attachments(self) -> list[str]:
+        """Names of the files already on this step (a resumed draft)."""
+        items = self.page.locator("[data-automation-id='file-upload-item']")
+        names = self.page.locator("[data-automation-id='file-upload-item-name']")
+        found = [t.strip() for t in names.all_inner_texts()]
+        return found or ["?"] * items.count()
+
+    def remove_attachment(self, name: str) -> bool:
+        names = self.attachments()
+        try:
+            item = self.page.locator("[data-automation-id='file-upload-item']").nth(names.index(name))
+            item.locator("[data-automation-id='delete-file']").first.click(timeout=5000)
+        except Exception:  # noqa: BLE001
+            return False
+        return self._wait(lambda: name not in self.attachments(), 15)
+
+    def upload_resume(self, path: str) -> bool:
+        """True when Workday shows this file as uploaded."""
         p = self.page
-        if not path or p.locator("[data-automation-id='file-upload-item']").count():
-            return  # a résumé is already attached (a resumed draft): never twice
         up = p.locator("input[type=file]").first
-        if up.count():
-            up.set_input_files(path)
-            self._wait(lambda: p.locator("[data-automation-id='file-upload-successful']").count(), 30)
-            self.log(f"résumé uploaded ({os.path.basename(path)})")
+        if not path or not up.count():
+            return False
+        up.set_input_files(path)
+        name = os.path.basename(path)
+        done = self._wait(lambda: name in self.attachments() and p.locator(
+            "[data-automation-id='file-upload-successful']").count(), 30)
+        self.log(f"résumé uploaded ({name})" if done else f"⚠ no upload confirmation for {name}")
+        return done
 
     def _listbox_options(self, btn):
         """Open a listbox button; its options, scoped by ``aria-controls`` (the

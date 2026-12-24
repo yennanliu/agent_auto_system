@@ -36,5 +36,6 @@ per_type:
   tw104_apply: 5        # safe: runs share data/tw104_applied.json claims, and ONE
                         # request budget (tools/tw104_pacing.py) — more runs never
                         # raise the rate 104 sees, so they do not trip its bot check
-#  linkedin_apply: 1
+#  linkedin_apply: 1    # raising it gains nothing: all runs share one daily request
+                        # budget (tools/linkedin_pacing.py)
 #  greenhouse_apply: 2

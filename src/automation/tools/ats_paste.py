@@ -120,6 +120,12 @@ def page_job(url: str, page: str) -> BoardRef | None:
         return None     # the address names a job; another link on the page isn't it
     # Otherwise: exactly one ATS job presented as how to apply.
     jobs = {r for u in _links(page, need=_APPLY_SIGNAL) if (r := detect_ats(u)) and r.job_id}
+    if len(jobs) > 1:
+        # "Related jobs" beside the one the page is about: the page's own address
+        # carries that job's requisition number (…/job-details/R00353094).
+        ids = re.findall(r"[a-z]{0,4}\d{5,}", urlparse(url).path.lower())
+        jobs = {r for r in jobs if any(re.search(rf"(?<![a-z0-9]){i}(?!\d)", r.job_id.lower().replace("_", " "))
+                                       for i in ids)}
     return jobs.pop() if len(jobs) == 1 else None
 
 

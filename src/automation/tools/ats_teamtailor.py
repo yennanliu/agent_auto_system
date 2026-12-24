@@ -44,6 +44,7 @@ from src.automation.tools.ats_common import (
     answer_question,
     countries_in,
     first_visible,
+    job_countries,
     location_parts,
     match_option,
     parse_amount,
@@ -289,7 +290,8 @@ def _pick_address(page, value: str) -> None:
     if not hidden("place_id"):
         raise LookupError("the address suggestion was not accepted")
     got = hidden("country")
-    want_in, got_in = countries_in(value), countries_in(got)
+    # job_countries: "San Francisco, CA" names no country, but is in one.
+    want_in, got_in = job_countries(value) - {"*"}, countries_in(got)
     if want_in and got_in and not want_in & got_in:
         raise LookupError(f"the address suggestion is in {got}, not in {value}")
 

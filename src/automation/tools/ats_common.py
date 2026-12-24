@@ -718,7 +718,11 @@ def _years_required(lbl: str) -> int | None:
     return int(n) if n.isdigit() else _NUM_WORDS[n]
 
 
-_PRIOR_AT = re.compile(r"\b(?:worked|employed|employee|contractor|contracted|intern)\s+(?:for|at|by|with|of)\s+(.{1,60})")
+# "employed, or otherwise engaged, by an Asana entity" (Asana, live): unread, it
+# went to the LLM, which claimed the candidate had worked there.
+_OR_ENGAGED = r"(?:,? or (?:otherwise |previously )?(?:engaged|contracted|retained),?)?"
+_PRIOR_AT = re.compile(r"\b(?:worked|employed|employee|contractor|contracted|intern)" + _OR_ENGAGED
+                       + r"\s+(?:for|at|by|with|of)\s+(.{1,60})")
 _US_TARGET = re.compile(r"(us|our|this|the company|the organi[sz]ation|here)\b")
 
 
@@ -876,7 +880,7 @@ def rule_answer(label: str, profile: dict):
         # Mentions a visa but asks neither: "Have you ever been on a J-1 or J-2
         # exchange visitor visa?" (Intel, live) is a fact about the person.
         return None
-    if re.search(r"(worked|employed) (for|at|by)\b.*\b(before|previously|in the past)|"
+    if re.search(rf"(worked|employed){_OR_ENGAGED} (for|at|by)\b.*\b(before|previously|in the past)|"
                  r"previously,? (worked|been (directly )?employed)|(former|previous|past) employee|"
                  r"ever (worked|been employed)", lbl):
         return _prior_employment(lbl, profile)
@@ -927,7 +931,8 @@ def rule_answer(label: str, profile: dict):
     if re.search(r"how many years|years of (professional |relevant |work )?experience", lbl):
         return None if _skill_specific(lbl) else str(profile.get("years", 3))
     # "Last drawn / current salary" is a fact about the past, not the expectation.
-    if re.search(r"(current|last|previous|present|most recent)( drawn)?( base)? (salary|compensation|pay)|"
+    if re.search(r"(current|last|previous|present|most recent)( drawn)?( (annual|monthly|gross|total))*( base)?"
+                 r" (salary|compensation|pay)|"
                  r"last drawn", lbl) and not re.search(r"expect", lbl):
         return profile.get("current_salary") or None
     if re.search(r"salary|compensation|pay expectation|expected pay", lbl):
@@ -1149,6 +1154,13 @@ def answer_question(q: Question, profile: dict,
     if kind == "multiselect" and isinstance(ans, list):
         picks = to_options(ans, options, label)
         return ans_dict(picks) if picks else None
+    if kind == "multiselect" and isinstance(ans, str) and "," in ans and ans not in options:
+        # A saved answer listing several options ("Python Advanced, Java
+        # Advanced"): all of them, but only when every one is on the list.
+        by_name = {o.strip().lower(): o for o in options}
+        parts = [by_name.get(a.strip().lower()) for a in ans.split(",") if a.strip()]
+        if parts and all(parts):
+            return ans_dict(list(dict.fromkeys(parts)))
     if kind in ("select", "multiselect"):
         pick = source_option(options, profile) if ans == "__source__" else None
         pick = pick or (to_option(ans, options, label) if ans else None)
@@ -1273,9 +1285,12 @@ def degree_level(text: str) -> str | None:
 def degree_option(options: list[str], degree: str) -> str | None:
     """The one option at the profile degree's level ("Master's Degree" →
     "Masters (±18 years of education)"). None when no option, or several
-    ("Master of Science" / "Master of Arts"), are at that level: never a guess."""
+    ("Master of Science" / "Master of Arts"), are at that level: never a guess.
+    A list that also has the plain level ("Master Degree", PwC) gives that one."""
     level = degree_level(degree)
     hits = [o for o in options if level and degree_level(o) == level]
+    if len(hits) > 1:
+        hits = [o for o in hits if re.fullmatch(rf"{level}(['’]?s)?( degree)?", o.strip().lower())]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -1477,6 +1492,30 @@ def start_date_from_notice(notice: str, today=None):
         return None
     n, unit = int(m.group(1)), m.group(2).lower()
     return today + timedelta(days=n * {"day": 1, "week": 7, "month": 30}[unit])
+
+
+_START_DATE_Q = re.compile(r"\b(start|join|commence|availab|notice)", re.I)
+# Dates of something else: a past job, a course, a document. The notice period
+# says nothing about them.
+_OTHER_DATE_Q = re.compile(r"\bdid\b|\bstarted\b|\bprevious|\bformer\b|\blast\b|"
+                           r"\bcurrent (job|role|position|employ)|graduat|\bschool|universit|\bdegree|"
+                           r"\bbirth|expir|\bvisa\b|\bpermit\b", re.I)
+
+
+def date_answer(label: str, profile: dict) -> str | None:
+    """A date question's answer as ``MM/DD/YYYY``, or None. An extra answer
+    that is already a date wins; "When can you start?" is otherwise worked out
+    from the notice period (an extra answer's "2 weeks", else the profile's)."""
+    raw = rule_answer(label, profile)
+    raw = raw.strip() if isinstance(raw, str) else None
+    if raw and re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", raw):
+        return raw
+    if raw and (m := re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", raw)):
+        return f"{m[2]}/{m[3]}/{m[1]}"
+    if _START_DATE_Q.search(label) and not _OTHER_DATE_Q.search(label):
+        when = start_date_from_notice(raw if raw is not None else profile.get("notice_period", ""))
+        return when.strftime("%m/%d/%Y") if when else None
+    return None
 
 
 # ── local ledger (no site-side "already applied" without a login) ────────────

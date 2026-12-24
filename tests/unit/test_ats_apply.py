@@ -5,7 +5,7 @@ Adapter tests run against trimmed REAL responses captured from each platform
 definition, Workable's form API, and each public job-listing API. No network.
 """
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,6 +14,7 @@ from src.automation.tools import ats_apply_tool as ats
 from src.automation.tools.ats_ashby import AshbyAdapter, SubmitWatch
 from src.automation.tools.ats_common import (
     build_profile,
+    date_answer,
     rule_answer,
     standard_for_label,
     standard_value,
@@ -282,6 +283,27 @@ def test_ashby_date_from_explicit_extra_answer():
     assert answers[0]["value"] == "01/15/2027"
 
 
+@pytest.mark.parametrize("label,extra,want", [
+    ("What is your desired start date?", [("start date", "2027-01-15")], "01/15/2027"),
+    ("What is your desired start date?", [("start date", "1/15/2027")], "1/15/2027"),
+    ("What is your desired start date?", [("start date", "negotiable")], None),   # unreadable: not guessed
+    ("When did you start your current job?", [], None),            # not about the notice period
+    ("Date you started at your last employer", [], None),
+    ("Visa start date", [], None),
+    ("Date of birth", [], None),
+])
+def test_date_answer(label, extra, want):
+    assert date_answer(label, {**PROFILE, "notice_period": "2 weeks", "extra_answers": extra}) == want
+
+
+def test_date_answer_counts_from_the_notice_period():
+    two_weeks = (date.today() + timedelta(days=14)).strftime("%m/%d/%Y")
+    month = (date.today() + timedelta(days=30)).strftime("%m/%d/%Y")
+    prof = {**PROFILE, "notice_period": "2 weeks", "extra_answers": []}
+    assert date_answer("When can you start?", prof) == two_weeks
+    assert date_answer("Earliest availability", {**prof, "extra_answers": [("availab", "1 month")]}) == month
+
+
 def test_ashby_unknown_required_type_is_unanswered():
     form = [{"path": "s1", "label": "Rate yourself", "type": "Score", "required": True, "options": []}]
     assert AshbyAdapter().plan(form, {}, PROFILE, None) == ([], ["Rate yourself"])
@@ -532,7 +554,13 @@ def test_greenhouse_adapter_reads_and_writes_both_ledgers(tmp_path, monkeypatch)
     job2 = {**job, "job_id": "2"}
     adapter.record(str(tmp_path / "ats.json"), job2)
     assert "greenhouse:figma/2" in ats.load_ledger(str(tmp_path / "ats.json"))
-    assert "figma/2" in ats.load_ledger(str(gh_ledger))
+    assert ats.load_ledger(str(gh_ledger))["figma/2"]["status"] == "applied"
+    # An unconfirmed submit is "pending" in both, and read back as pending.
+    job3 = {**job, "job_id": "3"}
+    adapter.record(str(tmp_path / "ats.json"), job3, status="pending")
+    assert ats.load_ledger(str(gh_ledger))["figma/3"]["status"] == "pending"
+    assert adapter.ledger_status(job3, {}) == "pending"
+    assert adapter.ledger_status(job2, {}) == "applied"
 
 
 # ── shared runner (fake adapters, no browser) ────────────────────────────────
@@ -815,6 +843,20 @@ def test_unconfirmed_submission_is_pending_counts_toward_cap_and_is_never_resent
     assert "never confirmed" in again["skipped"][0]["reason"]
 
 
+@pytest.mark.parametrize("status,sent", [("needs_verification", True), ("account_unverified", False)])
+def test_only_an_application_that_may_be_sent_is_pending(runner, tmp_path, status, sent):
+    """Workday, live 2026-12-23: nine jobs stopped at "verify your account" were
+    recorded as maybe-sent, so they were never tried again after verifying."""
+    wday = _FakeAdapter("workday", [("Eng_R1", "Backend", "X")], apply_status=status)
+    run = dict(boards="workday:acme.wd1/External", dry_run=False, max_applications=1)
+    out = runner({"workday": wday}, **run)
+    assert out["submitted_count"] == 0 and out["unconfirmed_count"] == int(sent)
+    assert len(ats.load_ledger(str(tmp_path / "ledger.json"))) == int(sent)
+    assert out["skipped"][0]["status"] == status                   # reported either way
+    runner({"workday": wday}, **run)
+    assert wday.applied == ["Eng_R1"] * (1 if sent else 2)         # retried only when nothing was sent
+
+
 def test_dry_run_unconfirmed_is_not_ledgered(runner, tmp_path):
     lever = _FakeAdapter("lever", [("1", "Backend", "X")], apply_status="unconfirmed")
     runner({"lever": lever}, boards="lever:acme", dry_run=True)
@@ -971,3 +1013,40 @@ def test_lever_jobs_are_manual_and_seen_ones_are_not_offered_again(runner, tmp_p
 def test_lever_form_filling_can_be_switched_back_on(monkeypatch):
     monkeypatch.setenv("ATS_LEVER_AUTO_APPLY", "1")
     assert LeverAdapter().manual_reason_for({}) is None
+
+
+# ── links whose id / spelling differs from the board's listing ───────────────
+
+def test_lever_site_name_is_retried_as_written():
+    """Lever site names are case-sensitive (jobs.lever.co/Gogolook, live 2026-12-24)."""
+    ref = parse_board_ref("https://jobs.lever.co/Gogolook/50e5a14b-8196-4223-9e3e-5ccf1157b002/apply")
+    assert (ref.company, ref.site) == ("gogolook", "Gogolook")
+    assert ref == BoardRef("lever", "gogolook", ref.job_id)  # the spelling is no part of its identity
+    posting = {"id": ref.job_id, "text": "Senior Backend Engineer", "categories": {}}
+    client = _Client({"postings/Gogolook": [posting]})
+    jobs = LeverAdapter().discover(client, ref)
+    assert [j["token"] for j in jobs] == ["gogolook"]        # ledger keys stay lower-case
+    assert len(client.calls) == 2
+
+
+def test_workable_link_with_another_shortcode_finds_the_listed_job():
+    listed = {"shortcode": "382B6C687E", "title": "Machine Learning Engineer", "state": "published"}
+    client = _Client({"api/v3/accounts/araic/jobs": {"results": [listed]},
+                      "api/v2/accounts/araic/jobs/3E95540EBD": listed})
+    ref = BoardRef("workable", "araic", "3E95540EBD")
+    warnings = []
+    picked, _ = ats._discover(client, [ref], {"workable": WorkableAdapter()}, ["nothing"], [],
+                            lambda _m: None, warnings)
+    assert [(j["job_id"], j["linked_job_id"]) for j in picked] == [("382B6C687E", "3E95540EBD")]
+    assert warnings == []
+    # A lead resolved to this ref counts as found under the listed id.
+    assert ats._unresolve({ref: {"title": "x"}}, picked, [], {"resolved": [], "resolved_count": 1}) == []
+
+
+def test_unknown_job_is_still_reported_not_found():
+    client = _Client({"api/v3/accounts/araic/jobs": {"results": [
+        {"shortcode": "382B6C687E", "title": "ML", "state": "published"}]}})
+    warnings = []
+    picked, _ = ats._discover(client, [BoardRef("workable", "araic", "AAAAAAAAAA")],
+                            {"workable": WorkableAdapter()}, [], [], lambda _m: None, warnings)
+    assert picked == [] and "not found" in warnings[0]

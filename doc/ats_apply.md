@@ -189,7 +189,7 @@ vs. authorization, languages, "decline" for EEO questions, and acknowledgements.
 required question with no confident answer **skips the job**, never guessed. The LLM
 answerer only runs with `candidate_background`. Platform specifics:
 
-- **Ashby date questions** ("When can you start?") are answered from the notice period
+- **Ashby and Workday date questions** ("When can you start?") are answered from the notice period
   (`2 weeks` → today + 14 days) or from an explicit `start date: 2027-01-15` extra answer.
 - **Contact fields** on Ashby and Workable are recognised by label
   (`ats_common.standard_for_label`). A sentence that only mentions GitHub or LinkedIn
@@ -197,6 +197,9 @@ answerer only runs with `candidate_background`. Platform specifics:
 - **Ledger:** `ATS_LEDGER` (default `data/ats_applied.json`), keyed
   `<platform>:<token>/<job id>`. Greenhouse jobs also check and write the
   `greenhouse_apply` ledger, so switching between the two job types never re-applies.
+- **Job ids:** one job can have several ids (a Workable shortcode or SmartRecruiters posting per
+  ad), and a LinkedIn link may carry one the board doesn't list. `Adapter.listed_job_id` maps it
+  to the listed id. Lever site names are case-sensitive, so the URL's spelling is tried too.
 - Radio buttons and checkboxes are ticked and then **verified**. A click that lands on an
   overlay falls back to a DOM click (`ats_apply_tool.tick`).
 
@@ -276,7 +279,8 @@ and filtered as before, then listed under `manual[]` with the apply link.
 - A Lever job already in the ledger is **skipped, not listed**. For a `pending` one, check
   your e-mail before applying by hand: the employer may have received it.
 - `ATS_LEVER_AUTO_APPLY=1` turns form filling back on (the live smoke script sets it, to keep
-  dry-running the form).
+  dry-running the form). Lever posts the form only once hCaptcha passes, so a job it holds
+  back was not sent: it goes to `manual[]` and is not written to the ledger.
 
 ## Personio and BambooHR: discovery only (a bot check guards the form)
 
@@ -294,8 +298,8 @@ board, then listed under `manual[]` with the apply link and the reason:
   visible **reCAPTCHA "I'm not a robot" checkbox** next to Submit (checked live on Scribd).
   The form also has a honeypot field ("Please leave this field blank").
 
-A CAPTCHA or bot check is **never solved or bypassed** by the automation, so these stay
-discovery-only.
+A CAPTCHA or bot check is **never solved or bypassed** by the automation, so such jobs
+are left to you.
 
 ## SmartRecruiters: guest apply, planned in the browser
 
@@ -364,8 +368,8 @@ POST https://<tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs
     The e-mail and password are saved to **`data/workday_accounts.json`** *before* the form is
     sent, so the account can't be lost. The file is mode 0600 and under `data/`, which is
     git-ignored (a unit test checks this). **Never commit or push it.** If Workday asks to
-    verify the e-mail, the job reports `needs_verification`; click the link, and the next
-    run signs in. An e-mail that already has an account there fails with a pointer to store its
+    verify the e-mail, the job reports `account_unverified`; click the link, and the next
+    run signs in and applies (nothing was sent, so it isn't written to the ledger). An e-mail that already has an account there fails with a pointer to store its
     password. This happens in a dry run too: creating the account is the one step a dry
     run doesn't hold back.
   - **Or create it yourself** on the employer's careers site with the run's `email`, then
@@ -419,8 +423,14 @@ Off by default. Where a form lets the candidate paste the résumé as plain text
 today Greenhouse's **Enter manually** beside the upload (`resume_text`), in both
 `greenhouse_apply` and `ats_apply` — the LLM (`ResumeTailorCrew`) rewrites the
 résumé for that one job and the filler pastes it instead of uploading the
-file. Lever / Ashby / Workable / Workday / … only take a file, so they keep
-uploading it (the picked library variant, see below).
+file. **Workday** takes a file, so the same checked text is printed to a
+one-column PDF (`resume_tailor.tailored_pdf`, headless Chromium), read back to
+make sure an ATS extracts the same words, and uploaded as
+`<First>_<Last>_Resume.pdf` (kept under `data/tailored_resumes/pdf/`;
+`applied[].resume_tailored` / `resume_file`). In a resumed draft the
+tailored PDF replaces a file named like one in the résumé library (left by an
+earlier run); any other attachment is kept. Lever / Ashby / Workable / … keep uploading the picked library
+variant (see below).
 
 **What the rewrite is for** — the three readers of a résumé, in one LLM call:
 
@@ -455,7 +465,10 @@ uploading it (the picked library variant, see below).
   (`PyTorch`, `C++`), names the JD writes mid-sentence or in a list (`Redis`,
   `Go`), acronyms (`GCP`); a plural counts as stated (`VMs` ↔ `VM`), an
   acronym's expansion too (`ML` ↔ `Machine Learning`); Title Case JD headings
-  and generic caps (US, IT, HR) never count.
+  and generic caps (US, IT, HR) never count; a **tool no source states** even
+  when the JD never names it (`_unsourced_names`: one-word SKILLS items and
+  tech terms in bullets, e.g. an invented `Prometheus`; `K8s` ↔ `Kubernetes`
+  and `Postgres` ↔ `PostgreSQL` count as stated).
 - **Quality review** (`resume_tailor.review`, soft): fewer than 80 % of the
   supported keywords used, fewer bullets with a number than the original, or
   duplicate bullets.
@@ -534,8 +547,8 @@ text.
 
 Every adapter has been **dry-run against real boards** (Palantir on Lever, OpenAI on
 Ashby, Hugging Face on Workable): the forms were opened and filled and the Submit button
-was found. The **post-submit confirmation** for Lever and Workable has **not**
-been observed on a live site, because that would mean sending a real application. The
+was found. Ashby's **post-submit confirmation** has since been seen on
+real applications; Lever's has **not** (hCaptcha holds the form back), nor has Workable's. The
 markers (`/thanks`, the "Thank you for applying" and "Application submitted" texts) come
 from the platforms' known flows and are covered by the hermetic e2e fixtures. A wrong
 marker makes a real application show up as `unconfirmed`. It is still blocked from being
@@ -586,3 +599,18 @@ ATS_LEVER_AUTO_APPLY=0                 # 1 = fill Lever forms instead of listing
 | `tests/unit/test_ats_personio_bamboohr.py` | Personio / BambooHR routing and discovery against captured feeds (ottonova, Scribd), and the runner listing them as manual with the reason |
 | `tests/unit/test_ats_sources.py` | each source against **real captured responses** (HN thread, Remote OK, Remotive, We Work Remotely RSS, with e-mail addresses scrubbed to `@example.com`), plus how source refs flow through the runner: filtering, de-duplication, leads-only runs |
 | `scripts/ats_live_smoke.py` | **operational check, not pytest** (tests stay offline): a dry run against live Greenhouse, Lever, Ashby and Workable boards and every discovery source. Never submits. Exits 1 on API or form drift. A board or source whose every failure is a throttle / bot wall (HTTP 403 / 408 / 425 / 429 / 999, the canaries' transient statuses) is reported `blocked`, not `FAILED`, and doesn't fail the exit code unless `--strict` |
+
+## Answering the questions that cost the most jobs
+
+A job is skipped rather than sent with a guessed answer, and its questions are recorded in
+`unanswered`. To answer the common ones once for every later run:
+
+```bash
+uv run python scripts/unanswered_questions.py report     # ranked: jobs missing only this question first
+uv run python scripts/unanswered_questions.py template   # writes data/unanswered_questions.txt to fill in
+uv run python scripts/unanswered_questions.py save       # adds filled-in lines to data/default_answers.txt
+```
+
+A saved answer applies to every question that contains its text, so questions under four
+words ("Degree") are reported but left out of the form. `save` never replaces an answer
+you already have. Both files are personal data: git-ignored and readable only by you.

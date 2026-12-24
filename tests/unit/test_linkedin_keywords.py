@@ -83,6 +83,8 @@ def test_expand_terms_fails_open(monkeypatch):
 class _Page:
     def goto(self, *a, **k): pass
     def wait_for_timeout(self, *_a): pass
+    def on(self, *_a): pass
+    def remove_listener(self, *_a): pass
 
 
 class _Browser:

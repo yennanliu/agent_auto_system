@@ -117,6 +117,9 @@ _GENERIC_CAPS = frozenset(
     "US USA UK EU APAC EMEA LATAM ANZ IT HR CEO CTO CFO COO VP SVP EVP PTO OTE USD EUR "
     "GBP TWD SGD JPY HKD AUD HQ FAQ EEO EOE ADA OK CV PM AM ET PT CET UTC GMT ID TBD "
     "NA I II III IV".split())
+# Words the sources contain only as part of a name or as shorthand ("Knowledge
+# Assistant", "Multi-Agent", "SW testing platform"): alone, none is a skill.
+_NOT_A_SKILL = frozenset("knowledge multi sw hw infra".split())
 _CAP_RUN = re.compile(r"[A-Z][a-z]+(?:[ -][A-Z][a-z]+)+")
 _SENTENCE = re.compile(r"[.!?:;•|()]+")
 
@@ -198,6 +201,50 @@ def _injected_terms(text: str, original: str, jd: str) -> list[str]:
         if w in acronyms and w in known_long:     # ML ↔ "Machine Learning" in the résumé
             continue
         out.add(w)
+    return sorted(out)
+
+
+# Names for the same thing: a résumé stating one states the other.
+_SAME_NAME = {a: group for group in (
+    frozenset({"kubernetes", "k8s"}), frozenset({"postgresql", "postgres"}),
+    frozenset({"go", "golang"}), frozenset({"javascript", "js"}),
+    frozenset({"typescript", "ts"}), frozenset({"mongodb", "mongo"}),
+) for a in group}
+_SKILL_SPLIT = re.compile(r"[,;()|/]|\band\b|&")
+
+
+def _unsourced_names(text: str, known: str) -> list[str]:
+    """Tool names no source states, whether or not the job asks for them:
+    ``_injected_terms`` only sees what the JD names, so a model adding
+    "Prometheus, Grafana" beside a real OpenSearch on its own passed (GSA,
+    live 2026-12-23). Checked where a name is a claim:
+
+    - a SKILLS item that is ONE capitalised word or tech term ("Grafana").
+      Longer items ("Distributed Tracing") are often rephrasings, so only the
+      tech terms in them count;
+    - a bullet's tech terms (PyTorch, gRPC); its other capitals are prose.
+    The label of a skill line ("Languages:") and headlines are never names."""
+    long_forms, short_forms = _expansions(known), _expansions(text)
+
+    def sourced(w: str) -> bool:
+        return (any(_stated(known, n) for n in _SAME_NAME.get(w.lower(), {w}))
+                or w in long_forms                           # ALB ↔ Application Load Balancer
+                or any(w in words and _has_word(known, a) for a, words in short_forms.items()))
+
+    out, in_skills = set(), False
+    for u in _units(text):
+        if u.isupper() and len(u.split()) <= 4:              # a section heading
+            in_skills = "SKILL" in u
+            continue
+        bullet = u[:2] in ("- ", "• ", "* ")
+        if in_skills:
+            for item in _SKILL_SPLIT.split((u[2:] if bullet else u).split(":", 1)[-1]):
+                words = _TOKEN.findall(item)
+                single = len(words) == 1 and words[0][0].isupper() and len(words[0]) > 1 \
+                    and words[0] == item.strip(" .")
+                out |= {w for w in words if (single or _is_term(w)) and not sourced(w)}
+        elif bullet:
+            out |= {w for w in _TOKEN.findall(u) if _is_term(w) and not sourced(w)}
     return sorted(out)
 
 
@@ -293,7 +340,7 @@ def keyword_plan(jd: str, known: str, limit: int = 25) -> KeywordPlan:
         counts[pair] = len(re.findall(re.escape(pair), jd))
         for part in pair.split("/"):
             counts.pop(part, None)
-    for t in [t for t in counts if t.lower() in _TITLE_WORDS]:
+    for t in [t for t in counts if t.lower() in _TITLE_WORDS or t.lower() in _NOT_A_SKILL]:
         del counts[t]
     vocab, names = _skill_vocab(known)
     phrases = [t.lower() for t in counts if " " in t and _has_word(vocab, t)]
@@ -459,7 +506,9 @@ def accept(tailored: str, original: str, identity: dict | None = None,
     - no invented facts — numbers are cheap to check: a year, a percentage or a
       "5+ years" the original doesn't contain (digit separators ignored);
     - no borrowed skills — a tech name (MLOps, PyTorch, C++) the job
-      description (``jd``) asks for but the original never states.
+      description (``jd``) asks for but the original never states;
+    - no added skills — a tool name neither the résumé nor ``facts`` states,
+      even when the job never mentions it (``_unsourced_names``).
 
     ``facts`` — the candidate's other résumé variants (``resume_library``):
     a number or skill they state counts as stated, so the rewrite may borrow a
@@ -489,6 +538,9 @@ def accept(tailored: str, original: str, identity: dict | None = None,
     if borrowed:
         return "", "terms from the job description the original never states: " + \
             ", ".join(borrowed[:5])
+    unsourced = _unsourced_names(text, known)
+    if unsourced:
+        return "", "tools or skills no résumé version states: " + ", ".join(unsourced[:5])
     return text, ""
 
 
@@ -640,7 +692,7 @@ def _usable(text: str, resume_path: str, log: Callable[[str], None],
         msg = (f"tailor_resume: '{name}' is {len(text)} chars of text, over the "
                f"{MAX_RESUME_CHARS}-char limit — uploading the file as is")
     else:
-        log(f"tailor_resume on: forms with a paste-résumé option get a JD-tailored version "
+        log(f"tailor_resume on: Greenhouse (pasted) and Workday (PDF) get a JD-tailored version "
             f"({len(text)} chars of résumé text)")
         return True
     warnings.append(msg)
@@ -725,5 +777,82 @@ def tailored_text(profile: dict, job_data: dict) -> str:
         return ""
     try:
         return (off_loop(tailor, job_data) or "").strip()
+    except Exception:  # noqa: BLE001 — tailoring must never cost the application
+        return ""
+
+
+# ── the tailored résumé as a file, for forms that only take an upload ────────
+
+_PDF_CSS = """@page { size: A4; margin: 14mm 15mm }
+body { font: 9.6pt/1.36 Arial, Helvetica, sans-serif; color: #1f1f1f; margin: 0 }
+h1 { font-size: 16pt; margin: 0 0 2pt } p { margin: 0 0 2pt }
+h2 { font-size: 10.5pt; margin: 9pt 0 3pt; border-bottom: 0.6pt solid #999; padding-bottom: 1pt }
+p.role { font-weight: bold; margin-top: 6pt; break-after: avoid } h2 { break-after: avoid }
+p.item { padding-left: 9pt; text-indent: -9pt }"""
+
+
+def resume_html(text: str) -> str:
+    """The plain-text résumé as a simple one-column page: name, section
+    headings, role lines (they carry a year) and bullets. Same words, same
+    order — an ATS parses the text, so nothing is moved into columns."""
+    out = []
+    for i, line in enumerate(_units(text)):
+        s = html.escape(line, quote=False)
+        if i == 0:
+            out.append(f"<h1>{s}</h1>")
+        elif line.isupper() and len(line.split()) <= 4:
+            out.append(f"<h2>{s}</h2>")
+        elif line[:2] in ("- ", "• ", "* "):
+            out.append(f"<p class=item>- {html.escape(line[2:].strip(), quote=False)}</p>")
+        elif "|" in line and _YEAR.search(line):
+            out.append(f"<p class=role>{s}</p>")
+        else:
+            out.append(f"<p>{s}</p>")
+    return f"<!doctype html><meta charset=utf-8><style>{_PDF_CSS}</style>{''.join(out)}"
+
+
+def _same_words(a: str, b: str) -> bool:
+    """The PDF reads back as the résumé: the same words, whatever the line
+    breaks — what an ATS will extract."""
+    def words(t: str) -> list[str]:
+        return re.findall(r"\w+", _normalize(t).lower())
+    return SequenceMatcher(None, words(a), words(b), autojunk=False).ratio() >= 0.97
+
+
+def tailored_name(profile: dict) -> str:
+    """The file name a recruiter sees: ``<First>_<Last>_Resume.pdf``."""
+    name = "_".join(re.sub(r"[^\w-]+", "-", (profile.get(k) or "").strip())
+                    for k in ("first_name", "last_name")).strip("_-") or "Candidate"
+    return f"{name}_Resume.pdf"
+
+
+def tailored_pdf(text: str, profile: dict, job_data: dict, browser_type) -> str:
+    """``text`` as a PDF (``tailored_name``) in its own folder beside the text copies; "" on any failure or when the PDF
+    doesn't read back as the same text. Never raises.
+
+    ``browser_type``: the running Playwright's ``chromium`` — printing needs a
+    headless browser, and the one that applies is usually headed."""
+    try:
+        root = os.path.join(os.getenv("TAILORED_RESUME_DIR", DEFAULT_COPY_DIR), "pdf")
+        slug = re.sub(r"[^\w-]+", "-", f"{job_data.get('company_name') or 'job'}_"
+                                       f"{job_data.get('id') or 'unknown'}").strip("-")
+        os.makedirs(root, exist_ok=True)
+        folder = ""
+        for n in range(1, 1000):          # never overwrite what an earlier run sent
+            folder = os.path.join(root, slug if n == 1 else f"{slug}_{n}")
+            try:
+                os.mkdir(folder)
+                break
+            except FileExistsError:
+                continue
+        path = os.path.join(folder, tailored_name(profile))
+        browser = browser_type.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page.set_content(resume_html(text))
+            page.pdf(path=path, prefer_css_page_size=True)
+        finally:
+            browser.close()
+        return path if _same_words(load_resume_text(path), text) else ""
     except Exception:  # noqa: BLE001 — tailoring must never cost the application
         return ""

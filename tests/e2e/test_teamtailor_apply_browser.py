@@ -171,15 +171,18 @@ def test_dry_run_never_sends(site, page, resume):
     assert entry["status"] == "prepared" and len(submissions) == before
 
 
-@pytest.mark.parametrize("places, ok", [
-    ([["Taipei City, Taiwan", "Taiwan"], ["New Taipei City, Taiwan", "Taiwan"]], True),
-    ([["Taipei Road, London, UK", "United Kingdom"]], False),    # another country's match
-    ([["Tapei Street, Oslo", "Norway"]], False),                 # nothing matches
+@pytest.mark.parametrize("where, places, ok", [
+    ("Taipei, Taiwan", [["Taipei City, Taiwan", "Taiwan"], ["New Taipei City, Taiwan", "Taiwan"]], True),
+    ("Taipei, Taiwan", [["Taipei Road, London, UK", "United Kingdom"]], False),    # another country's match
+    ("Taipei, Taiwan", [["Tapei Street, Oslo", "Norway"]], False),   # nothing matches
+    # The location names a state, not its country.
+    ("San Francisco, CA", [["San Francisco, Jalisco, Mexico", "Mexico"]], False),
+    ("San Francisco, CA", [["San Francisco, CA, USA", "United States"]], True),
 ])
-def test_address_autocomplete_picks_a_place_or_refuses(page, places, ok):
+def test_address_autocomplete_picks_a_place_or_refuses(page, where, places, ok):
     page.set_content(f"<script>window.__places = {json.dumps(places)}</script>{ADDRESS}")
-    failed = tt.fill(page, [{"field": tt.LOCATION_FIELD, "kind": "location", "value": "Taipei, Taiwan",
+    failed = tt.fill(page, [{"field": tt.LOCATION_FIELD, "kind": "location", "value": where,
                              "label": "Address"}], print)
     assert failed == ([] if ok else ["Address"])
     if ok:
-        assert page.locator("#candidate_location").input_value() == "Taipei City, Taiwan"
+        assert page.locator("#candidate_location").input_value() == places[0][0]

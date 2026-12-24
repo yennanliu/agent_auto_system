@@ -17,7 +17,7 @@ three): ``workday:ngc.wd1/Northrop_Grumman_External_Site``. Its jobs are
 discovered but applied to by hand (a separate account per company).
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlparse
 
 SUPPORTED = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters", "workday", "recruitee",
@@ -41,11 +41,13 @@ class BoardRef:
     ``company`` is the platform's board token (Lever site name, Ashby jobs-page
     name, Workable account subdomain, SmartRecruiters company identifier);
     ``job_id`` is "" for a whole board. ``region`` is "eu" for Lever's EU
-    instance (jobs.eu.lever.co), "" otherwise."""
+    instance (jobs.eu.lever.co), "" otherwise. ``site`` is the company as the
+    URL spelled it, when ``company`` had to be lower-cased (the ledger key)."""
     platform: str
     company: str
     job_id: str = ""
     region: str = ""
+    site: str = field(default="", compare=False)
 
     @property
     def supported(self) -> bool:
@@ -81,7 +83,8 @@ def detect_ats(url: str) -> BoardRef | None:
         if not parts or not _TOKEN_RE.match(parts[0]):
             return None
         job = parts[1] if len(parts) > 1 and _UUID_RE.match(parts[1]) else ""
-        return BoardRef("lever", parts[0].lower(), job.lower(), "eu" if ".eu." in host else "")
+        return BoardRef("lever", parts[0].lower(), job.lower(), "eu" if ".eu." in host else "",
+                        site=parts[0])
 
     if host == "jobs.ashbyhq.com":
         if not parts or not _TOKEN_RE.match(parts[0]):
@@ -183,7 +186,14 @@ def _workday(host: str, parts: list[str]) -> BoardRef | None:
     if not rest or not _TOKEN_RE.match(rest[0]) or rest[0] in ("wday", "job"):
         return None
     site = rest[0]
-    job = rest[-1] if "job" in rest[1:] and rest[-1] != "job" else ""
+    job = ""
+    if "job" in rest[1:]:
+        # …/job/<loc>/<slug>/apply[/autofillWithResume] is still that one job.
+        path = rest[rest.index("job", 1) + 1:]
+        cut = next((i for i, p in enumerate(path) if p.lower() == "apply"), len(path))
+        if cut == 0 and path:
+            return None     # an apply page naming no job: never widened to the board
+        job = path[cut - 1] if cut else ""
     return BoardRef("workday", f"{tenant}.{wd}/{site}", job)
 
 

@@ -1,11 +1,14 @@
 """Workday discovery adapter (ats_workday) against a real captured response. No network."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from src.automation.tools import ats_apply_tool as ats
+from src.automation.tools import ats_workday as wd
+from src.automation.tools.ats_common import noop
 from src.automation.tools.ats_router import BoardRef
 from src.automation.tools.ats_workday import WorkdayAdapter, split_token
 
@@ -196,7 +199,6 @@ def test_board_listing_adapters_still_list_each_board_once(tmp_path, mocker):
 
 # ── apply (Workday wizard, planned in the browser) ──────────────────────────
 
-from src.automation.tools import ats_workday as wd  # noqa: E402
 from src.automation.tools.ats_common import build_profile  # noqa: E402
 
 PROFILE = build_profile(first_name="Ada", last_name="Lovelace", email="ada@example.com",
@@ -710,6 +712,16 @@ def test_job_country_from_the_url_when_the_location_is_a_count():
     assert wd.job_country("US-Minnesota-Maplewood", url) == "United States"
 
 
+def test_a_start_date_widget_is_answered_from_the_notice_period():
+    """Darktrace, live 2026-12-23: six jobs stopped on this required date."""
+    from datetime import datetime, timedelta
+    f = _sec("formField-9a1c", label="What is your desired start date?", kind="date")
+    want = (datetime.now() + timedelta(days=30)).strftime("%m/%d/%Y")
+    assert wd.plan_field(f, {**PROFILE, "extra_answers": [("start date", "1 month")]}) == \
+        {"action": "date", "value": want}
+    assert wd.plan_field(_sec("formField-77", label="Date of birth", kind="date"), PROFILE) is None
+
+
 def test_an_acknowledgement_date_is_today():
     """PayPal, live 2026-11-24."""
     from datetime import datetime
@@ -806,3 +818,42 @@ def test_a_school_name_never_picks_another_university():
     # The degree itself still maps by level.
     q = Question("d", "What is your highest level of education?", "select", False, ["大學", "碩士"])
     assert answer_question(q, prof)["value"] == "碩士"
+
+
+# ── tailored résumé ─────────────────────────────────────────────────────────
+
+def test_tailored_file_needs_a_description_and_names_the_employer(monkeypatch):
+    monkeypatch.setattr(wd, "tailored_pdf", lambda text, *_a: f"/x/{text}.pdf")
+    page = SimpleNamespace(context=SimpleNamespace(browser=SimpleNamespace(browser_type=None)))
+    job = {"job_id": "Eng_R1", "title": "Eng", "company": "acme"}
+    seen = []
+    profile = {"tailor_resume": lambda d: seen.append(d) or d["company_name"]}
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "", noop) == "" and seen == []
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "<p>Go</p>", noop) == "/x/Acme Inc.pdf"
+    assert wd.tailored_file(page, job, profile, "", "<p>Go</p>", noop) == "/x/acme.pdf"
+    assert seen[0] == {"id": "Eng_R1", "title": "Eng", "content": "<p>Go</p>", "company_name": "Acme Inc"}
+
+
+def test_school_as_a_searchable_list_is_searched():
+    f = {"field": "formField-school", "kind": "selectinput", "label": "School or University",
+         "value": "", "options": [], "required": True}
+    profile = {"education": {"school": "National Example University"}}
+    assert wd.experience_plan(f, profile) == {"action": "search", "value": "National Example University"}
+    assert wd.experience_plan({**f, "value": "X"}, profile)["action"] == "keep"
+    assert wd.experience_plan(f, {"education": {}}) is None
+
+
+def test_search_hit_accepts_a_translated_name_only():
+    want = "National Example University"
+    texts = ["National Example Normal University (國立範例師範大學)", "National Example University of Arts",
+             "National Example University (國立範例大學)"]
+    assert wd.search_hit(texts, want) == 2
+    assert wd.search_hit(texts[:2], want) is None
+    assert wd.search_hit(["University of California (Berkeley)"], "University of California") is None
+
+
+def test_degree_option_prefers_the_plain_level():
+    from src.automation.tools.ats_common import degree_option
+    opts = ["Bachelor Degree", "Master Degree", "Master of Arts", "Master of Science"]
+    assert degree_option(opts, "Master's Degree") == "Master Degree"
+    assert degree_option(opts[2:], "Master's Degree") is None
