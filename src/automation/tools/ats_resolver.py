@@ -23,7 +23,7 @@ Per company (each probed once per run):
      cached with the platforms it couldn't ask (throttled, out of budget) and a
      later run asks only those. Companies with the most leads go first.
 
-**The title check is required.** A token alone can name a different company
+**The title and place check is required** (``pick_job``). A token alone can name a different company
 with the same name (the same failure ``email_collect``'s name corroboration
 guards against). A lead resolves only when the board lists a job whose
 normalised title equals the lead's title; otherwise it stays a manual lead.
@@ -43,7 +43,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from src.automation.tools.ats_common import noop
+from src.automation.tools.ats_common import job_countries, noop
 from src.automation.tools.ats_router import BoardRef, detect_ats
 from src.automation.tools.ats_sources import _links, _route
 
@@ -53,7 +53,7 @@ _NARROW = ("workable", "recruitee", "teamtailor")  # compact token only
 # Leads from these sources are board listings with a real job title; HN posts
 # (a header, not a title) and Seek / JobStreet (applied by seek_apply) are not.
 RESOLVABLE_SOURCES = frozenset({"remoteok", "remotive", "weworkremotely", "himalayas", "jobicy",
-                                "arbeitnow", "workingnomads"})
+                                "arbeitnow", "workingnomads", "linkedin"})
 # Leads whose link is the employer's OWN site (an HN post's careers page): the
 # resolver reads that page for ATS links, then falls back to a name probe
 # corroborated by the roles the post names (see ``_resolve_sites``).
@@ -78,8 +78,35 @@ def enabled() -> bool:
 
 def norm_title(title: str) -> str:
     """Lower-case, punctuation and repeated spaces folded:
-    "Civil/Structural  Forensic Engineering" == "civil structural forensic engineering"."""
-    return re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+    "Civil/Structural  Forensic Engineering" == "civil structural forensic engineering".
+    Letters of every script are kept: dropping them made any two Chinese titles equal."""
+    return re.sub(r"[\W_]+", " ", (title or "").lower()).strip()
+
+
+def same_place(a: str, b: str) -> bool:
+    """False only when both locations name countries and share none."""
+    ca, cb = job_countries(a), job_countries(b)
+    return not ca or not cb or "*" in ca or "*" in cb or bool(ca & cb)
+
+
+def pick_job(jobs: list[dict], title: str, location: str = "") -> dict | None:
+    """The board's one job with this title (and not in another country), or None
+    when there is none or several openings share the title and the location
+    doesn't tell them apart."""
+    want = norm_title(title)
+    if not want:
+        return None
+    hits = [j for j in jobs if j.get("job_id") and norm_title(j.get("title", "")) == want
+            and same_place(location, j.get("location") or "")]
+    if len(hits) > 1:
+        def city(loc: str) -> str:
+            return norm_title((loc or "").split(",")[0])
+        here = f" {norm_title(location)} "
+        near = [j for j in hits if city(j.get("location")) and f" {city(j.get('location'))} " in here]
+        hits = near or hits
+        if len({norm_title(j.get("location") or "") for j in hits}) > 1:
+            return None
+    return hits[0] if hits else None
 
 
 def candidate_tokens(company: str, slug: str = "") -> list[str]:
@@ -410,10 +437,7 @@ def resolve_employers(client, leads: list[dict], adapters: dict, discover: Calla
             manual.append(lead)
             continue
         hit = boards[company_key(lead)]
-        job = None
-        if hit:
-            want = norm_title(lead["title"])
-            job = next((j for j in hit[2] if j.get("job_id") and norm_title(j.get("title", "")) == want), None)
+        job = pick_job(hit[2], lead["title"], lead.get("location") or "") if hit else None
         if job is None:
             manual.append(lead)
             continue

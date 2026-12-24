@@ -282,6 +282,18 @@ employment_type, linkedin_url, apply_url, ats, ats_supported`）。`linkedin_app
 BambooHR，`ats_apply` 只把它們列為手動應徵），可直接貼到 `ats_apply` 的 `boards`，或在 pipeline
 中串接：`"boards": "{{steps.0.result.ats_boards}}"`。
 
+**找出公司連結背後的 ATS。** 掃描結束、LinkedIn 瀏覽器關閉後，`tools/apply_target.py` 會檢查每筆
+`external[]`：先看連結本身，再讀公司頁面（跟隨轉址，找出唯一的 ATS 職缺），最後用公司名稱找 ATS board，
+職稱與國家都相符才採用。過程不會請求 LinkedIn。每筆會加上 `status`、`via`、`ref`、`reason`：
+
+| `status` | 意義 | 彙整於 |
+|---|---|---|
+| `auto` | 可交給 `ats_apply` | `ats_boards` |
+| `needs_account` | Workday，需要該公司的帳號 | `needs_account_boards` |
+| `manual` | 找不到唯一的支援職缺，或需手動完成（Personio、BambooHR） | — |
+
+同職稱有多個職缺且地點無法區分時，維持 `manual`。`ATS_RESOLVER_ENABLED=0` 可關閉公司名稱查詢。
+
 **只收集外部應徵職缺（`external_only`）。** `external_only: true`（隱含 `include_external`）只列出
 外部應徵職缺：Easy Apply 職缺（或讀不到職缺 JSON 的）在相關性判斷前就略過、絕不開啟，所以
 LinkedIn 每日 Easy Apply 上限不會中斷掃描；`max_applications` 改為計算 ats_apply 支援的

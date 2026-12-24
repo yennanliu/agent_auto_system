@@ -183,7 +183,14 @@ def _workday(host: str, parts: list[str]) -> BoardRef | None:
     if not rest or not _TOKEN_RE.match(rest[0]) or rest[0] in ("wday", "job"):
         return None
     site = rest[0]
-    job = rest[-1] if "job" in rest[1:] and rest[-1] != "job" else ""
+    job = ""
+    if "job" in rest[1:]:
+        # …/job/<loc>/<slug>/apply[/autofillWithResume] is still that one job.
+        path = rest[rest.index("job", 1) + 1:]
+        cut = next((i for i, p in enumerate(path) if p.lower() == "apply"), len(path))
+        if cut == 0 and path:
+            return None     # an apply page naming no job: never widened to the board
+        job = path[cut - 1] if cut else ""
     return BoardRef("workday", f"{tenant}.{wd}/{site}", job)
 
 
