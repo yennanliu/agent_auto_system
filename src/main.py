@@ -11,6 +11,7 @@ from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
 from src import telemetry as _tel
+from src.app_secret import HOW_TO_FIX, LocalOnlyGuard, get_app_secret, is_insecure
 from src.auth import require_user
 from src.database import get_engine, init_db
 from src.logging_setup import RequestContextMiddleware, setup_logging
@@ -30,11 +31,9 @@ from src.routers import (
 setup_logging()  # LOG_FORMAT=json|text (default text = no-op), LOG_LEVEL
 logger = logging.getLogger(__name__)
 
-# Cookie signing + (later) key-derivation secret. A fixed dev default is used when
-# unset so local runs work out of the box; warn loudly because rotating it logs
-# everyone out and (in phase 3) makes stored API keys undecryptable.
-_DEV_SECRET = "dev-insecure-change-me"
-APP_SECRET = os.getenv("APP_SECRET") or _DEV_SECRET
+# Cookie signing + key-derivation secret. Unset, a public dev default is used so
+# local runs work out of the box, and LocalOnlyGuard refuses everyone else.
+APP_SECRET = get_app_secret()
 
 
 def _seed_admin() -> None:
@@ -105,14 +104,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Agent Auto System", lifespan=lifespan)
 
-if APP_SECRET == _DEV_SECRET:
-    logger.warning(
-        "APP_SECRET is unset; using an insecure dev default. Set APP_SECRET in "
-        "production — sessions are signed with it."
-    )
 # Added before SessionMiddleware so it runs *inside* it and can read the session.
 app.add_middleware(RequestContextMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=APP_SECRET, https_only=False)
+if is_insecure(APP_SECRET):
+    logger.warning(HOW_TO_FIX)
+    app.add_middleware(LocalOnlyGuard)  # added last = outermost
 
 # Auth endpoints stay open (login must be reachable without a session).
 app.include_router(auth.router, prefix="/api")

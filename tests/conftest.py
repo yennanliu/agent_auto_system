@@ -1,6 +1,8 @@
 import os
 
 os.environ.setdefault("OTEL_ENABLED", "false")
+# The dev default only answers this machine (src/app_secret.py); tests use http://test.
+os.environ["APP_SECRET"] = "test-secret"
 # Never read the candidate's real saved answers (data/default_answers.txt) in tests.
 os.environ["ATS_DEFAULT_ANSWERS_FILE"] = os.devnull
 # No live employer look-ups (or writes to data/ats_resolver.json) unless a test asks.
