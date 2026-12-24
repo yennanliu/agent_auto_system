@@ -21,6 +21,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
+from src.app_secret import get_app_secret
 from src.automation.spec import job_types as _job_types
 from src.database import get_engine
 from src.models import Setting
@@ -80,8 +81,7 @@ def delete_setting(key: str) -> None:
 @lru_cache(maxsize=1)
 def _fernet() -> Fernet:
     # APP_SECRET is static for the process lifetime, so derive the key once.
-    secret = os.getenv("APP_SECRET") or "dev-insecure-change-me"
-    key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest())
+    key = base64.urlsafe_b64encode(hashlib.sha256(get_app_secret().encode()).digest())
     return Fernet(key)
 
 
