@@ -19,6 +19,7 @@ from src.jobapply.tools import ats_apply_tool as ats
 from src.jobapply.tools import ats_common, ats_router, tw104_area
 from src.jobapply.tools import freelancer_tool as fl
 from src.jobapply.tools import linkedin_apply_tool as li
+from src.jobapply.tools import linkedin_funnel as li_funnel
 from src.jobapply.tools import tasker_apply_tool as tasker
 from src.jobapply.tools import tw104_apply_tool as tw104
 from src.jobapply.tools.ats_workday import WorkdayAdapter
@@ -26,7 +27,7 @@ from src.jobapply.tools.ats_workday import WorkdayAdapter
 # ── ats_common helpers are the single implementation ─────────────────────────
 
 
-@pytest.mark.parametrize("mod", [li, tw104])
+@pytest.mark.parametrize("mod", [li_funnel, tw104])
 def test_first_visible_is_shared(mod):
     assert mod._first_visible is ats_common.first_visible
 
@@ -64,7 +65,7 @@ class _Page:
         return self._by[sel]
 
 
-@pytest.mark.parametrize("mod", [li, tw104])
+@pytest.mark.parametrize("mod", [li_funnel, tw104])
 def test_first_visible_returns_first_visible_match(mod):
     page = _Page({
         "#boom": _Loc(1, True, boom=True),   # raising selector is skipped
@@ -80,7 +81,7 @@ def test_first_visible_returns_first_visible_match(mod):
 
 def test_first_visible_none_when_nothing_matches():
     page = _Page({"#a": _Loc(0, False)})
-    assert li._first_visible(page, ["#a"]) is None
+    assert li_funnel._first_visible(page, ["#a"]) is None
     assert tw104._first_visible(page, []) is None
 
 

@@ -551,7 +551,7 @@ register(AutomationSpec(
         kind="browser", headed=True,
         url="https://www.104.com.tw/jobs/search/?keyword=python&order=1&page=1",
         expect=("a[href*='/job/']",),
-        source="src.jobapply.tools.tw104_apply_tool",
+        source="src.jobapply.tools.tw104_listing",
     ),
 ))
 
@@ -584,7 +584,7 @@ register(AutomationSpec(
         kind="browser", session="linkedin", headed=True,
         url="https://www.linkedin.com/jobs/search-results/?keywords=software+engineer&f_AL=true",
         expect=("[componentkey^='job-card-component-ref-'], [data-job-id]",),
-        source="src.jobapply.tools.linkedin_apply_tool",
+        source="src.jobapply.tools.linkedin_listing",
     ),
 ))
 
