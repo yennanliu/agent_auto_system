@@ -1,7 +1,9 @@
 """Unit tests for the LinkedIn Easy Apply search helpers (no browser)."""
+import urllib.request
 from urllib.parse import parse_qs, urlparse
 
 from src.jobapply.tools import linkedin_apply_tool as t
+from src.jobapply.tools import linkedin_funnel
 
 
 def test_search_url_uses_new_results_path_and_geo_id():
@@ -50,7 +52,7 @@ def test_clean_title_strips_verified_suffix():
 def test_resolve_geo_numeric_and_remote_need_no_network(monkeypatch):
     def boom(*_a, **_k):
         raise AssertionError("network must not be called")
-    monkeypatch.setattr(t.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
     assert t._resolve_geo_id("104187078") == ("104187078", "104187078")
     assert t._resolve_geo_id("Remote") == (None, "")
     assert t._resolve_geo_id("") == (None, "")
@@ -59,7 +61,7 @@ def test_resolve_geo_numeric_and_remote_need_no_network(monkeypatch):
 def test_resolve_geo_builtin_markets_skip_network(monkeypatch):
     def boom(*_a, **_k):
         raise AssertionError("built-in markets must not hit the typeahead")
-    monkeypatch.setattr(t.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
     # "UK" must be aliased (the typeahead maps it to Ukraine) to the built-in id.
     assert t._resolve_geo_id("UK") == ("101165590", "United Kingdom")
     assert t._resolve_geo_id("taiwan")[0] == "104187078"
@@ -76,7 +78,7 @@ def test_wants_geo():
 
 
 def test_resolve_geo_unknown_offline_warns(monkeypatch):
-    monkeypatch.setattr(t.urllib.request, "urlopen",
+    monkeypatch.setattr(urllib.request, "urlopen",
                         lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
     warnings: list = []
     assert t._resolve_geo_id("Atlantis", warnings=warnings) == (None, "")
@@ -88,7 +90,7 @@ def test_resolve_geo_uses_typeahead_first_hit(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def read(self): return b'[{"id":"999","displayName":"Taichung, Taiwan"}]'
-    monkeypatch.setattr(t.urllib.request, "urlopen", lambda *a, **k: Resp())
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: Resp())
     assert t._resolve_geo_id("Taichung") == ("999", "Taichung, Taiwan")
 
 
@@ -175,7 +177,7 @@ def test_modal_buttons_are_scoped_to_the_dialog():
     (it can't be clicked — the dialog intercepts pointer events)."""
     page = _ModalPage()
     # Page-wide, the background button wins (the old bug) …
-    assert t._first_visible(page, ["button:has-text('Review')"]).name == "behind"
+    assert linkedin_funnel._first_visible(page, ["button:has-text('Review')"]).name == "behind"
     # … the modal-scoped lookup picks the dialog's own footer button.
     assert t._modal_first_visible(page, ["button:has-text('Review')"]).name == "inside"
     assert t._modal_first_visible(page, ["button:has-text('Submit application')"]) is None
@@ -265,7 +267,7 @@ def test_search_url_include_external_drops_easy_apply_filter():
 # ── worldwide / blank location ────────────────────────────────────────────────
 
 def test_worldwide_words_have_no_geo(monkeypatch):
-    monkeypatch.setattr(t.urllib.request, "urlopen",
+    monkeypatch.setattr(urllib.request, "urlopen",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network")))
     for loc in ("Worldwide", "world wide", "Global", "anywhere", "", "92000000"):
         assert not t._wants_geo(loc), loc

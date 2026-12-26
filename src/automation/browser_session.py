@@ -58,8 +58,8 @@ class SessionSpec:
 
 def _tasker_logged_in(page) -> bool:
     # Reuse the tool's own (battle-tested) logged-out heuristic, inverted.
-    from src.jobapply.tools.tasker_apply_tool import _looks_logged_out
-    return not _looks_logged_out(page)
+    from src.jobapply.core import sites
+    return not sites.looks_logged_out("tasker_apply", page)
 
 
 # 104's login lives on dedicated hosts (login./signin.104.com.tw, plus the
@@ -98,8 +98,8 @@ def _linkedin_logged_in(page) -> bool:
     # requires a positive authenticated marker (the global-nav avatar / feed)
     # rather than the absence of a login route, so it won't false-positive on
     # LinkedIn's /checkpoint 2FA page mid-login.
-    from src.jobapply.tools.linkedin_apply_tool import _looks_logged_out
-    return not _looks_logged_out(page)
+    from src.jobapply.core import sites
+    return not sites.looks_logged_out("linkedin_apply", page)
 
 
 def _seek_logged_in(page) -> bool:
@@ -107,7 +107,8 @@ def _seek_logged_in(page) -> bool:
     the site's own host, and no visible "Sign in" link (the logged-in header
     shows the account menu instead). UNVERIFIED against a live account — see
     doc/seek_apply.md; ``scripts/seek_login.py`` asks before saving when unsure."""
-    from src.jobapply.tools.seek_apply_tool import _CHALLENGE_MARKERS, looks_logged_out
+    from src.jobapply.core import sites
+    from src.jobapply.tools.seek_apply_tool import _CHALLENGE_MARKERS
     try:
         url = page.url or ""
         host = url.split("/")[2] if "://" in url else ""
@@ -119,7 +120,7 @@ def _seek_logged_in(page) -> bool:
             return False  # still rendering
     except Exception:  # noqa: BLE001 — page may be mid-navigation
         return False
-    return not looks_logged_out(page)
+    return not sites.looks_logged_out("seek_apply", page)
 
 
 def _url_left_login(login_marker: str) -> Callable[[object], bool]:

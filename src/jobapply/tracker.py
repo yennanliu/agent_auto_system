@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func
 from sqlmodel import Session, select
 
+from src.jobapply.core import sites
 from src.jobapply.core.ledger import load_ledger
 from src.jobapply.core.rules import clean_company_name
 from src.models import Application, Job, Run
@@ -56,16 +57,8 @@ _LIST_STATUS = {"applied": "applied", "pending": "pending", "manual": "manual",
                 "external": "manual", "drafted": "drafted"}
 _DATED = ("applied", "pending", "drafted")
 
-# (channel, env var naming the ledger, default path). Paths mirror each tool's
-# DEFAULT_LEDGER_PATH; they are repeated here so importing this module never
-# loads Playwright.
-LEDGERS = (
-    ("ats_apply", "ATS_LEDGER", "data/ats_applied.json"),
-    ("greenhouse_apply", "GREENHOUSE_LEDGER", "data/greenhouse_applied.json"),
-    ("tw104_apply", "TW104_LEDGER", "data/tw104_applied.json"),
-    ("seek_apply", "SEEK_LEDGER", "data/seek_applied.json"),
-    ("freelancer_bids", "FREELANCER_LEDGER", "data/freelancer_drafted.json"),
-)
+# (channel, env var naming the ledger, default path) — from the site registry.
+LEDGERS = tuple((s.job_type, s.ledger_env, s.ledger_default) for s in sites.SITES if s.ledger_default)
 # A ledger keeps no URL, but for these sites the key spells one.
 _LEDGER_URL = {
     "tw104_apply": re.compile(r"^(?P<id>[A-Za-z0-9]+)$"),
