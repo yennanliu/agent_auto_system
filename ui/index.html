@@ -38,6 +38,7 @@
     <button class="nav-tab" data-page="activity">Activity</button>
     <button class="nav-tab" data-page="overview">Overview</button>
     <button class="nav-tab" data-page="schedules">Schedules</button>
+    <button class="nav-tab" data-page="applications">Applications</button>
     <button class="nav-tab" data-page="system">System</button>
     <button class="nav-tab" data-page="analytics">Analytics</button>
     <button class="nav-tab" data-page="admin" id="nav-admin" hidden>Admin</button>
@@ -322,6 +323,58 @@
   </div>
 </div>
 
+<!-- ══════════════════════════════════════ APPLICATIONS ══════════════════════════════ -->
+<div class="page" id="page-applications">
+  <div class="page-header">
+    <div class="page-header-row">
+      <div>
+        <h1>Applications</h1>
+        <p>Every job the apply automations reached, across channels. <strong>Needs you</strong> lists the ones waiting on you: unconfirmed submits, manual applies, unanswered questions and failures.</p>
+      </div>
+      <div class="app-actions">
+        <button class="btn btn-ghost btn-sm" id="apps-sync-btn" hidden title="Rebuild from stored runs and the ledger files">⟳ Sync from runs &amp; ledgers</button>
+        <button class="btn btn-ghost btn-sm" id="apps-refresh-btn">↻ Refresh</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section" style="padding-top:0">
+    <div class="app-tabs" id="apps-tabs"></div>
+    <div class="filter-bar">
+      <div class="filter-field">
+        <label for="apps-channel">Channel</label>
+        <select id="apps-channel"><option value="">All</option></select>
+      </div>
+      <div class="filter-field">
+        <label for="apps-search">Company or title</label>
+        <input type="search" id="apps-search" placeholder="Search…" />
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Company</th>
+            <th>Title</th>
+            <th>Channel</th>
+            <th>Status</th>
+            <th>Why</th>
+            <th>Updated</th>
+          </tr>
+        </thead>
+        <tbody id="apps-tbody">
+          <tr><td colspan="6" class="empty-state">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="pagination hidden" id="apps-pagination">
+      <button class="btn btn-ghost btn-sm" id="apps-prev-btn">‹ Prev</button>
+      <button class="btn btn-ghost btn-sm" id="apps-next-btn">Next ›</button>
+      <span class="pagination-info" id="apps-page-info"></span>
+    </div>
+  </div>
+</div>
+
 <!-- ══════════════════════════════════════ SYSTEM ══════════════════════════════════════ -->
 <div class="page" id="page-system">
   <div class="page-header">
@@ -574,7 +627,7 @@
           <label for="li-expand" style="margin:0">Auto-expand keywords（AI 自動補上相近搜尋詞，例如 Forward Deployed Engineer → FDE、AI Engineer；最多 +3 組）</label>
         </div>
         <div class="field" style="display:flex;gap:0.5rem">
-          <div style="flex:1"><label>Location</label><input type="text" id="li-location" value="Taiwan" placeholder="e.g. Taipei / United Kingdom / Remote（留空 = 不限地區）" /></div>
+          <div style="flex:1"><label>Location</label><input type="text" id="li-location" value="Taiwan" placeholder="e.g. Taipei / United Kingdom / Singapore（請填國家或城市；留空或 Worldwide 時 LinkedIn 會沿用帳號上次搜尋的地區，正式送出會被拒絕）" /></div>
           <div style="flex:1"><label>Nationality</label><input type="text" id="li-nationality" value="Taiwanese" placeholder="e.g. Taiwanese（應徵表單國籍題預設值）" /></div>
         </div>
         <div class="field" style="display:flex;gap:0.5rem">
@@ -588,6 +641,15 @@
         <div class="field" style="display:flex;align-items:center;gap:0.5rem">
           <input type="checkbox" id="li-remote" style="width:auto;margin:0" />
           <label for="li-remote" style="margin:0">Only remote jobs（只搜遠端職缺）</label>
+        </div>
+        <div class="field"><label>Job types (optional)</label><input type="text" id="li-job-types" placeholder="留空 = 不限。e.g. part-time, contract（full-time / part-time / contract / temporary / internship；逐一讀取職缺的雇用類型過濾）" /></div>
+        <div class="field" style="display:flex;align-items:center;gap:0.5rem">
+          <input type="checkbox" id="li-include-external" style="width:auto;margin:0" />
+          <label for="li-include-external" style="margin:0">Include external-apply jobs（也列出需到公司網站應徵的職缺：不會開啟或送出，只列在 external[]，並把 ats_apply 支援的連結整理成 ats_boards）</label>
+        </div>
+        <div class="field" style="display:flex;align-items:center;gap:0.5rem">
+          <input type="checkbox" id="li-external-only" style="width:auto;margin:0" />
+          <label for="li-external-only" style="margin:0">External-apply jobs only（只收集外部應徵職缺，完全不開啟 Easy Apply，不受每日 Easy Apply 上限影響；Max applications 改為計算 ats_apply 支援的職缺數。可接在 Pipeline 裡，用 {{steps.0.result.ats_boards}} 交給 ats_apply 送出）</label>
         </div>
         <div class="field"><label>Relevance filter (2nd gate, optional)</label><textarea id="li-filter" rows="3" placeholder="留空 = 不篩選，套用該關鍵字下所有 Easy Apply 職缺。填寫後，AI 會在應徵前先判斷每個職缺是否符合此條件，不符合的直接跳過。e.g. Only backend / Python / cloud roles; skip sales, front-end-only.">AI, software, backend, python, cloud, infra</textarea></div>
         <div class="field" style="display:flex;align-items:center;gap:0.5rem">

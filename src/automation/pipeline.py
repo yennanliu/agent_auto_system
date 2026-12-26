@@ -158,6 +158,16 @@ async def execute_pipeline(
         total_usage["prompt_tokens"]     += usage.get("prompt_tokens", 0)
         total_usage["completion_tokens"] += usage.get("completion_tokens", 0)
         results.append(result)
+        err = result.get("error") if isinstance(result, dict) else None
+        if err and any(s["job_type"] == "pipeline" or spec.has_side_effects(s["job_type"])
+                       for s in steps[i + 1:]):
+            # A failed step's output (e.g. an empty ats_boards from a LinkedIn
+            # scan that errored) is indistinguishable from an empty result once
+            # interpolated: never let a later apply/submit/send step act on it.
+            # UnsafeToContinue: no in-process retry (a retry restarts every step).
+            raise checkpoint.UnsafeToContinue(
+                f"Step {i + 1} '{step_type}' returned an error ({str(err)[:200]}); "
+                "not running the later step(s) that apply, submit or send")
         # keep_prefix drops the finished step's own flow-level checkpoints in the
         # same write, so the next step can never inherit them.
         if not checkpoint.save(run_id, done_key(i),

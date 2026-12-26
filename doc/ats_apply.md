@@ -9,7 +9,7 @@ fields, same LLM gates, same answer rules (shared through `tools/ats_common.py`)
 ## Boards
 
 `boards` takes any mix of board or job URLs and `platform:token` shorthand, separated by
-commas. `tools/ats_router.py` resolves each entry:
+commas or new lines. Links inside copied text are picked out. `tools/ats_router.py` resolves each entry:
 
 | Platform | URL forms | Shorthand |
 |---|---|---|
@@ -26,6 +26,31 @@ commas. `tools/ats_router.py` resolves each entry:
 
 A job URL applies to that one job and bypasses the keyword and location filters. A bare
 token (`palantir`) is ambiguous and is rejected.
+
+### Pasting links from a job board you browse yourself
+
+Indeed's terms forbid automated access and automated applying
+([terms, section 21](https://tw.indeed.com/legal?hl=en)), so you do the browsing and this
+job type does the form:
+
+1. On Indeed, open a job marked "Apply on company site" and click through.
+2. Copy the address of the page you land on. Collect several, one per line.
+3. Paste them into **Job Boards / Job Links** and run with dry-run on. Check `applied[]`,
+   `skipped[]` and `manual[]`, then untick dry-run to submit.
+
+`tools/ats_paste.py` handles links that aren't an ATS URL:
+
+| Pasted link | What happens |
+|---|---|
+| Employer's page with `gh_jid=` / `ashby_jid=` in the address | Fetched once; the embed on the page names the board, giving that one job. For `gh_jid` without an embed (Stripe, Databricks), Greenhouse's API is asked for that job on the board named like the domain, and it counts only if Greenhouse says the job is published on that same site |
+| Employer's page with one ATS job link presented as how to apply | Fetched once; that job |
+| A short link that redirects to an ATS job | That job |
+| Employer's page naming only a whole board, several jobs or no supported ATS | `manual[]`: never widened to the company's other jobs |
+| Indeed, LinkedIn, 104, Seek, JobStreet, Glassdoor | `manual[]` with what to do instead. **Never requested**, not even through a redirect |
+
+A resolved job is treated like a pasted job URL: it skips the keyword and location filters.
+Pages built entirely by JavaScript can't be read this way and stay manual. Only public
+addresses are fetched, at most 30 per run.
 
 ## Discovery sources (`sources`)
 
@@ -88,6 +113,25 @@ with that reason. A resolver error is a warning; its leads stay manual.
 | Budget | ≤ 30 companies and ≤ 120 lookups a run, 0.3 s apart (≈ 2 min worst case); companies with the most leads first |
 | Throttle | 403 / 429 skips that platform for the rest of the run. The miss is cached with the platforms it couldn't ask (`unasked`), and the next run asks only those |
 
+**HN posts that link the employer's own site** (no ATS link in the post) get two more
+tries, in this order:
+
+1. **The careers page.** The post's careers link is fetched (one GET, ≤ 30 pages a run) and
+   its ATS links are routed like an HN post's: job links become job refs, a bare board link a
+   board ref. The employer's own page is its word, so no title check is needed. Live:
+   Namespace's page linked 16 Ashby jobs.
+2. **A role-checked name probe**, when the page is unreadable (a bot wall answers 403) or
+   links no ATS. The company name (parentheses dropped: "Enveritas (YC S18)" → `enveritas`)
+   is probed as above, and the board is accepted only when it lists a role the post's header
+   names: a role of three words or more may sit inside a longer title ("Backend Software
+   Engineer" in "Backend Software Engineer - Python/Postgres"); a two-word one ("Software
+   Engineer") must be the whole title. Live, the looser rule took UK "CORTEX" for the US
+   company on `greenhouse:cortex`. An accepted board becomes a board ref, so the run's
+   keywords, location and `remote_scope` still pick its jobs; if none is picked, the lead
+   goes back to `manual[]`.
+
+Each match is logged and listed in `resolved[]` with `via` (`careers page` / `name + role`).
+
 Live (Dec 2026, Himalayas + Jobicy + Remotive + Remote OK, keywords `software engineer,
 developer, python`): 142 leads from 114 companies. Run 1 resolved **21 (15 %)**; run 2,
 reusing the cache, **29 (20 %)**. Most resolved boards are on Greenhouse. Workable
@@ -144,7 +188,7 @@ vs. authorization, languages, "decline" for EEO questions, and acknowledgements.
 required question with no confident answer **skips the job**, never guessed. The LLM
 answerer only runs with `candidate_background`. Platform specifics:
 
-- **Ashby date questions** ("When can you start?") are answered from the notice period
+- **Ashby and Workday date questions** ("When can you start?") are answered from the notice period
   (`2 weeks` → today + 14 days) or from an explicit `start date: 2027-01-15` extra answer.
 - **Contact fields** on Ashby and Workable are recognised by label
   (`ats_common.standard_for_label`). A sentence that only mentions GitHub or LinkedIn
@@ -152,6 +196,9 @@ answerer only runs with `candidate_background`. Platform specifics:
 - **Ledger:** `ATS_LEDGER` (default `data/ats_applied.json`), keyed
   `<platform>:<token>/<job id>`. Greenhouse jobs also check and write the
   `greenhouse_apply` ledger, so switching between the two job types never re-applies.
+- **Job ids:** one job can have several ids (a Workable shortcode or SmartRecruiters posting per
+  ad), and a LinkedIn link may carry one the board doesn't list. `Adapter.listed_job_id` maps it
+  to the listed id. Lever site names are case-sensitive, so the URL's spelling is tried too.
 - Radio buttons and checkboxes are ticked and then **verified**. A click that lands on an
   overlay falls back to a DOM click (`ats_apply_tool.tick`).
 
@@ -231,8 +278,12 @@ board, then listed under `manual[]` with the apply link and the reason:
   visible **reCAPTCHA "I'm not a robot" checkbox** next to Submit (checked live on Scribd).
   The form also has a honeypot field ("Please leave this field blank").
 
-A CAPTCHA or bot check is **never solved or bypassed** by the automation, so these stay
-discovery-only.
+- **Lever** (applies, but often can't finish): Submit first runs **hCaptcha**, and the form is
+  posted only once that passes. When it asks for a person, nothing is sent. The job goes to
+  `manual[]` with its link and is not written to the ledger, so a later run may try it again.
+
+A CAPTCHA or bot check is **never solved or bypassed** by the automation, so such jobs
+are left to you.
 
 ## SmartRecruiters: guest apply, planned in the browser
 
@@ -301,8 +352,8 @@ POST https://<tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs
     The e-mail and password are saved to **`data/workday_accounts.json`** *before* the form is
     sent, so the account can't be lost. The file is mode 0600 and under `data/`, which is
     git-ignored (a unit test checks this). **Never commit or push it.** If Workday asks to
-    verify the e-mail, the job reports `needs_verification`; click the link, and the next
-    run signs in. An e-mail that already has an account there fails with a pointer to store its
+    verify the e-mail, the job reports `account_unverified`; click the link, and the next
+    run signs in and applies (nothing was sent, so it isn't written to the ledger). An e-mail that already has an account there fails with a pointer to store its
     password. This happens in a dry run too: creating the account is the one step a dry
     run doesn't hold back.
   - **Or create it yourself** on the employer's careers site with the run's `email`, then
@@ -355,32 +406,85 @@ POST https://<tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs
 Off by default. Where a form lets the candidate paste the résumé as plain text —
 today Greenhouse's **Enter manually** beside the upload (`resume_text`), in both
 `greenhouse_apply` and `ats_apply` — the LLM (`ResumeTailorCrew`) rewrites the
-résumé toward that job's description and the filler pastes it instead of
-uploading the file. Lever / Ashby / Workable / Workday / … only take a file, so
-they keep uploading it.
+résumé for that one job and the filler pastes it instead of uploading the
+file. **Workday** takes a file, so the same checked text is printed to a
+one-column PDF (`resume_tailor.tailored_pdf`, headless Chromium), read back to
+make sure an ATS extracts the same words, and uploaded as
+`<First>_<Last>_Resume.pdf` (kept under `data/tailored_resumes/pdf/`;
+`applied[].resume_tailored` / `resume_file`). In a resumed draft the
+tailored PDF replaces a file named like one in the résumé library (left by an
+earlier run); any other attachment is kept. Lever / Ashby / Workable / … keep uploading the picked library
+variant (see below).
 
-- **Source text**: read once per run from `resume_path` (`.pdf` via pypdf, `.txt`, `.md`).
-  A PDF with no text layer (scanned) is transcribed once per run by the run's LLM
-  (`Tailor.read_pdf`, via `crewai[file-processing]`) — Gemini and Claude receive
-  the PDF; crewai's OpenAI client drops attachments silently, so the transcript
-  is kept only if it names the candidate (e-mail, or first + last name).
-- **Only for jobs we apply to**: the call happens after planning found no
-  unanswered required question, so skipped jobs cost no LLM call.
-- **Guard** (`resume_tailor.accept`) — did the LLM really produce a tailored
-  version of *this* résumé? Rejected when it is empty or under 40 % of the
-  original's length; came back unchanged (≥ 97 % of non-blank lines identical);
-  dropped the candidate's e-mail / name the original states; dropped any year
-  the original states (a dropped role); or states a number the original doesn't
-  (digit separators ignored: `20,000` = `20000`). Each accepted rewrite logs
-  `jd_focus` — the share of JD terms in the résumé's top section, before → after.
-  Live check: `pytest tests/integration/test_resume_tailor_integration.py -m e2e`
-  (real OpenAI call; skipped without a key).
+**What the rewrite is for** — the three readers of a résumé, in one LLM call:
+
+1. **ATS / HR screen** — a deterministic **keyword plan** (`resume_tailor.keyword_plan`)
+   runs first: the JD's skill terms, product names, acronyms and two-word
+   phrases, split into *supported* (the candidate's skill vocabulary states
+   them: SKILLS sections, tech terms / names in bullets — never a degree or
+   summary prose) and *unsupported*. The prompt must use every supported one
+   in the JD's spelling, in SKILLS and in the bullets whose work involves it,
+   and never write an unsupported one. Headline `"<role family> (<focus> /
+   <focus>)"` — never a seniority (Staff / Principal) copied from the job title;
+   a SUMMARY written for the job; SKILLS lists tools only.
+2. **Interviewer** — every line must survive "tell me more": per role the 3–5
+   most relevant bullets first, duplicate bullets merged (the templates repeat
+   several), vague or unrelated ones dropped.
+3. **STAR + numbers** — one line per bullet: action + what / tech + scale +
+   measurable result. Numbers only from the sources, staying with the work they
+   measure; a bullet without a metric may take the one another variant states
+   for the same work. Years of experience only as stated, never worked out
+   from the dates.
+
+- **Sources of facts** = the picked variant + the other variants of the résumé
+  library (`resume_path` folder). Nothing else — not the JD, not the
+  `tailored/` hand-made copies.
+- **Fact check** (`resume_tailor.accept`, hard — a failure never ships):
+  empty or under 40 % of the original's length; came back unchanged; dropped
+  the candidate's e-mail / name; dropped any year (a role); a number no source
+  states (digit separators ignored); a **number moved onto different work**
+  (`misattributed_metrics`: the bullet must share ≥ 25 % of its content words
+  with a source line stating that number — 0 of 467 real tailored résumés
+  flagged); a **term borrowed from the JD** that no source states — tech terms
+  (`PyTorch`, `C++`), names the JD writes mid-sentence or in a list (`Redis`,
+  `Go`), acronyms (`GCP`); a plural counts as stated (`VMs` ↔ `VM`), an
+  acronym's expansion too (`ML` ↔ `Machine Learning`); Title Case JD headings
+  and generic caps (US, IT, HR) never count; a **tool no source states** even
+  when the JD never names it (`_unsourced_names`: one-word SKILLS items and
+  tech terms in bullets, e.g. an invented `Prometheus`; `K8s` ↔ `Kubernetes`
+  and `Postgres` ↔ `PostgreSQL` count as stated).
+- **Quality review** (`resume_tailor.review`, soft): fewer than 80 % of the
+  supported keywords used, fewer bullets with a number than the original, or
+  duplicate bullets.
+- **One corrective retry**, spent on whichever problem the first answer has:
+  fact check failed → retry with the reason and the whole never-claim list
+  (a second failure uploads the file); safe but generic → retry with the
+  review's notes and keep the better of the two safe answers (`quality`).
+  An LLM error is not retried.
+- **Log** per job: ATS keywords covered, share of bullets with a number and
+  JD focus (base → tailored), and the requirements left unclaimed.
+- **Copies** of every accepted rewrite go to `data/tailored_resumes/`
+  (`TAILORED_RESUME_DIR`), never overwritten (`_2`, `_3` …).
 - **Fallback to the original behaviour — upload the file** — on every failure:
-  no readable résumé text (run warning; includes an LLM transcript that fails
-  the name check), no LLM, no job description, an LLM
-  error, a rejected rewrite, or a live form whose paste box can't be revealed.
+  no readable résumé text, no LLM, no job description, an LLM error, a rejected
+  rewrite, or a live form whose paste box can't be revealed.
   `applied[].resume_tailored` tells which jobs got the pasted version; the
   pasted text is in that entry's `answers`.
+- **Evaluate on your own résumé** (read-only; fetches public Greenhouse JDs,
+  never applies): `uv run python scripts/resume_tailor_eval.py --resume
+  ~/Desktop/job_cv_new --first … --last … --email … --jobs deliveroo/8243077,…`
+  — prints keywords / metrics / duplicates base → tailored per job.
+- **Tests**: unit `tests/unit/test_resume_tailor.py` (guard incl. the borrowed
+  terms and stuffed keywords seen in real runs, keyword plan, review, the
+  retry orchestration with a fake LLM); integration
+  `tests/integration/test_resume_tailor_integration.py` (flow → crew → guard →
+  retry; tasks.yaml placeholders == flow inputs, interpolated by the real
+  Crew); browser e2e `tests/e2e/test_greenhouse_apply_browser.py` (the tailored
+  text reaches a submitted form; every fallback submits the file). Live (real
+  LLM, skipped without a key; Gemini 2.5 Flash + gpt-4o-mini) on a three-variant
+  fixture library (`tests/fixtures/resume_library/`), asserting all of the
+  above: `pytest tests/integration/test_resume_tailor_integration.py -m e2e`
+  and `pytest tests/e2e/test_greenhouse_apply_browser.py -k live`.
 
 ## Résumé library (role variants)
 
@@ -452,8 +556,8 @@ text.
 
 Every adapter has been **dry-run against real boards** (Palantir on Lever, OpenAI on
 Ashby, Hugging Face on Workable): the forms were opened and filled and the Submit button
-was found. The **post-submit confirmation** for Lever, Ashby and Workable has **not**
-been observed on a live site, because that would mean sending a real application. The
+was found. Ashby's **post-submit confirmation** has since been seen on
+real applications; Lever's has **not** (hCaptcha holds the form back), nor has Workable's. The
 markers (`/thanks`, the "Thank you for applying" and "Application submitted" texts) come
 from the platforms' known flows and are covered by the hermetic e2e fixtures. A wrong
 marker makes a real application show up as `unconfirmed`. It is still blocked from being
@@ -505,3 +609,18 @@ ATS_EVIDENCE_DIR=data/screenshots/unconfirmed  # screenshot + text of unconfirme
 | `tests/unit/test_ats_personio_bamboohr.py` | Personio / BambooHR routing and discovery against captured feeds (ottonova, Scribd), and the runner listing them as manual with the reason |
 | `tests/unit/test_ats_sources.py` | each source against **real captured responses** (HN thread, Remote OK, Remotive, We Work Remotely RSS, with e-mail addresses scrubbed to `@example.com`), plus how source refs flow through the runner: filtering, de-duplication, leads-only runs |
 | `scripts/ats_live_smoke.py` | **operational check, not pytest** (tests stay offline): a dry run against live Greenhouse, Lever, Ashby and Workable boards and every discovery source. Never submits. Exits 1 on API or form drift. A board or source whose every failure is a throttle / bot wall (HTTP 403 / 408 / 425 / 429 / 999, the canaries' transient statuses) is reported `blocked`, not `FAILED`, and doesn't fail the exit code unless `--strict` |
+
+## Answering the questions that cost the most jobs
+
+A job is skipped rather than sent with a guessed answer, and its questions are recorded in
+`unanswered`. To answer the common ones once for every later run:
+
+```bash
+uv run python scripts/unanswered_questions.py report     # ranked: jobs missing only this question first
+uv run python scripts/unanswered_questions.py template   # writes data/unanswered_questions.txt to fill in
+uv run python scripts/unanswered_questions.py save       # adds filled-in lines to data/default_answers.txt
+```
+
+A saved answer applies to every question that contains its text, so questions under four
+words ("Degree") are reported but left out of the form. `save` never replaces an answer
+you already have. Both files are personal data: git-ignored and readable only by you.

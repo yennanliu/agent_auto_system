@@ -6,7 +6,7 @@ mimics the step (``page.set_content``; nothing leaves this machine).
 """
 import pytest
 
-from src.automation.tools import linkedin_apply_tool as li
+from src.jobapply.tools import linkedin_apply_tool as li
 
 pytestmark = pytest.mark.e2e
 

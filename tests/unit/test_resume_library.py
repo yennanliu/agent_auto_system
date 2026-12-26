@@ -3,8 +3,8 @@ the per-job pick, the per-job profile, the supplement plumbing into the
 tailor and accept(), and the layout-mode re-read of shredded PDFs."""
 import pytest
 
-from src.automation.tools import resume_library as rl
-from src.automation.tools import resume_tailor as rt
+from src.jobapply.tools import resume_library as rl
+from src.jobapply.tools import resume_tailor as rt
 
 BASE = """Ada Lovelace
 ada@example.com

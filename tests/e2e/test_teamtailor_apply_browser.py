@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_teamtailor as tt
-from src.automation.tools.ats_common import build_profile
+from src.jobapply.tools import ats_teamtailor as tt
+from src.jobapply.tools.ats_common import build_profile
 
 pytestmark = pytest.mark.e2e
 

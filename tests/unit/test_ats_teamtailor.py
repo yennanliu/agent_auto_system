@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_teamtailor as tt
-from src.automation.tools.ats_common import build_profile, rule_answer
-from src.automation.tools.ats_router import BoardRef, detect_ats, parse_board_ref
+from src.jobapply.tools import ats_teamtailor as tt
+from src.jobapply.tools.ats_common import build_profile, rule_answer
+from src.jobapply.tools.ats_router import BoardRef, detect_ats, parse_board_ref
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 FEED = json.loads((FIX / "teamtailor_jobs.json").read_text(encoding="utf-8"))

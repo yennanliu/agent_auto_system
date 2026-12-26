@@ -46,7 +46,7 @@
 
   // ── job page ──
   if (!isApply) {
-    main.innerHTML = '<h2>Senior Engineer</h2><div id="cta"></div>';
+    main.innerHTML = '<h2>Senior Engineer</h2><div data-automation-id="jobPostingDescription"><p>Kafka &amp; Java</p></div><div id="cta"></div>';
     const cta = document.getElementById('cta');
     cta.innerHTML = '<button data-automation-id="adventureButton">Apply</button>';
     const wire = () => {
@@ -195,7 +195,11 @@
       box.innerHTML = '<div data-automation-id="formField-"><label>Upload a file (5MB max)<abbr>*</abbr></label>' +
         '<div data-automation-id="attachments-FileUpload"><input type="file" data-automation-id="file-upload-input-ref">' +
         d.files.map(f => '<div data-automation-id="file-upload-item"><span data-automation-id="file-upload-item-name">' + f +
-          '</span><span data-automation-id="file-upload-successful">Successfully Uploaded!</span></div>').join('') + '</div></div>';
+          '</span><span data-automation-id="file-upload-successful">Successfully Uploaded!</span><button type="button" data-automation-id="delete-file" data-f="' + f + '">x</button></div>').join('') + '</div></div>';
+      box.querySelectorAll('[data-automation-id=delete-file]').forEach(b => b.onclick = () => {
+        const dd = draft(); dd.files = dd.files.filter(f => f !== b.dataset.f); saveDraft(dd);
+        b.closest('[data-automation-id=file-upload-item]').remove();
+      });
       box.querySelector('input[type=file]').onchange = (e) => {
         const dd = draft(); dd.files.push(e.target.files[0].name); saveDraft(dd);
         setTimeout(() => renderStep(name), 300);

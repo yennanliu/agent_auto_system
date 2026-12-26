@@ -5,25 +5,26 @@ Adapter tests run against trimmed REAL responses captured from each platform
 definition, Workable's form API, and each public job-listing API. No network.
 """
 import json
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools.ats_ashby import AshbyAdapter
-from src.automation.tools.ats_common import (
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools.ats_ashby import AshbyAdapter, SubmitWatch
+from src.jobapply.tools.ats_common import (
     build_profile,
+    date_answer,
     rule_answer,
     standard_for_label,
     standard_value,
     start_date_from_notice,
 )
-from src.automation.tools.ats_greenhouse import GreenhouseAdapter
-from src.automation.tools.ats_lever import LeverAdapter, parse_form
-from src.automation.tools.ats_router import BoardRef, detect_ats, parse_board_ref
-from src.automation.tools.ats_smartrecruiters import SmartRecruitersAdapter
-from src.automation.tools.ats_workable import WorkableAdapter
+from src.jobapply.tools.ats_greenhouse import GreenhouseAdapter
+from src.jobapply.tools.ats_lever import LeverAdapter, parse_form
+from src.jobapply.tools.ats_router import BoardRef, detect_ats, parse_board_ref
+from src.jobapply.tools.ats_smartrecruiters import SmartRecruitersAdapter
+from src.jobapply.tools.ats_workable import WorkableAdapter
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 
@@ -282,9 +283,196 @@ def test_ashby_date_from_explicit_extra_answer():
     assert answers[0]["value"] == "01/15/2027"
 
 
+@pytest.mark.parametrize("label,extra,want", [
+    ("What is your desired start date?", [("start date", "2027-01-15")], "01/15/2027"),
+    ("What is your desired start date?", [("start date", "1/15/2027")], "1/15/2027"),
+    ("What is your desired start date?", [("start date", "negotiable")], None),   # unreadable: not guessed
+    ("When did you start your current job?", [], None),            # not about the notice period
+    ("Date you started at your last employer", [], None),
+    ("Visa start date", [], None),
+    ("Date of birth", [], None),
+])
+def test_date_answer(label, extra, want):
+    assert date_answer(label, {**PROFILE, "notice_period": "2 weeks", "extra_answers": extra}) == want
+
+
+def test_date_answer_counts_from_the_notice_period():
+    two_weeks = (date.today() + timedelta(days=14)).strftime("%m/%d/%Y")
+    month = (date.today() + timedelta(days=30)).strftime("%m/%d/%Y")
+    prof = {**PROFILE, "notice_period": "2 weeks", "extra_answers": []}
+    assert date_answer("When can you start?", prof) == two_weeks
+    assert date_answer("Earliest availability", {**prof, "extra_answers": [("availab", "1 month")]}) == month
+
+
 def test_ashby_unknown_required_type_is_unanswered():
     form = [{"path": "s1", "label": "Rate yourself", "type": "Score", "required": True, "options": []}]
     assert AshbyAdapter().plan(form, {}, PROFILE, None) == ([], ["Rate yourself"])
+
+
+def _survey_posting(*entries):
+    return {"data": {"jobPosting": {
+        "id": "j", "title": "FDE", "locationName": "Paris",
+        "applicationForm": {"sections": [{"fieldEntries": [
+            {"field": {"path": "_systemfield_name", "title": "Full Name", "type": "String"},
+             "isRequired": True}]}]},
+        "surveyForms": [{"sections": [{"fieldEntries": list(entries)}]}],
+    }}}
+
+
+_CONSENT = {"field": {"path": "_systemfield_data_consent_ack", "title": "Data Consent",
+                      "type": "ValueSelect",
+                      "selectableValues": [{"label": "I agree"}, {"label": "No, I do not agree"}]},
+            "isRequired": True}
+_EEO = {"field": {"path": "g1", "title": "What is your gender identity?", "type": "ValueSelect",
+                  "selectableValues": [{"label": "Man"}, {"label": "Woman"}]},
+        "isRequired": False}
+
+
+def test_ashby_required_survey_fields_join_the_form():
+    """Dust (Dec 2026): a required "Data Consent" survey rejected every submit
+    ("Missing entry for required field: Data Consent"); optional EEO surveys
+    stay blank."""
+    client = _Client({"non-user-graphql": _survey_posting(_CONSENT, _EEO)})
+    form = AshbyAdapter().load_form(client, {"token": "dust", "job_id": "j"})
+    assert [f["path"] for f in form] == ["_systemfield_name", "_systemfield_data_consent_ack"]
+    assert "surveyForms" in client.calls[0][2]["json"]["query"]
+
+
+def test_ashby_data_consent_agrees_unless_told_otherwise():
+    form = [{"path": "_systemfield_data_consent_ack", "label": "Data Consent", "type": "ValueSelect",
+             "required": True, "options": ["I agree", "No, I do not agree"]}]
+    answers, unanswered = AshbyAdapter().plan(form, {}, PROFILE, None)
+    assert unanswered == [] and answers[0]["value"] == "I agree"
+    prof = {**PROFILE, "extra_answers": [("data consent", "No, I do not agree")]}
+    assert AshbyAdapter().plan(form, {}, prof, None)[0][0]["value"] == "No, I do not agree"
+
+
+class _Req:
+    def __init__(self, op, method="POST"):
+        self.url = f"https://jobs.ashbyhq.com/api/non-user-graphql?op={op}"
+        self.method = method
+
+
+class _WatchPage:
+    def __init__(self):
+        self.handlers, self.waited = {}, 0
+
+    def on(self, event, fn):
+        self.handlers[event] = fn
+
+    def remove_listener(self, event, fn):
+        self.handlers.pop(event, None)
+
+    def wait_for_timeout(self, ms):
+        self.waited += ms
+
+
+@pytest.mark.parametrize("op", ["ApiSubmitSingleApplicationFormAction", "ApiSubmitMultipleFormsAction"])
+def test_ashby_submit_watch_sees_both_submit_mutations(op):
+    page = _WatchPage()
+    watch = SubmitWatch(page)
+    page.handlers["request"](_Req("ApiSetFormValue"))
+    assert not watch.fired()
+    page.handlers["request"](_Req(op))
+    assert watch.fired()
+    watch.close()
+    assert page.handlers == {}
+
+
+def test_ashby_submit_watch_settles_pending_autosaves():
+    page = _WatchPage()
+    watch = SubmitWatch(page)
+    page.handlers["request"](_Req("ApiSetFormValue"))
+    page.handlers["requestfinished"](_Req("ApiSetFormValue"))
+    assert watch.pending == 0
+    watch.settle()
+    assert page.waited == 1000          # nothing in flight → only the quiet period
+
+
+# ── submit_and_confirm: re-click an ignored Submit, never a sent one ─────────
+
+class _Btn:
+    def __init__(self, page):
+        self.page = page
+
+    def click(self, timeout=0):
+        self.page.clicks += 1
+        self.page.on_click(self.page.clicks)
+
+
+class _SubmitPage:
+    """Submit button page. ``on_click(n)`` decides what the n-th click does."""
+    def __init__(self, on_click):
+        self.clicks, self.on_click, self.url, self.success = 0, on_click, "https://x/apply", False
+
+    def locator(self, sel):
+        page = self
+
+        class _L:
+            first = None
+
+            def count(self):
+                return 1
+
+            def is_visible(self):
+                return True
+
+            def click(self, timeout=0):
+                _Btn(page).click()
+        loc = _L()
+        loc.first = loc
+        return loc
+
+    def get_by_text(self, txt, exact=False):
+        page = self
+
+        class _T:
+            @property
+            def first(self):
+                return self
+
+            def is_visible(self):
+                return page.success and txt == "Thank you"
+        return _T()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, *a):
+        return []
+
+
+def _submit(page, fired):
+    from src.jobapply.tools.ats_apply_tool import submit_and_confirm
+    return submit_and_confirm(page, {"platform": "x", "token": "t", "job_id": "1"}, {}, dry_run=False, label="X",
+                              submit_selectors=["button"], success_texts=("Thank you",),
+                              fired=fired)
+
+
+def test_ignored_submit_click_is_retried():
+    sent = []
+
+    def on_click(n):
+        if n == 2:                       # the first click was swallowed
+            sent.append(n)
+            page.success = True
+    page = _SubmitPage(on_click)
+    entry = _submit(page, lambda: bool(sent))
+    assert entry["status"] == "submitted" and page.clicks == 2
+
+
+def test_submit_that_never_fires_is_a_retryable_failure():
+    page = _SubmitPage(lambda n: None)
+    entry = _submit(page, lambda: False)
+    assert entry["status"] == "failed" and "never sent" in entry["reason"]
+    assert page.clicks == 3              # 1 + 2 re-clicks, then give up
+
+
+def test_submit_that_fired_is_never_clicked_again():
+    page = _SubmitPage(lambda n: None)   # sent, but no confirmation page
+    entry = _submit(page, lambda: page.clicks >= 1)
+    assert page.clicks == 1
+    assert entry["status"] == "unconfirmed"   # may have been sent → blocks a resend
 
 
 # ── Workable ─────────────────────────────────────────────────────────────────
@@ -356,7 +544,7 @@ def test_smartrecruiters_unknown_company_raises():
 # ── Greenhouse adapter shares the greenhouse_apply ledger ────────────────────
 
 def test_greenhouse_adapter_reads_and_writes_both_ledgers(tmp_path, monkeypatch):
-    from src.automation.tools import greenhouse_apply_tool as gh
+    from src.jobapply.tools import greenhouse_apply_tool as gh
     gh_ledger = tmp_path / "gh.json"
     monkeypatch.setenv("GREENHOUSE_LEDGER", str(gh_ledger))
     job = {"platform": "greenhouse", "token": "figma", "job_id": "1", "title": "Eng", "company": "Figma"}
@@ -366,7 +554,13 @@ def test_greenhouse_adapter_reads_and_writes_both_ledgers(tmp_path, monkeypatch)
     job2 = {**job, "job_id": "2"}
     adapter.record(str(tmp_path / "ats.json"), job2)
     assert "greenhouse:figma/2" in ats.load_ledger(str(tmp_path / "ats.json"))
-    assert "figma/2" in ats.load_ledger(str(gh_ledger))
+    assert ats.load_ledger(str(gh_ledger))["figma/2"]["status"] == "applied"
+    # An unconfirmed submit is "pending" in both, and read back as pending.
+    job3 = {**job, "job_id": "3"}
+    adapter.record(str(tmp_path / "ats.json"), job3, status="pending")
+    assert ats.load_ledger(str(gh_ledger))["figma/3"]["status"] == "pending"
+    assert adapter.ledger_status(job3, {}) == "pending"
+    assert adapter.ledger_status(job2, {}) == "applied"
 
 
 # ── shared runner (fake adapters, no browser) ────────────────────────────────
@@ -420,7 +614,7 @@ def test_runner_routes_boards_filters_and_lists_manual(runner):
     lever = _FakeAdapter("lever", [("1", "Backend Engineer", "Taipei"), ("2", "Designer", "Taipei")])
     sr = _FakeAdapter("smartrecruiters", [("9", "Backend Engineer", "Berlin")], can_apply=False)
     out = runner({"lever": lever, "smartrecruiters": sr},
-                 boards="lever:acme, smartrecruiters:Beta, https://example.com/x",
+                 boards="lever:acme, smartrecruiters:Beta, not a board",
                  keywords="backend")
     assert lever.applied == ["1"]                                  # Designer filtered by keyword
     assert [m["job_id"] for m in out["manual"]] == ["9"] and out["manual_count"] == 1
@@ -499,11 +693,11 @@ def test_tool_wrapper_never_raises(mocker):
 # ── flow wiring ──────────────────────────────────────────────────────────────
 
 def test_flow_passes_profile_and_llm_callbacks(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
-    run = mocker.patch("src.automation.flows.ats_apply_flow.run_ats_apply",
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
+    run = mocker.patch("src.jobapply.flows.ats_apply_flow.run_ats_apply",
                        return_value={"applied": [], "jobs_found": 0})
-    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
-    mocker.patch("src.automation.flows.greenhouse_apply_flow.append_log")
+    mocker.patch("src.jobapply.flows.ats_apply_flow.append_log")
+    mocker.patch("src.jobapply.flows.greenhouse_apply_flow.append_log")
     mocker.patch("src.automation.harness.provider.resolve", return_value=(object(), "p", "m"))
     flow = ATSApplyFlow()
     out = flow.kickoff(inputs={"boards": "lever:acme", "first_name": "Ada", "last_name": "L",
@@ -516,10 +710,10 @@ def test_flow_passes_profile_and_llm_callbacks(mocker):
 
 
 def test_flow_passes_the_job_type_and_remote_scope_filters(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
-    run = mocker.patch("src.automation.flows.ats_apply_flow.run_ats_apply",
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
+    run = mocker.patch("src.jobapply.flows.ats_apply_flow.run_ats_apply",
                        return_value={"applied": [], "jobs_found": 0})
-    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
+    mocker.patch("src.jobapply.flows.ats_apply_flow.append_log")
     ATSApplyFlow().kickoff(inputs={"sources": "himalayas", "first_name": "Ada", "last_name": "L",
                                    "email": "a@b.c", "employment_types": "contract, part_time",
                                    "remote_scope": "worldwide, asia", "include_unknown_type": False})
@@ -544,8 +738,8 @@ def test_filter_fields_declare_their_types_and_defaults():
 
 
 def test_flow_requires_boards_and_contact(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
-    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
+    mocker.patch("src.jobapply.flows.ats_apply_flow.append_log")
     with pytest.raises(Exception, match="boards"):
         ATSApplyFlow().kickoff(inputs={"first_name": "a", "last_name": "b", "email": "c"})
 
@@ -559,7 +753,7 @@ def test_ats_apply_registered_with_shared_fields():
     assert names == [n for f in gh.fields for n in (after_boards if f.name == "boards" else (f.name,))]
     assert not next(f for f in spec.fields if f.name == "boards").required   # boards or sources
     assert "lever:palantir" in next(f for f in spec.fields if f.name == "boards").placeholder
-    assert spec.canary and spec.canary.source == "src.automation.tools.ats_lever"
+    assert spec.canary and spec.canary.source == "src.jobapply.tools.ats_lever"
 
 
 def test_smartrecruiters_paginates_by_offset():
@@ -579,7 +773,7 @@ def test_smartrecruiters_paginates_by_offset():
 
 # ── review fixes (PR #109) ───────────────────────────────────────────────────
 
-from src.automation.tools.ats_common import profile_url_field, url_path_has  # noqa: E402
+from src.jobapply.tools.ats_common import profile_url_field, url_path_has  # noqa: E402
 
 
 @pytest.mark.parametrize("label,site", [
@@ -619,7 +813,7 @@ def test_notice_period_parsing_edge_cases():
 
 @pytest.mark.parametrize("url", ["https://evilgreenhouse.io/figma", "https://notgreenhouse.io/figma/jobs/1"])
 def test_lookalike_greenhouse_hosts_are_rejected(url):
-    from src.automation.tools.greenhouse_apply_tool import parse_board_ref as gh_parse
+    from src.jobapply.tools.greenhouse_apply_tool import parse_board_ref as gh_parse
     assert parse_board_ref(url) is None and gh_parse(url) is None
 
 
@@ -649,6 +843,20 @@ def test_unconfirmed_submission_is_pending_counts_toward_cap_and_is_never_resent
     assert "never confirmed" in again["skipped"][0]["reason"]
 
 
+@pytest.mark.parametrize("status,sent", [("needs_verification", True), ("account_unverified", False)])
+def test_only_an_application_that_may_be_sent_is_pending(runner, tmp_path, status, sent):
+    """Workday, live 2026-12-23: nine jobs stopped at "verify your account" were
+    recorded as maybe-sent, so they were never tried again after verifying."""
+    wday = _FakeAdapter("workday", [("Eng_R1", "Backend", "X")], apply_status=status)
+    run = dict(boards="workday:acme.wd1/External", dry_run=False, max_applications=1)
+    out = runner({"workday": wday}, **run)
+    assert out["submitted_count"] == 0 and out["unconfirmed_count"] == int(sent)
+    assert len(ats.load_ledger(str(tmp_path / "ledger.json"))) == int(sent)
+    assert out["skipped"][0]["status"] == status                   # reported either way
+    runner({"workday": wday}, **run)
+    assert wday.applied == ["Eng_R1"] * (1 if sent else 2)         # retried only when nothing was sent
+
+
 def test_dry_run_unconfirmed_is_not_ledgered(runner, tmp_path):
     lever = _FakeAdapter("lever", [("1", "Backend", "X")], apply_status="unconfirmed")
     runner({"lever": lever}, boards="lever:acme", dry_run=True)
@@ -665,7 +873,7 @@ def test_manual_jobs_are_still_listed_after_the_cap(runner):
 
 
 def test_greenhouse_pending_blocks_both_job_types(tmp_path, monkeypatch):
-    from src.automation.tools import greenhouse_apply_tool as gh
+    from src.jobapply.tools import greenhouse_apply_tool as gh
     monkeypatch.setenv("GREENHOUSE_LEDGER", str(tmp_path / "gh.json"))
     job = {"platform": "greenhouse", "token": "figma", "job_id": "7", "title": "Eng", "company": "Figma"}
     GreenhouseAdapter().record(str(tmp_path / "ats.json"), job, status="pending")
@@ -749,3 +957,71 @@ def test_runner_resume_folder_uploads_the_variant_matching_each_title(runner, tm
                     "Backend Engineer": "swe_template.pdf"}
     assert [e.get("resume") for e in out["applied"]] == \
         ["ai_eng_template.pdf", "infra_eng_template.pdf", "swe_template.pdf"]
+
+
+# --- remote_scope also filters the employer board's own location (live 2026-12-22) ---
+
+def test_outside_scope_drops_jobs_pinned_to_other_countries():
+    from src.jobapply.tools.ats_apply_tool import _outside_scope
+    scope = ("Taiwan", "Asia", "APAC")
+    for loc in ("Remote (United States)", "Canada Remote", "US | Remote | United States (Remote)",
+                "Remote - India", "Remote, USA"):
+        assert _outside_scope(loc, scope), loc
+    for loc in ("Remote", "", "Remote - Worldwide", "Anywhere", "Taipei, Taiwan", "Remote (APAC)"):
+        assert not _outside_scope(loc, scope), loc
+
+
+def test_discover_applies_remote_scope_only_to_sourced_refs(monkeypatch):
+    from src.jobapply.tools import ats_apply_tool as t
+    from src.jobapply.tools.ats_router import BoardRef
+    jobs = [{"platform": "greenhouse", "token": "acme", "job_id": "1", "title": "Software Engineer",
+             "location": "Remote (United States)"},
+            {"platform": "greenhouse", "token": "acme", "job_id": "2", "title": "Software Engineer",
+             "location": "Remote - Worldwide"}]
+    monkeypatch.setattr(t, "discover_with_hint", lambda *a, **k: list(jobs))
+    ref = BoardRef("greenhouse", "acme")
+    stats: dict = {}
+    picked, _ = t._discover(None, [ref], {"greenhouse": object()}, ["software engineer"], [],
+                            lambda *_: None, [], {ref}, ("Taiwan", "APAC"), stats)
+    assert [j["job_id"] for j in picked] == ["2"] and stats == {"filtered_by_scope": 1}
+    # A board the user pasted is their pick: no scope filter.
+    picked, _ = t._discover(None, [ref], {"greenhouse": object()}, ["software engineer"], [],
+                            lambda *_: None, [], set(), ("Taiwan", "APAC"), {})
+    assert [j["job_id"] for j in picked] == ["1", "2"]
+
+
+# ── links whose id / spelling differs from the board's listing ───────────────
+
+def test_lever_site_name_is_retried_as_written():
+    """Lever site names are case-sensitive (jobs.lever.co/Gogolook, live 2026-12-24)."""
+    ref = parse_board_ref("https://jobs.lever.co/Gogolook/50e5a14b-8196-4223-9e3e-5ccf1157b002/apply")
+    assert (ref.company, ref.site) == ("gogolook", "Gogolook")
+    assert ref == BoardRef("lever", "gogolook", ref.job_id)  # the spelling is no part of its identity
+    posting = {"id": ref.job_id, "text": "Senior Backend Engineer", "categories": {}}
+    client = _Client({"postings/Gogolook": [posting]})
+    jobs = LeverAdapter().discover(client, ref)
+    assert [j["token"] for j in jobs] == ["gogolook"]        # ledger keys stay lower-case
+    assert len(client.calls) == 2
+
+
+def test_workable_link_with_another_shortcode_finds_the_listed_job():
+    listed = {"shortcode": "382B6C687E", "title": "Machine Learning Engineer", "state": "published"}
+    client = _Client({"api/v3/accounts/araic/jobs": {"results": [listed]},
+                      "api/v2/accounts/araic/jobs/3E95540EBD": listed})
+    ref = BoardRef("workable", "araic", "3E95540EBD")
+    warnings = []
+    picked, _ = ats._discover(client, [ref], {"workable": WorkableAdapter()}, ["nothing"], [],
+                            lambda _m: None, warnings)
+    assert [(j["job_id"], j["linked_job_id"]) for j in picked] == [("382B6C687E", "3E95540EBD")]
+    assert warnings == []
+    # A lead resolved to this ref counts as found under the listed id.
+    assert ats._unresolve({ref: {"title": "x"}}, picked, [], {"resolved": [], "resolved_count": 1}) == []
+
+
+def test_unknown_job_is_still_reported_not_found():
+    client = _Client({"api/v3/accounts/araic/jobs": {"results": [
+        {"shortcode": "382B6C687E", "title": "ML", "state": "published"}]}})
+    warnings = []
+    picked, _ = ats._discover(client, [BoardRef("workable", "araic", "AAAAAAAAAA")],
+                            {"workable": WorkableAdapter()}, [], [], lambda _m: None, warnings)
+    assert picked == [] and "not found" in warnings[0]

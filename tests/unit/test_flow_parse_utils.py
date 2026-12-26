@@ -6,11 +6,11 @@ must keep for every caller (incl. each flow's own truthy vocabulary).
 """
 import pytest
 
-from src.automation.flows import greenhouse_apply_flow as gh
-from src.automation.flows import linkedin_apply_flow as li
-from src.automation.flows import tasker_apply_flow as tasker
-from src.automation.flows import tw104_apply_flow as tw104
 from src.automation.flows.utils import parse_json_obj, parse_verdict
+from src.jobapply.flows import greenhouse_apply_flow as gh
+from src.jobapply.flows import linkedin_apply_flow as li
+from src.jobapply.flows import tasker_apply_flow as tasker
+from src.jobapply.flows import tw104_apply_flow as tw104
 
 # ── parse_json_obj ────────────────────────────────────────────────────────────
 

@@ -278,7 +278,7 @@ uv run pytest tests/unit tests/integration --cov=src --cov-report=term-missing
 The runtime image is **lightweight (~450 MB)**: the 利潤健檢 PDF is rendered with **WeasyPrint** (pure Python), not a bundled Chromium. Secrets are **never baked in** — `.env` is `.gitignore`d and `.dockerignore`d; keys are injected only at runtime.
 
 ```bash
-cp .env.example .env                                   # fill in ≥ 1 LLM API key
+cp .env.example .env                                   # fill in ≥ 1 LLM API key AND APP_SECRET (else 503)
 docker build --target runtime --tag agent-auto-system:local .
 docker run -d --name agent-auto -p 7000:8000 --env-file .env \
   -v agent_data:/app/data -v agent_uploads:/app/uploads -v agent_reports:/app/reports \
@@ -294,7 +294,7 @@ Or with compose (wires volumes + optional Prometheus sidecar): `docker compose u
 |---|---|---|
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | ≥ 1 | LLM provider key(s) — can also be stored (encrypted) via Admin |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | no | First admin seeded on startup (`admin`/`admin`) |
-| `APP_SECRET` | prod | Signs session cookies — set a long random value |
+| `APP_SECRET` | beyond localhost | Signs session cookies and encrypts stored keys — a long random value. Unset, only requests from the same machine are answered (Docker counts as remote); others get a 503. Changing it logs everyone out and stored keys must be re-entered |
 | `DATABASE_URL` | no | Defaults to `sqlite:///./data/auto.db`; set a Postgres URL for prod |
 | `EVAL_JUDGE_PROVIDER` / `EVAL_JUDGE_MODEL` | no | Override the LLM-as-judge (else Admin setting → default Gemini) |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | no | Enable per-run Langfuse traces |

@@ -116,7 +116,7 @@
 
 | 網站 | 地區 | 篩選 | 讀取方式 | 適合度 | 備註 |
 |---|---|---|---|---|---|
-| [LinkedIn Jobs](https://www.linkedin.com/jobs) | 全球 | `f_JT`（F/P/C/T/I…）、`f_WT=2` 遠端 | 🔴 需登入（session） | **A ✅ 已實作** | `linkedin_apply` 已經用 `f_WT`；再加上 `f_JT` |
+| [LinkedIn Jobs](https://www.linkedin.com/jobs) | 全球 | `f_JT`（F/P/C/T/I…）、`f_WT=2` 遠端 | 🔴 需登入（session） | **A ✅ 已實作** | `job_types` 已完成：搜尋頁會丟掉 `f_JT`／`f_WT`，改成逐一檢查職缺（§6.3） |
 | [Indeed](https://www.indeed.com) | 60 多個國家 | `jt=parttime/contract`、遠端 | 🔴 機器人防護（Cloudflare） | C | Indeed Apply 需要登入。只能謹慎地用來找職缺 |
 | [Glassdoor](https://www.glassdoor.com) | 全球 | 職務類型、遠端 | 🔴 需登入 | C | |
 | [Wellfound (AngelList)](https://wellfound.com) | 全球新創 | 職務類型、遠端、「contract」 | 🔴 需登入 | B | 很多新創連到 Ashby／Lever 求職頁 → 交給 `ats_apply` |
@@ -219,7 +219,8 @@ remote_scope:     "worldwide, apac, asia"    # 可選；空白 = 不檢查
   | Recruitee／Teamtailor／Personio | 職缺上的僱用類型欄位 |
   | Greenhouse | 沒有標準欄位。改從職稱／`metadata`／內文關鍵字判斷（「Contract」、「Part-time」、「Freelance」） |
   | Remotive／Jobicy／Himalayas／Arbeitnow | `job_type`／`jobType`／`employmentType`／`job_types` |
-  | LinkedIn／Seek／104 | 透過搜尋 URL 在伺服器端篩選（§6.3） |
+  | LinkedIn | 職缺 API 的 `employmentStatus`／`formattedEmploymentStatus`，逐一檢查（§6.3） |
+  | Seek／104 | 透過搜尋 URL 在伺服器端篩選（§6.3） |
 
   > 上面的欄位名稱還沒逐一實際查證，實作時要對照各平台的真實回應再確認。
 
@@ -250,11 +251,65 @@ remote_scope:     "worldwide, apac, asia"    # 可選；空白 = 不檢查
 
 | 工具 | 現況 | 要加的 |
 |---|---|---|
-| `linkedin_apply_tool._search_url` | `f_AL=true`、`f_WT=2`（遠端） | 依 `employment_types` 加 `f_JT`（F、P、C、T、I） |
+| `linkedin_apply_tool._search_url` | `f_AL=true`、`f_WT=2`（遠端） | **已完成，但不是靠 URL**，見下方 LinkedIn 說明 |
 | `seek_apply_tool`／`ats_sources.seek_search` | 關鍵字 + 地點 | Seek 的工作類型篩選（full time／part time／contract／casual） |
 | `tw104_apply_tool._search_url` | `ro=2`（兼職）、`remoteWork=1` | 已經完成。只要把 `employment_types: part_time` 對應過去 |
 
 這些都只是小幅修改 URL 參數，真正的應徵程式不用動。
+
+**LinkedIn：URL 篩選不會生效（2026 年 12 月實測）。** 新版 `/jobs/search-results/` 載入後會改寫
+URL，只留下 `keywords`、`geoId`、`start`；`f_JT` 和 `f_WT` 都被丟掉，用
+`job_types="part-time, contract"` 搜尋，結果全是全職。所以 `linkedin_apply` 仍會送出 `f_JT`
+（無害，部分 A/B 分組可能有效），但自己執行 `job_types`：在相關性篩選之前，透過登入的 API
+（`/voyager/api/jobs/jobPostings/{id}?decorationId=…WebFullJobPosting-65`，經由這次執行的瀏覽器
+context，自動帶上 session cookie 和 JSESSIONID csrf-token）讀取每個職缺，`employmentStatus`
+不符合就略過，原因寫成 `job type Full-time not in contract, part-time`。查詢失敗時保留職缺並加
+一則警告（fail-open）。實際載入的 URL 掉了 `f_JT` 時會記錄一次；掉了 `f_WT` 時會警告（遠端篩選
+此時沒有生效）。
+
+**LinkedIn 沒有全球搜尋。** 沒有 `geoId`（或用舊的「Worldwide」geoId `92000000`，新版會忽略）
+時，LinkedIn 會沿用帳號上次搜尋的地區（「Worldwide」搜尋回傳的是馬來西亞職缺）。因此地區留空，或
+填 `worldwide`／`anywhere`／`global`／`remote`／`92000000`，都不會帶 geoId：dry-run 會警告，正式
+執行會拒絕，與無法解析的地區相同。請填國家或城市（`United Kingdom`、`Singapore`…）或數字
+geoId；要搜多個市場就各跑一次。
+
+**外部應徵轉交（`include_external`，需手動開啟）。** 多數兼職／約聘職缺要到公司自己的網站應徵，
+不是 Easy Apply。開啟 `include_external: true` 後搜尋不帶 `f_AL=true`；Easy Apply 職缺照舊走
+Easy Apply 流程，外部職缺則從同一份職缺 JSON 讀出 `companyApplyUrl`（已關閉的略過），用
+`ats_router.detect_ats` 判斷平台，放進 `external[]`（`job_id, title, company, location,
+employment_type, linkedin_url, apply_url, ats, ats_supported`）。`linkedin_apply` 絕不會開啟或
+送出這些外部網站。`ats_boards` 是以逗號串接、`ats_apply` 支援的職缺網址（排除 Workday／Personio／
+BambooHR，`ats_apply` 只把它們列為手動應徵），可直接貼到 `ats_apply` 的 `boards`，或在 pipeline
+中串接：`"boards": "{{steps.0.result.ats_boards}}"`。
+
+**找出公司連結背後的 ATS。** 掃描結束、LinkedIn 瀏覽器關閉後，`tools/apply_target.py` 會檢查每筆
+`external[]`：先看連結本身，再讀公司頁面（跟隨轉址，找出唯一的 ATS 職缺），最後用公司名稱找 ATS board，
+職稱與國家都相符才採用。過程不會請求 LinkedIn。每筆會加上 `status`、`via`、`ref`、`reason`：
+
+| `status` | 意義 | 彙整於 |
+|---|---|---|
+| `auto` | 可交給 `ats_apply` | `ats_boards` |
+| `needs_account` | Workday，需要該公司的帳號 | `needs_account_boards` |
+| `manual` | 找不到唯一的支援職缺，或需手動完成（Personio、BambooHR） | — |
+
+同職稱有多個職缺且地點無法區分時，維持 `manual`。`ATS_RESOLVER_ENABLED=0` 可關閉公司名稱查詢。
+
+**只收集外部應徵職缺（`external_only`）。** `external_only: true`（隱含 `include_external`）只列出
+外部應徵職缺：Easy Apply 職缺（或讀不到職缺 JSON 的）在相關性判斷前就略過、絕不開啟，所以
+LinkedIn 每日 Easy Apply 上限不會中斷掃描；`max_applications` 改為計算 ats_apply 支援的
+`external[]` 筆數。完整的「LinkedIn → 公司網站應徵」可以做成一個 `pipeline` job：每個市場一個
+`linkedin_apply` 步驟，最後接一個 `ats_apply`，其 `boards` 設為
+`"{{steps.0.result.ats_boards}},{{steps.1.result.ats_boards}}"`。先用 `ats_apply` 的
+`dry_run: true` 檢查 `applied[]`／`skipped[]`；確認後，另開一個獨立的 `ats_apply` job，`boards`
+填 dry run 結果的 `ats_boards`、設 `dry_run: false` 送出——不要把整個 pipeline 以正式模式重跑，那會
+重新搜尋 LinkedIn，可能挑到不同的職缺。只有指向單一職缺的網址才算支援（`ats_supported`）：指向整個
+公司職缺板的連結會讓 `ats_apply` 自行挑選任一職缺，因此和不支援的平台一樣留在 `external[]` 供手動應徵。
+若某個步驟出錯（例如某個市場的掃描失敗），pipeline 會在之後的應徵／送出步驟前停止，不會用不完整的結果繼續。
+
+在 app 裡，結果含 `ats_boards` 的 `linkedin_apply` run，在 Result 分頁會出現 **🧭 Apply with ATS
+Apply** 按鈕：點下去會開啟 ATS Apply 表單，`boards` 填好這些職缺網址，個人資料沿用你自己最近一次的
+`ats_apply` job（清掉它的搜尋範圍：sources、keywords、location…），並預設勾選 dry-run；取消勾選
+才會真的送出。
 
 ### 6.4 提案流程：`freelancer_bids` → 多個接案平台
 
@@ -344,4 +399,4 @@ remote_scope:     "worldwide, apac, asia"    # 可選；空白 = 不檢查
 - Arbeitnow 求職板 API：<https://www.arbeitnow.com/blog/job-board-api>
 - Upwork 開發者文件（GraphQL）：<https://www.upwork.com/developer/documentation/graphql>
 - repo 內現有文件：[ats_apply.md](ats_apply.md)、[freelancer_bids.md](freelancer_bids.md)、
-  [seek_apply.md](seek_apply.md)、`src/automation/tools/ats_sources.py`（2026 年 11 月實測）
+  [seek_apply.md](seek_apply.md)、`src/jobapply/tools/ats_sources.py`（2026 年 11 月實測）

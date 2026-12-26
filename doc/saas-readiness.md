@@ -248,9 +248,9 @@ users will hit these:
       (cloud metadata) and RFC-1918 internal hosts. Add an allowlist/blocklist + response
       size cap. Critical once *customers* control the URL.
 - [ ] **No insecure defaults in production**: `admin`/`admin` seed and
-      `APP_SECRET=dev-insecure-change-me` are shipped in `.env.example` and are the fallback
-      defaults (`main.py:22,36`). Fail-fast (refuse to boot) when these are unset/default in
-      a prod env.
+      `APP_SECRET=dev-insecure-change-me` are the fallback defaults. **`APP_SECRET`: done** —
+      with the default, every non-local request is refused (`src/app_secret.py`). The
+      `admin`/`admin` seed is still open.
 - [ ] Rate-limit auth endpoints (brute-force) and run creation (already noted in §4).
 - [ ] Per-tenant secrets isolation — one tenant must never be able to read another's LLM
       keys or integration sessions (falls out of the §1 org model if done right).

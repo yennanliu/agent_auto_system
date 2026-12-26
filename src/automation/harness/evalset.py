@@ -474,7 +474,7 @@ def _no_bids(*_a, **_k):
 
 
 def _freelancer_run(case: Case, provider: str, model: str) -> object:
-    from src.automation.tools import freelancer_tool as ft
+    from src.jobapply.tools import freelancer_tool as ft
     projects = [ft.normalize(p) for p in case.fixtures["projects"]]
     # Evals judge drafting only: bidding is forced off whatever the case says,
     # and the bid endpoints are stubbed to fail loudly as a second guard.
@@ -484,6 +484,16 @@ def _freelancer_run(case: Case, provider: str, model: str) -> object:
             mock.patch.object(ft, "record_drafted", lambda path, project, status="drafted": None), \
             mock.patch.object(ft, "whoami", _no_bids), mock.patch.object(ft, "place_bid", _no_bids):
         return _kickoff(case.job_type, payload, provider, model)
+
+
+# proposal_drafts — the pasted posts live in the payload and nothing is fetched,
+# so the case needs no fixtures: the real flow + crews run on the payload alone.
+def _proposal_fixture_problems(case: Case) -> list[str]:
+    return [] if not case.fixtures else ["proposal_drafts takes no fixtures (the posts are in the payload)"]
+
+
+def _proposal_run(case: Case, provider: str, model: str) -> object:
+    return _kickoff(case.job_type, case.payload, provider, model)
 
 
 # custom:<slug> — the definition normally lives in the DB; a case carries it in
@@ -516,6 +526,7 @@ _ADAPTERS: dict[str, Adapter] = {
     "profit_health_check": Adapter(_profit_fixture_problems, _profit_run, _profit_consistency),
     "email_collect": Adapter(_email_fixture_problems, _email_run),
     "freelancer_bids": Adapter(_freelancer_fixture_problems, _freelancer_run),
+    "proposal_drafts": Adapter(_proposal_fixture_problems, _proposal_run),
 }
 _CUSTOM_ADAPTER = Adapter(_custom_fixture_problems, _custom_run)
 

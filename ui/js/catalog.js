@@ -142,8 +142,11 @@ export const AUTO_CATALOG = {
     inputs: [
       { name: 'keywords',         type: 'str',         desc: 'Job search keyword(s); separate several search terms with , or 、 (searched one after another)' },
       { name: 'expand_keywords',  type: 'bool',        desc: 'Let the LLM add up to 3 closely related search terms (e.g. Forward Deployed Engineer → FDE, AI Engineer)' },
-      { name: 'location',         type: 'str',         desc: 'Location text — Taipei / United Kingdom (default Taiwan)' },
+      { name: 'location',         type: 'str',         desc: 'Country or city — Taipei / United Kingdom (default Taiwan). Blank / worldwide: LinkedIn reuses your last location, so a live run refuses' },
       { name: 'remote',           type: 'bool',        desc: 'Only search remote jobs (LinkedIn f_WT=2)' },
+      { name: 'job_types',        type: 'str',         desc: 'e.g. part-time, contract — each job\'s employment type is read from its posting and others are skipped (blank = any)' },
+      { name: 'include_external', type: 'bool',        desc: 'Also list jobs that apply on the employer\'s site in external[] (never opened or submitted here); ats_boards joins the ones ats_apply supports' },
+      { name: 'external_only',    type: 'bool',        desc: 'List ONLY external-apply jobs: Easy Apply jobs are never opened (so the daily Easy Apply limit can\'t stop the scan) and max_applications counts ATS-supported external jobs. Chain ats_apply in a Pipeline with boards = {{steps.0.result.ats_boards}} to apply to them' },
       { name: 'phone',            type: 'str',         desc: 'Phone number for the Easy Apply contact question (optional)' },
       { name: 'nationality',      type: 'str',         desc: 'Default answer to nationality/citizenship questions (default Taiwanese)' },
       { name: 'years_experience', type: 'int',         desc: 'Default answer to "years of experience" screening questions' },

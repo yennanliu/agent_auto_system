@@ -5,8 +5,8 @@ import os
 
 import pytest
 
-from src.automation.tools import greenhouse_apply_tool as gh
-from src.automation.tools import resume_tailor as rt
+from src.jobapply.tools import greenhouse_apply_tool as gh
+from src.jobapply.tools import resume_tailor as rt
 
 RESUME = """Ada Lovelace
 ada@example.com
@@ -612,13 +612,45 @@ def test_accept_rejects_skills_borrowed_from_the_jd(extra, borrowed):
 def test_accept_allows_jd_terms_the_original_states_and_new_headings():
     ok = TAILORED.replace("SKILLS", "PROFESSIONAL SKILLS FOR MLOPS ROLES")  # heading line
     assert rt.accept(ok, RESUME, _IDENTITY, _JD)[1] == ""           # Kubernetes / Go: in original
-    assert rt.accept(TAILORED + "\n- MLOps", RESUME, _IDENTITY)[1] == ""  # no JD → not checked
+    # without a JD nothing can be borrowed from it, but an added skill is still one
+    assert "no résumé version states: MLOps" in rt.accept(TAILORED + "\n- MLOps", RESUME, _IDENTITY)[1]
 
 
-def test_accept_ignores_plain_and_all_caps_words():
-    jd = _JD + " US-based team, IT and AI exposure, Rust nice to have."
-    extra = "\n- Worked with US and IT teams on AI and Rust tooling"
+def test_accept_ignores_generic_caps_and_sentence_starts():
+    jd = _JD + " US-based team working with IT and HR. Rust nice to have."
+    extra = "\n- Worked with US and IT teams on Rust-free tooling"
+    # US / IT / HR name no skill; "Rust" opens a JD sentence, so it is not
+    # taken as a product name there (only mid-sentence mentions are).
     assert rt.accept(TAILORED + extra, RESUME, _IDENTITY, jd)[1] == ""
+
+
+@pytest.mark.parametrize("jd, extra, borrowed", [
+    ("Experience with Redis, Elasticsearch and Go.", "- Cached hot paths in Redis",
+     "Redis"),
+    ("You know Elasticsearch well.", "- Indexed logs in Elasticsearch", "Elasticsearch"),
+    ("Pipelines on GCP with ELT tooling.", "- Ran ELT jobs on GCP", "ELT"),
+    ("We write services in Go and Rust.", "- Wrote Go services and Rust tooling", "Rust"),
+    ("Build Prompt Injection Defenses for agents.", "- Built Prompt Injection Defenses",
+     "Injection"),
+])
+def test_accept_rejects_proper_nouns_and_acronyms_borrowed_from_the_jd(jd, extra, borrowed):
+    """Seen in accepted rewrites before this check: Elasticsearch, Git, Redis,
+    Rust, ELT and an invented 'Prompt Injection Defenses' passed because only
+    mixed-case terms (PyTorch) were checked."""
+    original = RESUME.replace("Go,", "Golang,").replace("Go services", "Golang services")
+    text, why = rt.accept(TAILORED.replace("Go", "Golang") + "\n" + extra, original,
+                          _IDENTITY, jd)
+    assert text == "" and borrowed in why
+
+
+@pytest.mark.parametrize("original_says, rewrite_says, jd", [
+    ("ML pipelines", "Machine Learning pipelines", "Strong Machine Learning skills."),
+    ("Application Load Balancer setup", "ALB setup", "Run the ALB and the CDN."),
+])
+def test_accept_allows_an_acronym_or_its_expansion(original_says, rewrite_says, jd):
+    original = RESUME.replace("SQL reporting and dashboards", original_says)
+    rewrite = TAILORED.replace("SQL reporting", rewrite_says)
+    assert rt.accept(rewrite, original, _IDENTITY, jd)[1] == ""
 
 
 def test_dropped_numbers_lists_lost_metrics():
@@ -639,8 +671,452 @@ def test_save_copy_keeps_odd_ids_inside_the_folder(tmp_path, monkeypatch):
     assert os.path.dirname(path) == str(out) and path.endswith("x_etc-passwd.txt")
 
 
+def test_save_copy_never_overwrites_another_runs_copy(tmp_path, monkeypatch):
+    """Two runs tailoring the same job: each copy survives (CodeRabbit, #179)."""
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path))
+    job = {"company_name": "Acme", "id": 7}
+    first, second = rt.save_copy("sent by run A", job), rt.save_copy("draft of run B", job)
+    assert first.endswith("acme_7.txt") and second.endswith("acme_7_2.txt")
+    assert open(first).read() == "sent by run A" and open(second).read() == "draft of run B"
+
+
+def test_save_copy_is_safe_under_concurrent_writers(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path))
+    with ThreadPoolExecutor(8) as ex:
+        paths = list(ex.map(lambda i: rt.save_copy(f"copy {i}", {"company_name": "A",
+                                                                "id": 1}), range(16)))
+    assert len(set(paths)) == 16
+    assert sorted(open(p).read() for p in paths) == sorted(f"copy {i}" for i in range(16))
+
+
 def test_save_copy_never_raises(monkeypatch, tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     monkeypatch.setenv("TAILORED_RESUME_DIR", str(blocker / "sub"))
     assert rt.save_copy("CV", {}) == ""
+
+
+# ── plural / singular: the JD's wording of a term the résumé states ──────────
+
+@pytest.mark.parametrize("stated, jd_word", [("LLM", "LLMs"), ("API", "APIs"), ("VM", "VMs"),
+                                             ("gRPC", "gRPC")])
+def test_accept_folds_the_plural_of_a_stated_term(stated, jd_word):
+    original = RESUME.replace("PostgreSQL", f"PostgreSQL, {stated}")
+    rewrite = TAILORED.replace("PostgreSQL", f"PostgreSQL, {jd_word}")
+    jd = f"Build with {jd_word} and Go."
+    assert rt.accept(rewrite, original, _IDENTITY, jd)[1] == ""
+
+
+def test_plural_folding_never_legitimises_a_different_term():
+    original = RESUME.replace("PostgreSQL", "PostgreSQL, LLM")
+    rewrite = TAILORED.replace("PostgreSQL", "PostgreSQL, LLMs, MLOps")
+    text, why = rt.accept(rewrite, original, _IDENTITY, "LLMs and MLOps experience")
+    assert text == "" and "MLOps" in why and "LLMs" not in why
+
+
+# ── regressions from real runs (Dec 2026 logs, greenhouse/ats_apply) ────────
+# A backend résumé shaped like the one the guard checks in production: these
+# are the borrowed terms the model actually slipped in, every one rejected.
+
+BACKEND = """Jamie Chen
+jamie@example.com | Taipei, Taiwan
+
+EXPERIENCE
+Senior Backend Engineer, Shopline (2021-2025)
+- Built Python and Java microservices on AWS serving 3M users
+- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake
+- Node.js BFF for the checkout page
+
+Backend Engineer, Gogoro (2018-2021)
+- Scala/Spark ETL and Airflow scheduling, cut job time by 40%
+
+SKILLS
+Python, Java, Scala, Kafka, Spark, Airflow, AWS, Docker, Kubernetes, MySQL"""
+
+BACKEND_TAILORED = """Jamie Chen
+jamie@example.com | Taipei, Taiwan
+
+SKILLS
+Python, Java, AWS, Kafka, Kubernetes, Docker, MySQL, Spark, Airflow, Scala
+
+EXPERIENCE
+Senior Backend Engineer, Shopline (2021-2025)
+- Built Python and Java microservices on AWS serving 3M users
+- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake
+
+Backend Engineer, Gogoro (2018-2021)
+- Scala/Spark ETL and Airflow scheduling, cut job time by 40%"""
+
+_BACKEND_ID = {"first_name": "Jamie", "last_name": "Chen", "email": "jamie@example.com"}
+
+
+def test_real_shape_rewrite_is_accepted():
+    jd = "Senior Backend Engineer: Python, Java, AWS, Kafka, Kubernetes."
+    text, why = rt.accept(BACKEND_TAILORED, BACKEND, _BACKEND_ID, jd)
+    assert why == "" and text.startswith("Jamie Chen")
+
+
+@pytest.mark.parametrize("jd, bullet, borrowed", [
+    # 'Senior Software Engineer, Front-End' — "Node.js" is not JavaScript.
+    ("React and JavaScript front-end work", "- JavaScript front-end for checkout", ["JavaScript"]),
+    ("AWS AppConfig and CloudWatch", "- Monitored services with CloudWatch and AppConfig",
+     ["AppConfig", "CloudWatch"]),
+    ("RabbitMQ and NoSQL stores", "- Messaging over RabbitMQ into NoSQL stores",
+     ["NoSQL", "RabbitMQ"]),
+    ("ML in PyTorch or TensorFlow, C++", "- Served PyTorch and TensorFlow models from C++",
+     ["C++", "PyTorch", "TensorFlow"]),
+    ("Evals with AutoEvals / OpenEvals", "- Evaluated LLM output with AutoEvals and OpenEvals",
+     ["AutoEvals", "OpenEvals"]),
+])
+def test_real_borrowed_skills_are_rejected(jd, bullet, borrowed):
+    text, why = rt.accept(BACKEND_TAILORED + "\n" + bullet, BACKEND, _BACKEND_ID, jd)
+    assert text == ""
+    assert why.startswith("terms from the job description")
+    assert all(term in why for term in borrowed)
+
+
+def test_a_term_from_another_resume_variant_is_allowed():
+    """With a résumé library, the other variants are the candidate's facts too."""
+    bullet = "- Built RAG services on LLMs with PyTorch"
+    jd = "LLMs, PyTorch, RAG"
+    assert rt.accept(BACKEND_TAILORED + "\n" + bullet, BACKEND, _BACKEND_ID, jd)[0] == ""
+    other = "AI ENGINEER VERSION\n- PyTorch and LLM fine-tuning for RAG search"
+    assert rt.accept(BACKEND_TAILORED + "\n" + bullet, BACKEND, _BACKEND_ID, jd,
+                     facts=other)[1] == ""
+
+
+# ── names the model adds on its own (no source, not in the JD) ─────────────
+
+_SKILLS = "Python, Java, AWS, Kafka, Kubernetes, Docker, MySQL, Spark, Airflow, Scala"
+
+
+@pytest.mark.parametrize("skills, added", [
+    # Live 2026-12-23: shipped beside a real OpenSearch; the JD named neither.
+    (f"- Observability & Tools: Kafka, Prometheus, Grafana\n- {_SKILLS}", ["Grafana", "Prometheus"]),
+    (f"{_SKILLS}, PyTest", ["PyTest"]),
+    (f"{_SKILLS}, gREST", ["gREST"]),
+    (f"{_SKILLS} (Datadog)", ["Datadog"]),
+])
+def test_a_skill_no_source_states_is_rejected_even_when_the_jd_never_asks(skills, added):
+    text, why = rt.accept(BACKEND_TAILORED.replace(_SKILLS, skills), BACKEND, _BACKEND_ID, "Java role")
+    assert text == "" and why.startswith("tools or skills no résumé version states")
+    assert all(a in why for a in added)
+    # stated by another version of the résumé → the candidate's fact
+    assert rt.accept(BACKEND_TAILORED.replace(_SKILLS, skills), BACKEND, _BACKEND_ID, "Java role",
+                     facts=" ".join(added))[1] == ""
+
+
+def test_a_tech_term_added_to_a_bullet_is_rejected():
+    why = rt.accept(BACKEND_TAILORED + "\n- Traced requests with OpenTelemetry", BACKEND, _BACKEND_ID,
+                    "Java role")[1]
+    assert "OpenTelemetry" in why
+
+
+@pytest.mark.parametrize("skills", [
+    f"- Languages & Technologies: {_SKILLS}",       # the label is not a skill
+    f"- Scripting: {_SKILLS}",
+    f"{_SKILLS}, Data Pipelines",                   # a rephrased area, not a product
+])
+def test_labels_aliases_and_rephrased_areas_are_not_added_skills(skills):
+    assert rt.accept(BACKEND_TAILORED.replace(_SKILLS, skills), BACKEND, _BACKEND_ID, "Java role")[1] == ""
+
+
+def test_postgres_in_a_source_states_postgresql():
+    assert rt._unsourced_names("SKILLS\nPostgreSQL, Golang", "- infra (K8S, Postgres, Go)") == []
+    assert rt._unsourced_names("SKILLS\nKubernetes, Kafka", "- infra (K8S, Kafka)") == []
+    assert rt._unsourced_names("SKILLS\nML, Kafka", "Machine Learning on Kafka") == []
+
+
+def test_an_added_skill_is_retried_with_its_name():
+    bad = BACKEND_TAILORED.replace(_SKILLS, _SKILLS + ", Grafana")
+    ask = _Ask(bad, BACKEND_TAILORED)
+    assert "Grafana" not in rt.tailor_with_checks(ask, BACKEND, "Java and Kafka role", identity=_BACKEND_ID)
+    assert "Grafana" in ask.calls[1][1]
+
+
+# ── the corrective-retry note ───────────────────────────────────────────────
+
+def test_retry_feedback_names_what_the_check_found():
+    why = rt.accept(BACKEND_TAILORED + "\n- PyTorch models", BACKEND, _BACKEND_ID,
+                    "PyTorch")[1]
+    note = rt.retry_feedback(why)
+    assert "PyTorch" in note and "rejected" in note and "leave it out" in note
+
+
+# ── ATS keyword plan (deterministic, before the LLM call) ───────────────────
+
+_KNOWN = BACKEND + "\nOther version:\n- Terraform and CI/CD on GCP; gRPC APIs in Spring Boot"
+_PLAN_JD = ("Senior Backend Engineer. Design distributed systems in Java and Go, run Kafka "
+            "and Redis on AWS and Kubernetes, ship CI/CD with Terraform. Experience with "
+            "Spring Boot, gRPC and Elasticsearch. Bonus: Rust, GCP.")
+
+
+def test_keyword_plan_splits_the_jd_by_what_the_sources_state():
+    plan = rt.keyword_plan(_PLAN_JD, _KNOWN)
+    assert {"Java", "Kafka", "AWS", "Kubernetes", "CI/CD", "Terraform", "gRPC", "GCP",
+            "Spring Boot"} <= set(plan.supported)
+    assert {"Go", "Redis", "Elasticsearch", "Rust"} <= set(plan.unsupported)
+    assert not set(plan.supported) & set(plan.unsupported)
+
+
+def test_keyword_plan_drops_noise():
+    plan = rt.keyword_plan(_PLAN_JD, _KNOWN)
+    words = set(plan.supported) | set(plan.unsupported)
+    assert not words & {"Engineer", "Senior", "Design", "Experience", "Bonus"}
+    assert not words & {"CI", "CD", "Spring", "Boot"}   # inside CI/CD / Spring Boot
+
+
+def test_keyword_plan_keeps_the_jds_spelling_of_a_phrase():
+    plan = rt.keyword_plan("You know Spring Boot and Distributed Systems.",
+                           "SKILLS\nspring boot, distributed systems")
+    assert "Spring Boot" in plan.supported
+
+
+def test_keyword_plan_counts_a_list_that_opens_a_sentence():
+    assert "Redis" in rt.keyword_plan("Redis, Kafka and Go.", "Kafka").unsupported
+
+
+def test_keyword_plan_ignores_half_terms_and_shorthand():
+    # live: a résumé listed "SW, AI, Knowledge" and "Multi" as skills
+    known = "SKILLS\n- AI: Multi-Agent Systems, Knowledge Assistant, Kafka\n- Built an SW platform on Kafka"
+    plan = rt.keyword_plan("We need SW skills, Knowledge of Kafka and Multi tasking. The Knowledge base, SW.", known)
+    assert plan.supported == ("Kafka",) and not {"SW", "Knowledge", "Multi"} & set(plan.unsupported)
+
+
+def test_keyword_plan_empty_jd():
+    assert rt.keyword_plan("", BACKEND) == rt.KeywordPlan()
+
+
+# ── quality review: safe is not yet good ────────────────────────────────────
+
+_PLAN = rt.KeywordPlan(supported=("Python", "Java", "Kafka", "AWS", "Kubernetes"))
+
+
+def test_review_passes_a_focused_rewrite():
+    assert rt.review(BACKEND_TAILORED, BACKEND, _PLAN) == []
+
+
+def test_review_names_the_keywords_left_out():
+    plan = rt.KeywordPlan(supported=("Python", "Airflow", "Scala", "Spark", "MySQL"))
+    lean = "\n".join(ln for ln in BACKEND_TAILORED.splitlines()
+                     if not any(w in ln for w in ("Spark", "Airflow", "Scala", "MySQL")))
+    notes = rt.review(lean, BACKEND, plan)
+    assert len(notes) == 1 and "Airflow" in notes[0] and "Spark" in notes[0]
+
+
+def test_review_flags_lost_metrics_and_duplicates():
+    vague = BACKEND_TAILORED.replace("serving 3M users", "at scale").replace(
+        ", cut job time by 40%", "").replace("ingesting 1TB/day into", "into")
+    assert any("state a number" in n for n in rt.review(vague, BACKEND, _PLAN))
+    dup = BACKEND_TAILORED + "\n- Built Python and Java microservices on AWS serving 3M users."
+    assert any("merge bullets" in n for n in rt.review(dup, BACKEND, _PLAN))
+
+
+def test_metric_share_and_duplicates():
+    assert rt.metric_share("- 20 services\n- no number\nnot a bullet") == 0.5
+    assert rt.metric_share("no bullets") == 0.0
+    assert rt.duplicate_bullets("- Built X on AWS\n- Built X on AWS.\n- Other") == ["Built X on AWS."]
+
+
+def test_quality_prefers_coverage_metrics_and_no_duplicates():
+    good = rt.quality(BACKEND_TAILORED, BACKEND, _PLAN)
+    assert rt.quality(BACKEND_TAILORED.replace("Kafka", "streaming"), BACKEND, _PLAN) < good
+    assert rt.quality(BACKEND_TAILORED + "\n- Built Python and Java microservices on AWS "
+                      "serving 3M users", BACKEND, _PLAN) < good
+
+
+# ── tailor_with_checks: rewrite → fact check → review, one retry ────────────
+
+class _Ask:
+    """A fake LLM: answers in order, recording the plan and the retry note."""
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, plan, feedback):
+        self.calls.append((plan, feedback))
+        a = self.answers.pop(0)
+        if isinstance(a, BaseException):
+            raise a
+        return a
+
+
+_TJD = "Backend role: Python, Java, Kafka, AWS and Kubernetes. Not PyTorch."
+
+
+def _tailor(ask, logs=None):
+    return rt.tailor_with_checks(ask, BACKEND, _TJD, identity=_BACKEND_ID,
+                                 log=(logs.append if logs is not None else lambda _m: None),
+                                 title="Backend")
+
+
+def test_good_first_answer_costs_one_call_and_logs_the_metrics():
+    ask, logs = _Ask(BACKEND_TAILORED), []
+    assert _tailor(ask, logs) == BACKEND_TAILORED
+    assert len(ask.calls) == 1 and ask.calls[0][1] == ""
+    plan = ask.calls[0][0]
+    assert "Kafka" in plan.supported and "PyTorch" in plan.unsupported
+    assert any("ATS keywords" in m and "bullets with a number" in m for m in logs)
+
+
+def test_unsafe_answer_is_retried_with_the_reason():
+    ask = _Ask(BACKEND_TAILORED + "\n- Served PyTorch models", BACKEND_TAILORED)
+    assert _tailor(ask) == BACKEND_TAILORED
+    assert "PyTorch" in ask.calls[1][1] and "rejected" in ask.calls[1][1]
+
+
+def test_unsafe_twice_uploads_the_file():
+    bad = BACKEND_TAILORED + "\n- Served PyTorch models"
+    ask, logs = _Ask(bad, bad), []
+    assert _tailor(ask, logs) == ""
+    assert len(ask.calls) == 2 and any("uploading the file" in m for m in logs)
+
+
+_GENERIC = BACKEND_TAILORED.replace("Kafka", "streaming").replace("AWS", "the cloud")
+
+
+def test_generic_answer_is_improved_and_the_better_one_kept():
+    generic = _GENERIC
+    ask = _Ask(generic, BACKEND_TAILORED)
+    assert _tailor(ask) == BACKEND_TAILORED
+    assert "Kafka" in ask.calls[1][1] and "not yet tailored" in ask.calls[1][1]
+
+
+@pytest.mark.parametrize("second", [
+    _GENERIC.replace("Java", "JVM"),                     # even fewer keywords: worse
+    BACKEND_TAILORED + "\n- Served PyTorch models",      # unsafe
+])
+def test_generic_answer_is_kept_when_the_retry_is_not_better(second):
+    assert _tailor(_Ask(_GENERIC, second)) == _GENERIC
+
+
+def test_llm_error_is_not_retried():
+    ask = _Ask(RuntimeError("provider 500"), BACKEND_TAILORED)
+    assert _tailor(ask) == "" and len(ask.calls) == 1
+
+
+def test_supplement_counts_as_the_candidates_facts():
+    with_go = BACKEND_TAILORED + "\n- Wrote Go services"
+    jd = _TJD + " Experience in Go is a plus."
+    assert rt.tailor_with_checks(_Ask(with_go, with_go), BACKEND, jd, identity=_BACKEND_ID) == ""
+    out = rt.tailor_with_checks(_Ask(with_go), BACKEND, jd, supplement="- Go services at X",
+                                identity=_BACKEND_ID)
+    assert out == with_go
+
+
+def test_title_case_headings_are_not_product_names():
+    jd = ("What You Will Do\n- Build services in Go\nOur Benefits And Perks\n"
+          "Working At Acme Is Fun")
+    proper, _ = rt._jd_names(jd)
+    assert "Go" in proper
+    assert not proper & {"You", "Will", "Our", "Benefits", "Perks", "Working", "Fun"}
+
+
+def test_seniority_copied_from_the_job_title_is_rejected():
+    """Real run (reddit/8018513): the headline copied 'Staff' from the job
+    title — a level the candidate never held."""
+    jd = "We are hiring a Staff Machine Learning Engineer to build models."
+    rewrite = BACKEND_TAILORED.replace("jamie@example.com |",
+                                       "Staff Engineer\njamie@example.com |")
+    text, why = rt.accept(rewrite, BACKEND, _BACKEND_ID, jd)
+    assert text == "" and "Staff" in why
+
+
+def test_keyword_plan_takes_keywords_only_from_skills_and_bullets():
+    """Real run (reddit/8018513): 'Science' (from "Master of Science"), 'track
+    record' (a summary phrase) and 'Insights' were planned as ATS keywords and
+    the retry stuffed them into SKILLS."""
+    known = ("ANA LEE\nSUMMARY\nProven track record of shipping insights.\n"
+             "SKILLS\n- Python, Kafka\nEXPERIENCE\n- Built Kafka pipelines in Python\n"
+             "EDUCATION\nNTU | Master of Science")
+    jd = ("Machine Learning, Data Science, Insights. You have a proven track record "
+          "with Python and Kafka.")
+    plan = rt.keyword_plan(jd, known)
+    assert set(plan.supported) == {"Python", "Kafka"}
+    assert not {"Science", "Insights", "track record"} & set(plan.supported)
+    assert not {"Science", "Insights"} & set(plan.unsupported)   # stated, just not skills
+
+
+def test_a_lowercase_word_in_a_bullet_is_prose_not_a_skill():
+    """Real run: 'Content', 'Business', 'Search' made it into SKILLS from
+    "MCP content-search service" / "business problems" in the bullets."""
+    known = ("SKILLS\n- Python, LangGraph\nEXPERIENCE\n- Built an MCP content-search "
+             "service in Python\n- Solved business problems with LangGraph agents")
+    jd = "Work on Content, Search and Business with Python, LangGraph and MCP."
+    assert set(rt.keyword_plan(jd, known).supported) == {"Python", "LangGraph", "MCP"}
+
+
+def test_wrapped_pdf_bullets_are_joined():
+    assert rt._units("- Built a platform, improving speed by 60% and\nreducing costs "
+                     "by 50%\nSKILLS") == ["- Built a platform, improving speed by 60% "
+                                           "and reducing costs by 50%", "SKILLS"]
+
+
+# ── a number stays with the work it measures ───────────────────────────────
+
+def test_metric_moved_onto_different_work_is_rejected():
+    moved = BACKEND_TAILORED.replace(
+        "- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake",
+        "- Ran Kafka pipelines into a Spark data lake serving 3M users")
+    text, why = rt.accept(moved, BACKEND, _BACKEND_ID)
+    assert text == "" and "different work" in why and "3" in why
+
+
+def test_metric_kept_with_its_work_passes_and_merges_are_fine():
+    merged = BACKEND_TAILORED.replace(
+        "- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake",
+        "- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake on AWS, "
+        "next to Python services serving 3M users")
+    assert rt.misattributed_metrics(BACKEND_TAILORED, BACKEND) == []
+    assert rt.misattributed_metrics(merged, BACKEND) == []
+
+
+def test_metric_from_another_variant_keeps_its_home():
+    other = "- Containerised 15 services with Docker"
+    rewrite = BACKEND_TAILORED + "\n- Containerised 15 services with Docker"
+    assert rt.misattributed_metrics(rewrite, BACKEND + "\n" + other) == []
+    wrong = BACKEND_TAILORED + "\n- Tuned 15 Airflow DAG schedules for finance reports"
+    assert rt.misattributed_metrics(wrong, BACKEND + "\n" + other) != []
+
+
+def test_fact_check_retry_repeats_the_whole_never_claim_list():
+    """Real run (reddit/8018513): the retry fixed 'Ray' and borrowed 'PyTorch'
+    instead — the note now names every unsupported requirement."""
+    ask = _Ask(BACKEND_TAILORED + "\n- Served PyTorch models", BACKEND_TAILORED)
+    rt.tailor_with_checks(ask, BACKEND, _TJD + " Ray and TensorFlow welcome.",
+                          identity=_BACKEND_ID)
+    note = ask.calls[1][1]
+    assert "PyTorch" in note and "TensorFlow" in note and "None of these may appear" in note
+
+
+def test_number_retry_note_says_to_delete_the_number():
+    """Live gpt-4o-mini: wrote '5 years of experience' (worked out from the
+    dates) twice; the note now says to delete it, not re-estimate it."""
+    ask = _Ask(BACKEND_TAILORED + "\n- 5 years of Kafka", BACKEND_TAILORED)
+    assert _tailor(ask) == BACKEND_TAILORED
+    assert "Delete every occurrence" in ask.calls[1][1] and "5" in ask.calls[1][1]
+
+
+# ── the tailored résumé as a PDF (Workday) ──────────────────────────────────
+
+def test_resume_html_keeps_the_text_and_escapes_it():
+    page = rt.resume_html("Ada Lovelace\nada@example.com\n\nSKILLS\n- C++ & <SQL>\n"
+                          "Engineer | Acme | 2020 - 2024")
+    assert "<h1>Ada Lovelace</h1>" in page and "<h2>SKILLS</h2>" in page
+    assert "- C++ &amp; &lt;SQL&gt;" in page
+    assert "<p class=role>Engineer | Acme | 2020 - 2024</p>" in page
+
+
+def test_same_words_ignores_line_breaks_but_not_lost_text():
+    assert rt._same_words("Built Kafka\npipelines at Acme", "Built Kafka pipelines at Acme")
+    assert not rt._same_words("Built Kafka", "Built Kafka pipelines at Acme")
+
+
+def test_tailored_pdf_never_raises_and_rejects_an_unreadable_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path))
+
+    class Boom:
+        def launch(self, **_kw):
+            raise RuntimeError("no browser")
+    assert rt.tailored_pdf(TAILORED, _IDENTITY, {"id": "../R1", "company_name": "Acme"}, Boom()) == ""
+    assert [p.name for p in (tmp_path / "pdf").iterdir()] == ["Acme_-R1"]     # stays inside the folder

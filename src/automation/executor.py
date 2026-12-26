@@ -274,6 +274,7 @@ async def _execute_run(run_id: int, job_type: str, payload: dict):
             _record_run(job_type=job_type, status=status, duration_secs=time.monotonic() - _t0,
                         provider=effective_provider, tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
             _update_run(run_id, status, result, **metrics)
+            await asyncio.to_thread(spec.run_result_hook, job_type, run_id, result)
             await _trace_run(status, result)
             return
 

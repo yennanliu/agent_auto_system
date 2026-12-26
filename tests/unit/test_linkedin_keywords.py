@@ -4,8 +4,8 @@ import contextlib
 import playwright.sync_api
 import pytest
 
-from src.automation.flows import linkedin_apply_flow as flow_mod
-from src.automation.tools import linkedin_apply_tool as t
+from src.jobapply.flows import linkedin_apply_flow as flow_mod
+from src.jobapply.tools import linkedin_apply_tool as t
 
 # ── split_keywords ────────────────────────────────────────────────────────────
 
@@ -83,6 +83,8 @@ def test_expand_terms_fails_open(monkeypatch):
 class _Page:
     def goto(self, *a, **k): pass
     def wait_for_timeout(self, *_a): pass
+    def on(self, *_a): pass
+    def remove_listener(self, *_a): pass
 
 
 class _Browser:

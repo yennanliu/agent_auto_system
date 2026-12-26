@@ -1,0 +1,29 @@
+MEI LIN
+Software Engineer (Backend) | (+886) 900000000
+mei.lin@example.com | linkedin.com/in/meilin-example
+
+SUMMARY
+Backend engineer with 7+ years building distributed systems and data platforms on AWS.
+
+SKILLS
+- Programming: Python, Java, Scala, SQL
+- Cloud: AWS, Docker, Kubernetes, Terraform
+- Data: Kafka, Spark, Airflow, MySQL
+
+EXPERIENCE
+Senior Backend Engineer | Shoply | Taiwan | Jan 2021 - present
+- Built Python and Java microservices on AWS serving 3M users
+- Ran Kafka pipelines ingesting 1TB/day into a Spark data lake
+- Built Python and Java microservices on AWS serving 3M users
+- Migrated 20+ services to Kubernetes with Terraform, cutting deploy time by 40%
+- Wrote the on-call runbooks
+
+Backend Engineer | Rideon | Taiwan | Mar 2018 - Dec 2020
+- Scala/Spark ETL and Airflow scheduling, cut job time by 35%
+- REST APIs for the payments team
+- Scala/Spark ETL and Airflow scheduling, cut job time by 35%
+
+Data Analyst | Infotech | Taiwan | Jul 2016 - Feb 2018
+
+EDUCATION
+National Taiwan University | MSc Computer Science | 2016

@@ -9,8 +9,8 @@ import json
 
 import pytest
 
-from src.automation.tools import ats_common as ac
-from src.automation.tools.ats_common import Question
+from src.jobapply.tools import ats_common as ac
+from src.jobapply.tools.ats_common import Question
 
 PROFILE = {
     "first_name": "Ada", "last_name": "Lovelace", "location": "Taipei, Taiwan",
@@ -157,7 +157,7 @@ def test_ledger_claim_blocks_a_second_run_and_sees_new_disk_entries(tmp_path):
 
 _CLAIM_IN_SUBPROCESS = """
 import sys, time
-from src.automation.tools import ats_common as ac
+from src.jobapply.tools import ats_common as ac
 with ac.ledger_claim(sys.argv[1], "acme/1") as claim:
     print("got" if claim else "taken", flush=True)
     time.sleep(1.5)            # hold the claim while the other processes try
@@ -234,7 +234,7 @@ def test_profile_field_parsers():
 def test_greenhouse_reexports_stay_compatible():
     """Greenhouse is the first adapter on the shared core; its old names must
     keep resolving to the shared implementations."""
-    from src.automation.tools import greenhouse_apply_tool as gh
+    from src.jobapply.tools import greenhouse_apply_tool as gh
     assert gh.match_option is ac.match_option
     assert gh._years_option is ac.years_option
     assert gh.load_ledger is ac.load_ledger
@@ -260,6 +260,38 @@ def test_years_option_ranges_open_ended_and_exact():
     assert ac.years_option(["5+ years"], 12) == "5+ years"
     assert ac.years_option(["0", "1", "2"], 1) == "1"
     assert ac.years_option(["0-2", "3-5"], 9) is None
+    assert ac.years_option(["Less than 1 year", "1-3 years"], 0) == "Less than 1 year"
+    assert ac.years_option(["Less than 1 year", "1-3 years"], 1) == "1-3 years"
+
+
+def test_amounts_read_thousands_separators_and_k():
+    assert ac.amounts("70,000€ - 80,000€") == [70000, 80000]
+    assert ac.amounts("70.000 € or 70 000 €") == [70000, 70000]
+    assert ac.amounts("40k - 60k") == [40000, 60000]
+    assert ac.amounts("3-5 years, 1.5 yrs") == [3, 5, 1.5]
+
+
+_EUR_RANGES = ["Up to 70,000€", "70,000€ - 80,000€", "80,000€ - 90,000€", "More than 130,000€"]
+_EUR_Q = "What's your expected annual compensation (gross, in EUR)?"
+
+
+def test_pay_answer_maps_onto_the_range_that_contains_it():
+    # Regression (everai, live 2026-12-22): "50000" read "More than 130,000€"
+    # as "more than 130", so 50,000 picked the top bracket.
+    assert ac.to_option("50000", _EUR_RANGES, _EUR_Q) == "Up to 70,000€"
+    for answer in ("50,000€", "50,000 EUR per year", "50k EUR", "€50,000 gross / year"):
+        assert ac.to_option(answer, _EUR_RANGES, _EUR_Q) == "Up to 70,000€", answer
+    assert ac.to_option("75.000 €", _EUR_RANGES, _EUR_Q) == "70,000€ - 80,000€"
+    assert ac.to_option("200000", _EUR_RANGES, _EUR_Q) == "More than 130,000€"
+    assert ac.to_option("50,000€", ["Less than 40k", "40k - 60k", "60k - 80k"], "Salary") == "40k - 60k"
+
+
+def test_pay_answer_in_another_currency_or_period_picks_nothing():
+    assert ac.to_option("50,000 USD", _EUR_RANGES, _EUR_Q) is None
+    assert ac.to_option("1000 USD / month", _EUR_RANGES, _EUR_Q) is None
+    assert ac.to_option("4,000€ per month", _EUR_RANGES, _EUR_Q) is None
+    # Not a bare amount: a sentence is left to the other rules.
+    assert ac.to_option("I expect 50,000€ but am flexible", _EUR_RANGES, _EUR_Q) is None
 
 
 # ── country / location context ───────────────────────────────────────────────
@@ -763,6 +795,15 @@ def test_company_source_option(company, options, expected):
     assert ac.company_source_option(options, ac.with_job_location(PROFILE, None, company)) == expected
 
 
+def test_prior_employment_or_otherwise_engaged():
+    asana = {"job_company": "Asana"}
+    q = ("Have you been employed, or otherwise engaged, by {} in the past? "
+         '(Previous independent contractors, select "Yes.")')
+    assert ac.rule_answer(q.format("an Asana entity"), asana) == "No"
+    assert ac.rule_answer("Have you ever been employed or engaged by Asana?", asana) == "No"
+    assert ac.rule_answer(q.format("Epic Systems"), asana) is None      # someone else: never guessed
+
+
 def test_prior_employment_with_a_comma():
     """Capital One (Workday), live 2026-11-24."""
     q = ("Do you currently, or have you previously, worked at Capital One or a company acquired by "
@@ -902,3 +943,144 @@ def test_listing_filter_reject_reasons():
     assert f.reject(["contract"], ["USA"]) == "scope"
     assert f.reject(["contract"], [], onsite=True) == "scope"  # onsite is never remote
     assert ac.ListingFilter(["contract"]).reject(["contract"], [], onsite=True) == ""
+
+
+# --- Live 2026-12-22 dry run (remote boards): residence / location / basis ---
+
+def _sel(label, options, profile):
+    a = ac.answer_question(Question("q", label, "select", required=True, options=options), profile)
+    return a and a["value"]
+
+
+US_JOB = ac.with_job_location({**PROFILE, "needs_sponsorship": True}, "Remote (United States)")
+
+
+@pytest.mark.parametrize("label", [
+    "Are you currently eligible to work in your country of residence?",
+    "Are you legally authorized to work in the country you reside?",
+])
+def test_residence_authorization_is_judged_where_you_live(label):
+    # Grafana / Okta: a Taiwan citizen living in Taiwan was answered "No".
+    assert _sel(label, ["Yes", "No"], US_JOB) == "Yes"
+
+
+def test_residence_sponsorship_is_no_when_authorized_where_you_live():
+    # Grafana: "…sponsorship to continue working in your country of residence?"
+    q = "Do you now or in the future require visa sponsorship to continue working in your country of residence?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "No"
+    # GitLab: "No" — not "Yes, EU Blue Card".
+    q = "Will you now or in the future require sponsorship for a visa to remain in your current location?"
+    assert _sel(q, ["No", "Yes, Netherlands Highly Skilled Migrant Visa", "Yes, EU Blue Card"], US_JOB) == "No"
+    # The job's own country still needs sponsorship.
+    q = "Will you now or at any point in the future require visa sponsorship to work in the United States?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "Yes"
+
+
+ENVERITAS_Q = ("Work eligibility is extremely important. Are you legally eligible to work in the country "
+               "where you’re planning to work from? (For hires inside the United States, we are not able "
+               "to sponsor visas. For hires outside the United States, we work with a global employer.)")
+
+
+@pytest.mark.parametrize("location", ["Global - Remote Work", "Remote (United States)", "Remote, Taiwan"])
+def test_country_named_only_in_fine_print_is_not_the_question(location):
+    # Enveritas: the United States named in the parenthetical made it "No".
+    prof = ac.with_job_location({**PROFILE, "needs_sponsorship": True}, location)
+    assert _sel(ENVERITAS_Q, ["Yes", "No"], prof) == "Yes"
+
+
+def test_country_named_in_the_question_itself_still_counts():
+    q = "Are you legally authorized to work in the United States (without sponsorship)?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "No"
+    # Only in a parenthetical, and not a residence question: still judged on it.
+    q = "Are you legally authorized to work in the country of this role (United States)?"
+    assert _sel(q, ["Yes", "No"], US_JOB) == "No"
+    # "(without sponsorship)" qualifies the question: an F-1 student living in
+    # the U.S. is authorized now but not without sponsorship.
+    f1 = ac.with_job_location({**PROFILE, "authorized_countries": {"united states"}, "location": "Austin, TX, United States",
+                               "needs_sponsorship": True}, "Austin, TX, United States")
+    q = "Are you authorized to work in the country where you're planning to work from (without visa sponsorship)?"
+    assert _sel(q, ["Yes", "No"], f1) == "No"
+
+
+def test_basis_of_right_to_work_picks_the_sponsorship_statement():
+    # BeyondTrust: "No" fuzzy-matched "…work permit NOT requiring sponsorship".
+    opts = ["I have the right to work in the country of employment on a permanent basis",
+            "I have or will obtain a work permit not requiring sponsorship/immigration support from BeyondTrust",
+            "I will require sponsorship or other immigration support to obtain the right to work in the country of employment"]
+    q = "Please confirm the basis of your right to work in the country of employment:"
+    assert _sel(q, opts, US_JOB) == opts[2]
+    # Without a sponsorship statement it is skipped, never guessed.
+    assert _sel(q, opts[:2], US_JOB) is None
+
+
+def test_located_in_the_jobs_location_is_a_fact_no_extra_answer_overrides():
+    # CircleCI: a "willing to work: Yes" keyword answer claimed "Yes".
+    p = {**US_JOB, "extra_answers": [("willing to work", "Yes")]}
+    q = "Are you located in and willing to work in the location where the job is posted? (Remote, US/UK/CAN)"
+    assert _sel(q, ["Yes", "No"], p) == "No"
+    assert _sel(q, ["Yes", "No"], ac.with_job_location(p, "Taipei, Taiwan")) == "Yes"
+
+
+def test_located_or_willing_to_relocate_never_claims_to_live_there():
+    # Tailscale: "relocate: Yes" mapped onto "Yes, I live in the US."
+    opts = ["Yes, I live in the US.", "No, but I am willing to relocate.", "No, and I am not willing to relocate."]
+    q = "Are you located in or willing to relocate to the United States?"
+    assert _sel(q, opts, {**US_JOB, "extra_answers": [("relocate", "Yes")]}) == opts[1]
+    assert _sel(q, opts, {**US_JOB, "extra_answers": [("relocate", "No")]}) == opts[2]
+    assert _sel(q, opts, US_JOB) is None  # unknown willingness: skip, don't guess
+    tw = "Are you located in or willing to relocate to Taiwan?"
+    assert _sel(tw, ["Yes, I live in Taiwan.", "No, but I am willing to relocate."], US_JOB) == "Yes, I live in Taiwan."
+
+
+# --- citizen_countries: no sponsorship where the candidate is a citizen ---
+
+SPONSOR_Q = "Will you now or in the future require visa sponsorship for employment?"
+SPONSOR_OPTS = ["No - I will not require sponsorship", "Yes - I will require sponsorship",
+                "Other (please describe below)"]
+
+
+def _tw_citizen(location):
+    return ac.with_job_location({**PROFILE, "needs_sponsorship": True, "citizen_countries": {"taiwan"}},
+                                location)
+
+
+@pytest.mark.parametrize("location", ["Global - Remote Work", "Remote, Taiwan", "Taipei, Taiwan"])
+def test_citizen_needs_no_sponsorship_at_home_or_worldwide_remote(location):
+    # Enveritas, live 2026-12-22: "Yes - I will require sponsorship" for a
+    # Taiwan citizen on a "Global - Remote Work" job.
+    assert _sel(SPONSOR_Q, SPONSOR_OPTS, _tw_citizen(location)) == SPONSOR_OPTS[0]
+
+
+def test_citizen_still_needs_sponsorship_abroad():
+    assert _sel(SPONSOR_Q, SPONSOR_OPTS, _tw_citizen("Remote (United States)")) == SPONSOR_OPTS[1]
+    q = "Will you now or in the future require sponsorship to work in the United States?"
+    assert _sel(q, ["Yes", "No"], _tw_citizen("Global - Remote Work")) == "Yes"
+
+
+def test_without_citizen_countries_the_flag_still_decides():
+    # An F-1 student is authorized where they live but not a citizen there.
+    f1 = ac.with_job_location({**PROFILE, "needs_sponsorship": True}, "Global - Remote Work")
+    assert _sel(SPONSOR_Q, SPONSOR_OPTS, f1) == SPONSOR_OPTS[1]
+
+
+def test_build_profile_reads_citizen_countries():
+    p = ac.build_profile(first_name="A", last_name="B", email="a@b.c", citizen_countries="Taiwan")
+    assert p["citizen_countries"] == {"taiwan"}
+    assert p["authorized_countries"] == {"taiwan"}  # a citizen is authorized there
+
+
+def test_current_annual_compensation_is_not_the_expectation():
+    kw = dict(current_salary="4200 USD / month", salary="90000 SGD")
+    assert _rule("Please specify your current annual compensation (in SGD).", **kw) == "4200 USD / month"
+    assert _rule("Please indicate your expected annual compensation (in SGD).", **kw) == "90000 SGD"
+
+
+def test_saved_answer_naming_several_options_ticks_all_of_them():
+    from src.jobapply.tools.ats_common import Question, answer_question
+    label = "Please select up to 3 programming languages you are familiar with"
+    opts = ["Java Beginner", "Java Advanced", "Python Advanced", "JavaScript Advanced"]
+    q = Question(label, label, "multiselect", True, opts)
+    ask = lambda a: answer_question(q, {"extra_answers": [("up to 3 programming", a)]}, None)  # noqa: E731
+    assert ask("Python Advanced, Java Advanced")["value"] == ["Python Advanced", "Java Advanced"]
+    got = ask("Python Advanced, Cobol Advanced")
+    assert got is None or len(got["value"]) == 1      # one is not on the list: never a partial set

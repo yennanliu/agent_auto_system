@@ -186,3 +186,86 @@ def test_status_reflects_in_progress_login(monkeypatch):
     finally:
         release["go"] = True
     assert _wait_until(lambda: (bs.login_status("tasker") or {}).get("status") == "succeeded")
+
+
+# ── switching accounts (fake browser login, real files) ───────────────────────
+
+@pytest.fixture
+def linkedin_files(monkeypatch, tmp_path):
+    """A saved session for the old account: state JSON + warm profile."""
+    monkeypatch.setenv("LINKEDIN_STORAGE_STATE", str(tmp_path / "li.json"))
+    monkeypatch.delenv("LINKEDIN_USER_DATA_DIR", raising=False)
+    (tmp_path / "li.json").write_text("old")
+    (tmp_path / "linkedin_profile").mkdir()
+    (tmp_path / "linkedin_profile" / "who").write_text("old")
+    return tmp_path
+
+
+def _fake_login(monkeypatch, *, ok=True, who="new"):
+    def login(spec, on_progress, timeout, *, state=None, profile=None):
+        profile = bs.Path(profile)
+        assert not profile.exists(), "must start from a blank profile"
+        profile.mkdir()
+        (profile / "who").write_text(who)
+        if ok:
+            bs.Path(state).write_text(who)
+        return {"ok": ok, "message": "timed out"}
+    monkeypatch.setattr(bs, "_browser_login", login)
+
+
+def _switch():
+    return bs._browser_switch_login(bs.get_spec("linkedin"), lambda _m: None, 30)
+
+
+def _names(path):
+    return {p.name for p in path.iterdir()}
+
+
+def test_switch_replaces_session_and_keeps_previous(linkedin_files, monkeypatch):
+    d = linkedin_files
+    _fake_login(monkeypatch)
+    result = _switch()
+    assert result["ok"] and result["state_path"] == str(d / "li.json")
+    assert (d / "li.json").read_text() == "new"
+    # The profile a later "Refresh login" opens now belongs to the new account.
+    assert (bs.Path(bs.profile_dir("linkedin", str(d / "li.json"))) / "who").read_text() == "new"
+    assert (d / "li.json.prev").read_text() == "old"
+    assert (d / "linkedin_profile.prev" / "who").read_text() == "old"
+
+    _fake_login(monkeypatch, who="third")  # only one previous generation is kept
+    assert _switch()["ok"]
+    assert (d / "li.json.prev").read_text() == "new"
+    assert (d / "linkedin_profile.prev" / "who").read_text() == "new"
+    assert _names(d) == {"li.json", "li.json.prev", "linkedin_profile", "linkedin_profile.prev"}
+
+
+def test_failed_switch_leaves_current_session_untouched(linkedin_files, monkeypatch):
+    d = linkedin_files
+    (d / "linkedin_profile.new").mkdir()  # leftover of an interrupted switch
+    _fake_login(monkeypatch, ok=False)
+    assert _switch() == {"ok": False, "message": "timed out"}
+    assert (d / "li.json").read_text() == "old"
+    assert (d / "linkedin_profile" / "who").read_text() == "old"
+    assert _names(d) == {"li.json", "linkedin_profile"}
+
+
+def test_switch_rolls_back_when_the_swap_fails(linkedin_files, monkeypatch):
+    d = linkedin_files
+    _fake_login(monkeypatch)
+
+    def fail(*_a):
+        raise OSError("disk")
+
+    monkeypatch.setattr(bs.os, "replace", fail)
+    with pytest.raises(OSError, match="disk"):
+        _switch()
+    assert (d / "li.json").read_text() == "old"
+    assert (d / "linkedin_profile" / "who").read_text() == "old"
+
+
+def test_switch_without_an_existing_session(monkeypatch, tmp_path):
+    monkeypatch.setenv("LINKEDIN_STORAGE_STATE", str(tmp_path / "li.json"))
+    monkeypatch.delenv("LINKEDIN_USER_DATA_DIR", raising=False)
+    _fake_login(monkeypatch)
+    assert _switch()["ok"]
+    assert _names(tmp_path) == {"li.json", "linkedin_profile"}

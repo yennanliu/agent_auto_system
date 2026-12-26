@@ -6,7 +6,7 @@ import {
   setupDom, importUi, flush, setValue, jsonResponse, FakeEventSource, $,
 } from './harness.js';
 
-const ADMIN = { username: 'admin', is_admin: true, allowed_automations: '*' };
+const ADMIN = { id: 1, username: 'admin', is_admin: true, allowed_automations: '*' };
 const bespoke = (job_type, name) => ({ job_type, name, icon: '•', desc: '', custom_ui: true, fields: [], steps: [] });
 const MANIFEST = [
   { job_type: 'web_scraper', name: 'Web Scraper', icon: '🌐', desc: '', custom_ui: false,
@@ -22,6 +22,11 @@ const MANIFEST = [
   bespoke('email_collect', 'Email Collector'),
   bespoke('pipeline', 'Pipeline'),
   bespoke('greenhouse_apply', 'Greenhouse'),
+  { job_type: 'ats_apply', name: 'ATS Apply', icon: '🧭', desc: '', custom_ui: false,
+    name_template: 'ATS: {boards} {sources}', steps: [],
+    fields: ['boards', 'sources', 'keywords', 'location', 'first_name', 'email', 'max_applications', 'dry_run']
+      .map((name) => ({ name, label: name, required: false, default: null, options: [],
+        type: name === 'dry_run' ? 'checkbox' : name === 'max_applications' ? 'number' : 'text' })) },
 ];
 const CACHED_RUN = {
   id: 1, job_id: 5, job_name: 'Cached job', job_type: 'x_scraper', status: 'success',
@@ -191,7 +196,7 @@ describe('submit builds the payload per job type', () => {
     assert.equal(body.name, 'LinkedIn 應徵: FDE (dry-run)');
     assert.deepEqual(body.payload, {
       keywords: 'FDE', years_experience: 3, max_applications: 5, max_pages: 10, remote: false,
-      expand_keywords: false, dry_run: true, location: 'Taiwan', nationality: 'Taiwanese',
+      expand_keywords: false, include_external: false, external_only: false, dry_run: true, location: 'Taiwan', nationality: 'Taiwanese',
       task_filter: 'AI, software, backend, python, cloud, infra', ...LLM,
     });
   });
@@ -201,12 +206,14 @@ describe('submit builds the payload per job type', () => {
       val('li-keywords', 'Forward Deployed Engineer, AI Engineer'); chk('li-expand', true);
       val('li-years', '0'); val('li-location', ''); val('li-nationality', ''); val('li-filter', '');
       val('li-phone', '0912'); chk('li-remote', true); chk('li-dry-run', false);
-      val('li-max', 'x'); val('li-max-pages', '3');
+      val('li-max', 'x'); val('li-max-pages', '3'); val('li-job-types', ' part-time, contract ');
+      chk('li-include-external', true); chk('li-external-only', true);
     });
     assert.equal(body.name, 'LinkedIn 應徵: Forward Deployed Engineer, AI Engineer');
     assert.deepEqual(body.payload, {
       keywords: 'Forward Deployed Engineer, AI Engineer', years_experience: 0, max_applications: 5,
-      max_pages: 3, remote: true, expand_keywords: true, dry_run: false, phone: '0912', ...LLM,
+      max_pages: 3, remote: true, expand_keywords: true, include_external: true, external_only: true, dry_run: false, phone: '0912',
+      job_types: 'part-time, contract', ...LLM,
     });
     fetchMock.reset();
     assert.equal(await submitAs('linkedin_apply', () => val('li-years', '')), null);
@@ -447,8 +454,8 @@ describe('rerun', () => {
       id: 11, name: 'LI <old>', job_type: 'linkedin_apply',
       payload: JSON.stringify({
         keywords: 'FDE', expand_keywords: true, years_experience: 0, max_applications: 9,
-        remote: true, dry_run: false, nationality: 'Japanese', resume_path: '/r.pdf',
-        llm_provider: 'anthropic', llm_model: 'claude-sonnet-5-5',
+        remote: true, dry_run: false, nationality: 'Japanese', resume_path: '/r.pdf', job_types: 'part-time',
+        include_external: true, external_only: true, llm_provider: 'anthropic', llm_model: 'claude-sonnet-5-5',
       }),
     });
     assert.ok(!$('modal').classList.contains('hidden'));
@@ -460,6 +467,9 @@ describe('rerun', () => {
     assert.equal($('li-remote').checked, true);
     assert.equal($('li-dry-run').checked, false);
     assert.equal($('li-nationality').value, 'Japanese');
+    assert.equal($('li-job-types').value, 'part-time');
+    assert.equal($('li-include-external').checked, true);
+    assert.equal($('li-external-only').checked, true);
     // Absent optional text keys mean "was blank": the HTML defaults are cleared.
     assert.equal($('li-location').value, '');
     assert.equal($('li-filter').value, '');
@@ -623,3 +633,56 @@ test('the submit handler prevents the native form submission', () => {
   assert.equal(ev.defaultPrevented, true);
 });
 
+
+// ── LinkedIn → ATS Apply hand-off ─────────────────────────────────────────────
+
+describe('openAtsApplyFromLinkedIn', () => {
+  const field = (name) => $('generic-fields').querySelector(`[data-field="${name}"]`);
+  const BOARDS = 'https://jobs.ashbyhq.com/a/1,https://job-boards.greenhouse.io/b/jobs/2';
+
+  test('prefills boards + the latest ats_apply profile, clears its search scope, forces dry-run', async () => {
+    fetchMock.on('GET', '/api/jobs', () => [
+      { id: 3, job_type: 'linkedin_apply', name: 'LI', payload: '{}' },
+      { id: 9, job_type: 'ats_apply', name: 'Someone else', created_by: 99, payload: '{"first_name":"Other"}' },
+      { id: 8, job_type: 'ats_apply', name: 'ATS old', created_by: 1, payload: JSON.stringify({
+        boards: 'old', sources: 'hn', keywords: 'SRE', location: 'Remote', first_name: 'Yen',
+        email: 'y@x.io', max_applications: 50, dry_run: false, school: 'NTU',
+        create_workday_accounts: true }) },
+      { id: 2, job_type: 'ats_apply', name: 'ATS older', payload: '{}' },
+    ]);
+    await jobs.openAtsApplyFromLinkedIn(77, BOARDS);
+    await flush();
+    assert.ok(!$('modal').classList.contains('hidden'));
+    assert.equal($('job-type').value, 'ats_apply');
+    assert.equal($('modal-title').textContent, 'Apply with ATS Apply');
+    assert.match($('rerun-banner').textContent, /2 external jobs from LinkedIn run #77\. Profile copied from ATS old\. Dry-run is on/);
+    assert.equal(field('boards').value, BOARDS);
+    assert.equal(field('first_name').value, 'Yen');
+    assert.equal(field('sources').value, '');
+    assert.equal(field('keywords').value, '');
+    assert.equal(field('max_applications').value, '2');
+    assert.equal(field('dry_run').checked, true);
+
+    await submit();
+    const body = jobPosts().at(-1).body;
+    assert.equal(body.job_type, 'ats_apply');
+    assert.equal(body.name, 'LinkedIn → ATS: run #77 (2 jobs) (dry-run)');
+    assert.equal(body.payload.boards, BOARDS);
+    assert.equal(body.payload.school, 'NTU');  // non-form profile keys carried over
+    assert.equal(body.payload.dry_run, true);
+    assert.equal(body.payload.create_workday_accounts, false);  // never inherited
+    assert.ok(!('sources' in body.payload) || body.payload.sources === '');
+  });
+
+  test('no earlier ats_apply job: blank profile; empty boards: toast, no modal', async () => {
+    fetchMock.on('GET', '/api/jobs', () => []);
+    await jobs.openAtsApplyFromLinkedIn(5, 'https://jobs.lever.co/c/3');
+    await flush();
+    assert.match($('rerun-banner').textContent, /1 external job from LinkedIn run #5\. No earlier ATS Apply job/);
+    assert.equal(field('first_name').value, '');
+    rm.closeModalFn();
+    await jobs.openAtsApplyFromLinkedIn(6, '');
+    assert.equal(toast(), 'This run found no external jobs ATS Apply supports');
+    assert.ok($('modal').classList.contains('hidden'));
+  });
+});

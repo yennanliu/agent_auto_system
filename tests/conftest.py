@@ -1,6 +1,8 @@
 import os
 
 os.environ.setdefault("OTEL_ENABLED", "false")
+# The dev default only answers this machine (src/app_secret.py); tests use http://test.
+os.environ["APP_SECRET"] = "test-secret"
 # Never read the candidate's real saved answers (data/default_answers.txt) in tests.
 os.environ["ATS_DEFAULT_ANSWERS_FILE"] = os.devnull
 # No live employer look-ups (or writes to data/ats_resolver.json) unless a test asks.
@@ -18,6 +20,13 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from src.models import Job  # ensure both tables are in metadata
+
+
+@pytest.fixture(autouse=True)
+def _linkedin_pacing_state(tmp_path_factory, monkeypatch):
+    """Never read or spend the real LinkedIn request budget (data/) in tests."""
+    monkeypatch.setenv("LINKEDIN_PACING_STATE",
+                       str(tmp_path_factory.mktemp("li") / "pacing.json"))
 
 
 @pytest.fixture(autouse=True)

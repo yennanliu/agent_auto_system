@@ -3,8 +3,8 @@ headed window and never solves the challenge itself; an unconfirmed submit
 leaves a screenshot. Fake page, no browser."""
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools import ats_common as common
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools import ats_common as common
 
 
 class _Text:

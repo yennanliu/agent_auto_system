@@ -17,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_workday as wd
-from src.automation.tools.ats_common import build_profile
+from src.jobapply.tools import ats_workday as wd
+from src.jobapply.tools.ats_common import build_profile
+from src.jobapply.tools.resume_tailor import load_resume_text
 
 pytestmark = pytest.mark.e2e
 
@@ -87,7 +88,7 @@ def _password(monkeypatch, tmp_path):
     monkeypatch.setenv("WORKDAY_PASSWORD_ACME_WD1", PASSWORD)
     # Never read or write the real data/workday_accounts.json (or the Keychain).
     monkeypatch.setenv("WORKDAY_ACCOUNTS_FILE", str(tmp_path / "workday_accounts.json"))
-    monkeypatch.setattr(wd.sys, "platform", "linux")
+    monkeypatch.setattr("sys.platform", "linux")
 
 
 def _job(base):
@@ -116,6 +117,14 @@ def _run(context, base, profile, dry_run=True, create=False):
     return entry, state
 
 
+def _rewind(context, base):
+    """Real Workday reopens a draft on its first step (seen live)."""
+    page = context.new_page()
+    page.goto(_job(base)["url"])
+    page.evaluate("const d = JSON.parse(localStorage.draft); d.step = 0; localStorage.draft = JSON.stringify(d)")
+    page.close()
+
+
 def test_dry_run_answers_every_step_and_stops_at_review(site, browser, resume):
     base, submissions = site
     before = len(submissions)
@@ -131,6 +140,56 @@ def test_dry_run_answers_every_step_and_stops_at_review(site, browser, resume):
     }                                                                          # no middle name, no job alerts
     assert state["files"] == ["cv.pdf"]
     assert len(submissions) == before                                          # dry run: nothing sent
+    ctx.close()
+
+
+TAILORED = """ADA LOVELACE
+ada@example.com | +1 415 555 0100
+
+SKILLS
+- Languages: Java, C++ & SQL
+
+EXPERIENCE
+Senior Backend Engineer | Acme & Co | US | Jan 2020 - present
+- Built <fast> Kafka pipelines, cutting latency by 40%"""
+
+
+def test_the_tailored_resume_is_uploaded_as_a_pdf(site, browser, resume, monkeypatch, tmp_path):
+    base, _ = site
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path / "copies"))
+    seen = []
+    ctx = browser.new_context()
+    profile = {**_profile(resume, FACTS), "tailor_resume": lambda d: seen.append(d) or TAILORED}
+    entry, state = _run(ctx, base, profile)
+    assert entry["status"] == "prepared" and entry["resume_tailored"] is True, entry
+    assert state["files"] == ["Ada_Lovelace_Resume.pdf"]
+    assert "Kafka" in seen[0]["content"] and seen[0]["title"] == "Senior Engineer"
+    text = load_resume_text(entry["resume_file"])                # what an ATS extracts from the file
+    assert text.split() == TAILORED.split()
+    ctx.close()
+
+
+@pytest.mark.parametrize("answer", ["", RuntimeError("LLM down")])
+def test_without_a_tailored_text_the_original_is_uploaded(site, browser, resume, answer):
+    base, _ = site
+
+    def tailor(_data):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    ctx = browser.new_context()
+    entry, state = _run(ctx, base, {**_profile(resume, FACTS), "tailor_resume": tailor})
+    assert entry["status"] == "prepared" and entry["resume_tailored"] is False
+    assert state["files"] == ["cv.pdf"] and "resume_file" not in entry
+    ctx.close()
+
+
+def test_a_failed_pdf_uploads_the_original(site, browser, resume, monkeypatch):
+    base, _ = site
+    monkeypatch.setattr(wd, "tailored_pdf", lambda *_a: "")
+    ctx = browser.new_context()
+    entry, state = _run(ctx, base, {**_profile(resume, FACTS), "tailor_resume": lambda _d: TAILORED})
+    assert entry["resume_tailored"] is False and state["files"] == ["cv.pdf"]
     ctx.close()
 
 
@@ -156,6 +215,40 @@ def test_the_next_run_resumes_the_draft_without_a_second_upload(site, browser, r
     second, state = _run(ctx, base, _profile(resume, FACTS))
     assert second["status"] == "prepared", second
     assert state["files"] == ["cv.pdf"]                                        # still one résumé
+    ctx.close()
+
+
+def test_the_tailored_resume_replaces_the_original_an_earlier_run_left_in_the_draft(
+        site, browser, resume, monkeypatch, tmp_path):
+    base, _ = site
+    monkeypatch.setenv("TAILORED_RESUME_DIR", str(tmp_path / "copies"))
+    ctx = browser.new_context()
+    assert _run(ctx, base, _profile(resume))[1]["files"] == ["cv.pdf"]
+    _rewind(ctx, base)
+    calls = []
+    profile = {**_profile(resume, FACTS), "tailor_resume": lambda d: calls.append(d) or TAILORED}
+    entry, state = _run(ctx, base, profile)
+    assert state["files"] == ["Ada_Lovelace_Resume.pdf"] and entry["resume_tailored"] is True
+    _rewind(ctx, base)
+    entry, state = _run(ctx, base, profile)                      # already tailored: kept, no LLM call
+    assert state["files"] == ["Ada_Lovelace_Resume.pdf"] and entry["resume_tailored"] is True
+    assert len(calls) == 1
+    ctx.close()
+
+
+def test_a_file_the_candidate_attached_is_never_replaced(site, browser, resume, tmp_path):
+    base, _ = site
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "my_own_cv.pdf").write_bytes(b"%PDF-1.4 mine")
+    ctx = browser.new_context()
+    _run(ctx, base, _profile(str(own / "my_own_cv.pdf")))
+    _rewind(ctx, base)
+    other = tmp_path / "library"
+    other.mkdir()
+    (other / "cv.pdf").write_bytes(b"%PDF-1.4 test")
+    entry, state = _run(ctx, base, {**_profile(str(other / "cv.pdf"), FACTS), "tailor_resume": lambda _d: TAILORED})
+    assert state["files"] == ["my_own_cv.pdf"] and "resume_tailored" not in entry
     ctx.close()
 
 
@@ -223,9 +316,23 @@ def test_an_account_needing_e_mail_verification_is_kept_and_reported(site, brows
     monkeypatch.delenv("WORKDAY_PASSWORD_ACME_WD1")
     ctx = browser.new_context()
     entry, _ = _run(ctx, base, _profile(resume, FACTS, email="ada+verify@example.com"), create=True)
-    assert entry["status"] == "needs_verification" and "Click the link" in entry["reason"]
+    assert entry["status"] == "account_unverified" and "Click the link" in entry["reason"]
     assert wd.load_accounts()["acme.wd1"]["ada+verify@example.com"]["status"] == "needs_verification"
     ctx.close()
+
+
+def test_a_start_date_question_fills_the_date_widget(browser):
+    """Darktrace's "What is your desired start date?": MM / DD / YYYY spinbuttons."""
+    page = browser.new_page()
+    page.set_content("""<div data-automation-id="formField-9a1c"><label>What is your desired start date?*</label>
+      <div data-automation-id="dateInputWrapper">
+        <input data-automation-id="dateSectionMonth-input"><input data-automation-id="dateSectionDay-input">
+        <input data-automation-id="dateSectionYear-input"></div></div>""")
+    wiz = wd.Wizard(page, print)
+    answers, unanswered = wiz.answer_step(_profile("cv.pdf", "start date: 2027-01-15"))
+    assert unanswered == [] and answers[0]["value"] == "01/15/2027"
+    assert [f["value"] for f in wiz.fields()] == ["01/15/2027"]
+    page.close()
 
 
 def test_an_existing_account_is_not_overwritten(site, browser, resume, monkeypatch):

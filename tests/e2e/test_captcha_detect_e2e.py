@@ -6,7 +6,7 @@ Chromium on a local page (``data:`` frames, nothing leaves this machine).
 """
 import pytest
 
-from src.automation.tools.ats_common import captcha_challenge
+from src.jobapply.tools.ats_common import captcha_challenge
 
 pytestmark = pytest.mark.e2e
 

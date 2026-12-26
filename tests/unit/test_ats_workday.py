@@ -1,13 +1,16 @@
 """Workday discovery adapter (ats_workday) against a real captured response. No network."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools.ats_router import BoardRef
-from src.automation.tools.ats_workday import WorkdayAdapter, split_token
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools import ats_workday as wd
+from src.jobapply.tools.ats_common import noop
+from src.jobapply.tools.ats_router import BoardRef
+from src.jobapply.tools.ats_workday import WorkdayAdapter, split_token
 
 FIX = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "ats" / "workday_jobs.json")
                  .read_text(encoding="utf-8"))
@@ -41,7 +44,7 @@ class _Client:
 def _no_stored_passwords(monkeypatch, tmp_path):
     """Never read the real Keychain / settings DB: no tenant has a password
     unless a test sets WORKDAY_PASSWORD_*."""
-    import src.automation.tools.ats_workday as wd
+    import src.jobapply.tools.ats_workday as wd
     real = wd.password_for
 
     def env_only(host, email=""):
@@ -134,7 +137,7 @@ def test_runner_lists_workday_jobs_as_manual_without_a_resume(tmp_path, mocker):
 
 # ── review fixes (PR #113) ───────────────────────────────────────────────────
 
-from src.automation.tools.ats_workday import search_terms  # noqa: E402
+from src.jobapply.tools.ats_workday import search_terms  # noqa: E402
 
 
 def test_search_terms_expand_role_shorthand_round_robin():
@@ -196,8 +199,7 @@ def test_board_listing_adapters_still_list_each_board_once(tmp_path, mocker):
 
 # ── apply (Workday wizard, planned in the browser) ──────────────────────────
 
-from src.automation.tools import ats_workday as wd  # noqa: E402
-from src.automation.tools.ats_common import build_profile  # noqa: E402
+from src.jobapply.tools.ats_common import build_profile  # noqa: E402
 
 PROFILE = build_profile(first_name="Ada", last_name="Lovelace", email="ada@example.com",
                         phone="+1 415 555 0100", current_location="San Francisco, CA",
@@ -253,7 +255,7 @@ def test_work_authorization_and_sponsorship():
 
 
 def test_job_country_reads_the_first_segment():
-    from src.automation.tools.ats_common import job_countries
+    from src.jobapply.tools.ats_common import job_countries
     assert wd.job_country("US-Minnesota-Maplewood") == "United States"
     assert job_countries(wd.job_country("Canada-Ontario-London")) == {"canada"}   # not the UK
     assert job_countries(wd.job_country("2 Locations")) == set()                  # unknown stays unknown
@@ -359,7 +361,7 @@ def test_an_unconfirmed_live_submit_is_recorded_pending(live_runner, monkeypatch
     ad = _LiveFake({"status": "unconfirmed", "submitted": False})
     out = live_runner(ad, dry_run=False)
     assert out["unconfirmed_count"] == 1
-    from src.automation.tools.ats_common import load_ledger
+    from src.jobapply.tools.ats_common import load_ledger
     assert load_ledger(str(tmp_path / "l.json"))["workday:3m.wd1/Search/Sr-Engineer_R1"]["status"] == "pending"
 
 
@@ -410,7 +412,7 @@ def test_generated_passwords_meet_workday_rules():
 def test_password_for_reads_the_local_file(monkeypatch, _no_stored_passwords, mocker):
     real = _no_stored_passwords
     mocker.patch("src.settings_store.get_workday_password", return_value=None)
-    monkeypatch.setattr(wd.sys, "platform", "linux")
+    monkeypatch.setattr("sys.platform", "linux")
     wd.save_account("acme.wd5", "a@b.c", "local-pw", status="active")
     assert real("acme.wd5", "A@B.C") == "local-pw"
     wd.mark_account("acme.wd5", "a@b.c", "create_failed")
@@ -498,6 +500,9 @@ def test_my_experience_never_guesses():
     assert wd.plan_field(_sec("formField-x", label="Overall", kind="listbox", options=["4 - Fluent"]), bare) is None
 
 
+GAMANIA_DEGREES = ["Select One", "高中職及以下", "專科", "大學", "碩士", "博士"]
+
+
 @pytest.mark.parametrize("degree,options,expected", [
     ("Master's Degree", HP_DEGREES, "Masters (±18 years of education)"),
     ("MSc Physics", HP_DEGREES, "Masters (±18 years of education)"),
@@ -506,9 +511,23 @@ def test_my_experience_never_guesses():
     # Western Digital (SmartRecruiters): two master's options, so no pick.
     ("Master's Degree", ["Bachelors of Science", "Master of Science", "Master of Arts"], None),
     ("", HP_DEGREES, None),
+    # Gamania (Taiwan): levels named in Chinese only.
+    ("Master's Degree", GAMANIA_DEGREES, "碩士"),
+    ("Bachelor of Science", GAMANIA_DEGREES, "大學"),
+    ("PhD", GAMANIA_DEGREES, "博士"),
+    ("Associate degree", GAMANIA_DEGREES, "專科"),
+    ("High school diploma", GAMANIA_DEGREES, "高中職及以下"),
+    # 副學士 (associate) contains 學士 (bachelor): never read as a bachelor's.
+    ("Associate degree", ["學士", "副學士", "碩士"], "副學士"),
+    ("Bachelor of Science", ["學士", "副學士", "碩士"], "學士"),
+    ("Associate degree", ["学士", "副学士", "修士"], "副学士"),
+    ("博士前期課程", ["学士", "修士", "博士"], "修士"),
+    ("PhD", ["学士", "修士", "博士"], "博士"),
+    # 高校 is a university in Chinese: never a high-school level.
+    ("High school diploma", ["高校本科", "碩士"], None),
 ])
 def test_degree_option_by_level(degree, options, expected):
-    from src.automation.tools.ats_common import degree_option
+    from src.jobapply.tools.ats_common import degree_option
     assert degree_option(options, degree) == expected
 
 
@@ -521,12 +540,12 @@ def test_degree_option_by_level(degree, options, expected):
     ("Western Digital Corporation", "Western Digital"), ("NVIDIA", "NVIDIA"), ("", ""),
 ])
 def test_clean_company_name(raw, clean):
-    from src.automation.tools.ats_common import clean_company_name
+    from src.jobapply.tools.ats_common import clean_company_name
     assert clean_company_name(raw) == clean
 
 
 def test_prior_employment_by_the_employers_own_name():
-    from src.automation.tools.ats_common import rule_answer, with_job_location
+    from src.jobapply.tools.ats_common import rule_answer, with_job_location
     p = with_job_location(PROFILE, None, "amat", aliases=("Applied Materials",))
     assert rule_answer("Have you ever worked at Applied Materials as a regular employee, "
                        "contingent worker, intern, etc.?", p) == "No"
@@ -536,7 +555,7 @@ def test_prior_employment_by_the_employers_own_name():
 def test_a_source_prompt_is_answered_like_a_listbox():
     """Applied Materials, live: "How Did You Hear About Us?" is a selectinput
     prompt; its items get the same source answer as a listbox."""
-    from src.automation.tools.ats_common import with_job_location
+    from src.jobapply.tools.ats_common import with_job_location
     items = ["Applied Materials Corporate Website", "I currently work at/for Applied Materials",
              "Job Board or Social Media", "Staffing Agency"]
     p = with_job_location(PROFILE, None, "amat", aliases=("Applied Materials",))
@@ -667,7 +686,7 @@ def test_language_level_takes_the_first_answer_the_scale_offers():
 
 def test_a_never_worked_here_box_is_ticked_for_the_hiring_company():
     """Adobe, live 2026-11-24."""
-    from src.automation.tools.ats_common import with_job_location
+    from src.jobapply.tools.ats_common import with_job_location
     boxes = ["Employee", "Intern", "Temporary Agency or Vendor", "Other", "I have not worked for Adobe in the past."]
     q = "Have you ever worked at Adobe in the following capacity:"
     p = with_job_location(PROFILE, None, "adobe")
@@ -693,6 +712,16 @@ def test_job_country_from_the_url_when_the_location_is_a_count():
     assert wd.job_country("US-Minnesota-Maplewood", url) == "United States"
 
 
+def test_a_start_date_widget_is_answered_from_the_notice_period():
+    """Darktrace, live 2026-12-23: six jobs stopped on this required date."""
+    from datetime import datetime, timedelta
+    f = _sec("formField-9a1c", label="What is your desired start date?", kind="date")
+    want = (datetime.now() + timedelta(days=30)).strftime("%m/%d/%Y")
+    assert wd.plan_field(f, {**PROFILE, "extra_answers": [("start date", "1 month")]}) == \
+        {"action": "date", "value": want}
+    assert wd.plan_field(_sec("formField-77", label="Date of birth", kind="date"), PROFILE) is None
+
+
 def test_an_acknowledgement_date_is_today():
     """PayPal, live 2026-11-24."""
     from datetime import datetime
@@ -715,7 +744,7 @@ def test_a_job_link_falls_back_to_the_requisition_id_without_its_suffix():
                  "locationsText": "New York, NY"}]
             return type("R", (), {"status_code": 200, "raise_for_status": lambda self: None,
                                   "json": lambda self: {"total": len(postings), "jobPostings": postings}})()
-    from src.automation.tools.ats_router import parse_board_ref
+    from src.jobapply.tools.ats_router import parse_board_ref
     c = _Seq()
     ref = parse_board_ref("https://capitalone.wd12.myworkdayjobs.com/Capital_One/job/New-York-NY/"
                           "Full-Stack-Engineer-4_R1004419-1")
@@ -732,7 +761,7 @@ def test_phone_device_type_default_also_answers_a_prompt():
 
 def test_g_research_education_questions_come_from_the_profile():
     """G-Research, live 2026-12-04: three education questions on its own step."""
-    from src.automation.tools.ats_common import rule_answer
+    from src.jobapply.tools.ats_common import rule_answer
     p = build_profile(first_name="A", last_name="B", email="a@b.c", school="NTU",
                       degree="Master's Degree", discipline="Physics", school_years="2011-2013")
     assert rule_answer("What year did you graduate your highest form of study?", p) == "2013"
@@ -758,5 +787,73 @@ def test_a_required_data_is_correct_confirmation_is_ticked():
 
 def test_undisclosed_is_the_decline_option():
     """G-Research, live 2026-12-04: gender identity offers "Undisclosed"."""
-    from src.automation.tools.ats_common import decline_option
+    from src.jobapply.tools.ats_common import decline_option
     assert decline_option(["Female", "Male", "Non-Binary", "Undisclosed"]) == "Undisclosed"
+
+
+def test_listbox_closes_a_stale_menu_before_opening():
+    """Gamania (live): a menu left open by the previous field took the click,
+    so Country never opened. Escape goes first, then a single click: a listbox
+    with no aria-controls stays open for the visible-listbox fallback."""
+    from unittest.mock import MagicMock
+    page, btn = MagicMock(), MagicMock()
+    calls = MagicMock()
+    page.keyboard.press.side_effect = lambda k: calls.press(k)
+    btn.click.side_effect = lambda **kw: calls.click()
+    btn.get_attribute.return_value = None
+    page.locator.return_value.locator.return_value.all_inner_texts.return_value = [" Taiwan "]
+    texts, _ = wd.Wizard(page)._listbox_options(btn)
+    assert [c[0] for c in calls.mock_calls] == ["press", "click"]
+    assert texts == ["Taiwan"]
+
+
+def test_a_school_name_never_picks_another_university():
+    """A school question whose answer reads as a bachelor's level ("…大學")
+    must not take the degree fallback and pick a different university."""
+    from src.jobapply.tools.ats_common import Question, answer_question, build_profile
+    prof = build_profile(first_name="A", last_name="B", email="a@b.c",
+                         school="國立臺灣大學", degree="Master's Degree")
+    q = Question("s", "Which university did you attend?", "select", False, ["國立清華大學", "其他"])
+    assert answer_question(q, prof) is None
+    # The degree itself still maps by level.
+    q = Question("d", "What is your highest level of education?", "select", False, ["大學", "碩士"])
+    assert answer_question(q, prof)["value"] == "碩士"
+
+
+# ── tailored résumé ─────────────────────────────────────────────────────────
+
+def test_tailored_file_needs_a_description_and_names_the_employer(monkeypatch):
+    monkeypatch.setattr(wd, "tailored_pdf", lambda text, *_a: f"/x/{text}.pdf")
+    page = SimpleNamespace(context=SimpleNamespace(browser=SimpleNamespace(browser_type=None)))
+    job = {"job_id": "Eng_R1", "title": "Eng", "company": "acme"}
+    seen = []
+    profile = {"tailor_resume": lambda d: seen.append(d) or d["company_name"]}
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "", noop) == "" and seen == []
+    assert wd.tailored_file(page, job, profile, "Acme Inc", "<p>Go</p>", noop) == "/x/Acme Inc.pdf"
+    assert wd.tailored_file(page, job, profile, "", "<p>Go</p>", noop) == "/x/acme.pdf"
+    assert seen[0] == {"id": "Eng_R1", "title": "Eng", "content": "<p>Go</p>", "company_name": "Acme Inc"}
+
+
+def test_school_as_a_searchable_list_is_searched():
+    f = {"field": "formField-school", "kind": "selectinput", "label": "School or University",
+         "value": "", "options": [], "required": True}
+    profile = {"education": {"school": "National Example University"}}
+    assert wd.experience_plan(f, profile) == {"action": "search", "value": "National Example University"}
+    assert wd.experience_plan({**f, "value": "X"}, profile)["action"] == "keep"
+    assert wd.experience_plan(f, {"education": {}}) is None
+
+
+def test_search_hit_accepts_a_translated_name_only():
+    want = "National Example University"
+    texts = ["National Example Normal University (國立範例師範大學)", "National Example University of Arts",
+             "National Example University (國立範例大學)"]
+    assert wd.search_hit(texts, want) == 2
+    assert wd.search_hit(texts[:2], want) is None
+    assert wd.search_hit(["University of California (Berkeley)"], "University of California") is None
+
+
+def test_degree_option_prefers_the_plain_level():
+    from src.jobapply.tools.ats_common import degree_option
+    opts = ["Bachelor Degree", "Master Degree", "Master of Arts", "Master of Science"]
+    assert degree_option(opts, "Master's Degree") == "Master Degree"
+    assert degree_option(opts[2:], "Master's Degree") is None

@@ -42,9 +42,9 @@ from pathlib import Path
 
 import httpx
 
-from src.automation.tools.ats_apply_tool import _adapters, discover_with_hint
-from src.automation.tools.ats_router import BoardRef, detect_ats
-from src.automation.tools.ats_workday import split_token
+from src.jobapply.tools.ats_apply_tool import _adapters, discover_with_hint
+from src.jobapply.tools.ats_router import BoardRef, detect_ats
+from src.jobapply.tools.ats_workday import split_token
 
 ROOT = Path(__file__).resolve().parents[1]
 
