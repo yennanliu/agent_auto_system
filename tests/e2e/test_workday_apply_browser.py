@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_workday as wd
-from src.automation.tools.ats_common import build_profile
-from src.automation.tools.resume_tailor import load_resume_text
+from src.jobapply.tools import ats_workday as wd
+from src.jobapply.tools.ats_common import build_profile
+from src.jobapply.tools.resume_tailor import load_resume_text
 
 pytestmark = pytest.mark.e2e
 

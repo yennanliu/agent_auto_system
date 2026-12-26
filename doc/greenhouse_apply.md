@@ -18,7 +18,7 @@ account to authenticate.
 
 ## Answer planning
 
-The rules below are the shared, platform-neutral core in `src/automation/tools/ats_common.py`
+The rules below are the shared, platform-neutral core in `src/jobapply/tools/ats_common.py`
 (reused by every ATS adapter). Greenhouse-specific parts (standard fields, résumé / cover letter,
 education / employment blocks, EEOC and demographic surveys) stay in `greenhouse_apply_tool.py`.
 

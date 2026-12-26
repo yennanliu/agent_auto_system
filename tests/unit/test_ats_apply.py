@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools.ats_ashby import AshbyAdapter, SubmitWatch
-from src.automation.tools.ats_common import (
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools.ats_ashby import AshbyAdapter, SubmitWatch
+from src.jobapply.tools.ats_common import (
     build_profile,
     date_answer,
     rule_answer,
@@ -20,11 +20,11 @@ from src.automation.tools.ats_common import (
     standard_value,
     start_date_from_notice,
 )
-from src.automation.tools.ats_greenhouse import GreenhouseAdapter
-from src.automation.tools.ats_lever import LeverAdapter, parse_form
-from src.automation.tools.ats_router import BoardRef, detect_ats, parse_board_ref
-from src.automation.tools.ats_smartrecruiters import SmartRecruitersAdapter
-from src.automation.tools.ats_workable import WorkableAdapter
+from src.jobapply.tools.ats_greenhouse import GreenhouseAdapter
+from src.jobapply.tools.ats_lever import LeverAdapter, parse_form
+from src.jobapply.tools.ats_router import BoardRef, detect_ats, parse_board_ref
+from src.jobapply.tools.ats_smartrecruiters import SmartRecruitersAdapter
+from src.jobapply.tools.ats_workable import WorkableAdapter
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 
@@ -443,7 +443,7 @@ class _SubmitPage:
 
 
 def _submit(page, fired):
-    from src.automation.tools.ats_apply_tool import submit_and_confirm
+    from src.jobapply.tools.ats_apply_tool import submit_and_confirm
     return submit_and_confirm(page, {"platform": "x", "token": "t", "job_id": "1"}, {}, dry_run=False, label="X",
                               submit_selectors=["button"], success_texts=("Thank you",),
                               fired=fired)
@@ -544,7 +544,7 @@ def test_smartrecruiters_unknown_company_raises():
 # ── Greenhouse adapter shares the greenhouse_apply ledger ────────────────────
 
 def test_greenhouse_adapter_reads_and_writes_both_ledgers(tmp_path, monkeypatch):
-    from src.automation.tools import greenhouse_apply_tool as gh
+    from src.jobapply.tools import greenhouse_apply_tool as gh
     gh_ledger = tmp_path / "gh.json"
     monkeypatch.setenv("GREENHOUSE_LEDGER", str(gh_ledger))
     job = {"platform": "greenhouse", "token": "figma", "job_id": "1", "title": "Eng", "company": "Figma"}
@@ -693,11 +693,11 @@ def test_tool_wrapper_never_raises(mocker):
 # ── flow wiring ──────────────────────────────────────────────────────────────
 
 def test_flow_passes_profile_and_llm_callbacks(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
-    run = mocker.patch("src.automation.flows.ats_apply_flow.run_ats_apply",
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
+    run = mocker.patch("src.jobapply.flows.ats_apply_flow.run_ats_apply",
                        return_value={"applied": [], "jobs_found": 0})
-    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
-    mocker.patch("src.automation.flows.greenhouse_apply_flow.append_log")
+    mocker.patch("src.jobapply.flows.ats_apply_flow.append_log")
+    mocker.patch("src.jobapply.flows.greenhouse_apply_flow.append_log")
     mocker.patch("src.automation.harness.provider.resolve", return_value=(object(), "p", "m"))
     flow = ATSApplyFlow()
     out = flow.kickoff(inputs={"boards": "lever:acme", "first_name": "Ada", "last_name": "L",
@@ -710,10 +710,10 @@ def test_flow_passes_profile_and_llm_callbacks(mocker):
 
 
 def test_flow_passes_the_job_type_and_remote_scope_filters(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
-    run = mocker.patch("src.automation.flows.ats_apply_flow.run_ats_apply",
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
+    run = mocker.patch("src.jobapply.flows.ats_apply_flow.run_ats_apply",
                        return_value={"applied": [], "jobs_found": 0})
-    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
+    mocker.patch("src.jobapply.flows.ats_apply_flow.append_log")
     ATSApplyFlow().kickoff(inputs={"sources": "himalayas", "first_name": "Ada", "last_name": "L",
                                    "email": "a@b.c", "employment_types": "contract, part_time",
                                    "remote_scope": "worldwide, asia", "include_unknown_type": False})
@@ -738,8 +738,8 @@ def test_filter_fields_declare_their_types_and_defaults():
 
 
 def test_flow_requires_boards_and_contact(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
-    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
+    mocker.patch("src.jobapply.flows.ats_apply_flow.append_log")
     with pytest.raises(Exception, match="boards"):
         ATSApplyFlow().kickoff(inputs={"first_name": "a", "last_name": "b", "email": "c"})
 
@@ -753,7 +753,7 @@ def test_ats_apply_registered_with_shared_fields():
     assert names == [n for f in gh.fields for n in (after_boards if f.name == "boards" else (f.name,))]
     assert not next(f for f in spec.fields if f.name == "boards").required   # boards or sources
     assert "lever:palantir" in next(f for f in spec.fields if f.name == "boards").placeholder
-    assert spec.canary and spec.canary.source == "src.automation.tools.ats_lever"
+    assert spec.canary and spec.canary.source == "src.jobapply.tools.ats_lever"
 
 
 def test_smartrecruiters_paginates_by_offset():
@@ -773,7 +773,7 @@ def test_smartrecruiters_paginates_by_offset():
 
 # ── review fixes (PR #109) ───────────────────────────────────────────────────
 
-from src.automation.tools.ats_common import profile_url_field, url_path_has  # noqa: E402
+from src.jobapply.tools.ats_common import profile_url_field, url_path_has  # noqa: E402
 
 
 @pytest.mark.parametrize("label,site", [
@@ -813,7 +813,7 @@ def test_notice_period_parsing_edge_cases():
 
 @pytest.mark.parametrize("url", ["https://evilgreenhouse.io/figma", "https://notgreenhouse.io/figma/jobs/1"])
 def test_lookalike_greenhouse_hosts_are_rejected(url):
-    from src.automation.tools.greenhouse_apply_tool import parse_board_ref as gh_parse
+    from src.jobapply.tools.greenhouse_apply_tool import parse_board_ref as gh_parse
     assert parse_board_ref(url) is None and gh_parse(url) is None
 
 
@@ -873,7 +873,7 @@ def test_manual_jobs_are_still_listed_after_the_cap(runner):
 
 
 def test_greenhouse_pending_blocks_both_job_types(tmp_path, monkeypatch):
-    from src.automation.tools import greenhouse_apply_tool as gh
+    from src.jobapply.tools import greenhouse_apply_tool as gh
     monkeypatch.setenv("GREENHOUSE_LEDGER", str(tmp_path / "gh.json"))
     job = {"platform": "greenhouse", "token": "figma", "job_id": "7", "title": "Eng", "company": "Figma"}
     GreenhouseAdapter().record(str(tmp_path / "ats.json"), job, status="pending")
@@ -962,7 +962,7 @@ def test_runner_resume_folder_uploads_the_variant_matching_each_title(runner, tm
 # --- remote_scope also filters the employer board's own location (live 2026-12-22) ---
 
 def test_outside_scope_drops_jobs_pinned_to_other_countries():
-    from src.automation.tools.ats_apply_tool import _outside_scope
+    from src.jobapply.tools.ats_apply_tool import _outside_scope
     scope = ("Taiwan", "Asia", "APAC")
     for loc in ("Remote (United States)", "Canada Remote", "US | Remote | United States (Remote)",
                 "Remote - India", "Remote, USA"):
@@ -972,8 +972,8 @@ def test_outside_scope_drops_jobs_pinned_to_other_countries():
 
 
 def test_discover_applies_remote_scope_only_to_sourced_refs(monkeypatch):
-    from src.automation.tools import ats_apply_tool as t
-    from src.automation.tools.ats_router import BoardRef
+    from src.jobapply.tools import ats_apply_tool as t
+    from src.jobapply.tools.ats_router import BoardRef
     jobs = [{"platform": "greenhouse", "token": "acme", "job_id": "1", "title": "Software Engineer",
              "location": "Remote (United States)"},
             {"platform": "greenhouse", "token": "acme", "job_id": "2", "title": "Software Engineer",

@@ -399,4 +399,4 @@ Apply** 按鈕：點下去會開啟 ATS Apply 表單，`boards` 填好這些職�
 - Arbeitnow 求職板 API：<https://www.arbeitnow.com/blog/job-board-api>
 - Upwork 開發者文件（GraphQL）：<https://www.upwork.com/developer/documentation/graphql>
 - repo 內現有文件：[ats_apply.md](ats_apply.md)、[freelancer_bids.md](freelancer_bids.md)、
-  [seek_apply.md](seek_apply.md)、`src/automation/tools/ats_sources.py`（2026 年 11 月實測）
+  [seek_apply.md](seek_apply.md)、`src/jobapply/tools/ats_sources.py`（2026 年 11 月實測）

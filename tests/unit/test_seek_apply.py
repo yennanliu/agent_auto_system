@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import seek_apply_tool as sk
-from src.automation.tools.ats_common import Question, build_profile, load_ledger, with_job_location
+from src.jobapply.tools import seek_apply_tool as sk
+from src.jobapply.tools.ats_common import Question, build_profile, load_ledger, with_job_location
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -51,7 +51,7 @@ def test_resolve_site_codes_names_and_sources():
 
 
 def test_parse_seek_jobs_now_carries_the_job_id():
-    from src.automation.tools.ats_sources import parse_seek_jobs
+    from src.jobapply.tools.ats_sources import parse_seek_jobs
     data = json.loads((FIX / "ats" / "jobstreet_sg.json").read_text(encoding="utf-8"))
     jobs = parse_seek_jobs(data, "https://sg.jobstreet.com", "Singapore")
     assert jobs and all(j["url"].endswith("/job/" + j["job_id"]) for j in jobs)
@@ -572,7 +572,7 @@ def test_search_pages_until_short_page_and_dedupes(tmp_path):
 # ── flow wiring ──────────────────────────────────────────────────────────────
 
 def test_flow_requires_keywords_and_a_known_site():
-    from src.automation.flows.seek_apply_flow import SeekApplyFlow
+    from src.jobapply.flows.seek_apply_flow import SeekApplyFlow
     with pytest.raises(Exception):
         SeekApplyFlow().kickoff(inputs={"keywords": ""})
     with pytest.raises(Exception):
@@ -581,10 +581,10 @@ def test_flow_requires_keywords_and_a_known_site():
 
 def test_flow_passes_args_and_routes_link_outs_only_with_contact_details(mocker):
     captured = {}
-    mocker.patch("src.automation.flows.seek_apply_flow.run_seek_apply",
+    mocker.patch("src.jobapply.flows.seek_apply_flow.run_seek_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "jobs_found": 0, "summary": "none"})
-    from src.automation.flows.seek_apply_flow import SeekApplyFlow
+    from src.jobapply.flows.seek_apply_flow import SeekApplyFlow
 
     SeekApplyFlow().kickoff(inputs={"keywords": "python", "site": "nz", "max_applications": 3,
                                     "dry_run": False, "notice_period": "2 weeks"})
@@ -592,7 +592,7 @@ def test_flow_passes_args_and_routes_link_outs_only_with_contact_details(mocker)
     assert captured["profile"]["notice_period"] == "2 weeks"
     assert captured["relevance_fn"] is None and captured["ats_apply_fn"] is None   # no name / e-mail
 
-    ats = mocker.patch("src.automation.tools.ats_apply_tool.run_ats_apply", return_value={"applied": []})
+    ats = mocker.patch("src.jobapply.tools.ats_apply_tool.run_ats_apply", return_value={"applied": []})
     SeekApplyFlow().kickoff(inputs={"keywords": "python", "first_name": "Ada", "last_name": "Lee",
                                     "email": "ada@example.com"})
     captured["ats_apply_fn"](boards="https://jobs.lever.co/x/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",

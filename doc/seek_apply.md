@@ -8,8 +8,8 @@ job-platform plan.
 | | |
 |---|---|
 | Spec | `seek_apply` in `src/automation/spec.py` (manifest form, `dry_run` on by default) |
-| Flow | `src/automation/flows/seek_apply_flow.py` (deterministic funnel) |
-| Tool | `src/automation/tools/seek_apply_tool.py` |
+| Flow | `src/jobapply/flows/seek_apply_flow.py` (deterministic funnel) |
+| Tool | `src/jobapply/tools/seek_apply_tool.py` |
 | Login | `uv run python scripts/seek_login.py --site au` (or Admin → Sessions → *Seek* / *JobStreet*) |
 | Sessions | `data/seek_state.json` (AU / NZ), `data/jobstreet_state.json` (SG / MY / PH / ID) — git-ignored |
 | Ledger | `data/seek_applied.json`, key `seek:<job id>` (one id space across all markets) |

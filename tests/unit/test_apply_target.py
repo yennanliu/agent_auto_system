@@ -1,10 +1,10 @@
 """LinkedIn external jobs → where they are really applied to. No network."""
 import pytest
 
-from src.automation.tools import apply_target as at
-from src.automation.tools import ats_resolver as res
-from src.automation.tools.ats_paste import page_job
-from src.automation.tools.ats_router import BoardRef, detect_ats
+from src.jobapply.tools import apply_target as at
+from src.jobapply.tools import ats_resolver as res
+from src.jobapply.tools.ats_paste import page_job
+from src.jobapply.tools.ats_router import BoardRef, detect_ats
 
 UUID = "0b5e7c1a-1234-4abc-8def-0123456789ab"
 WD = "https://acme.wd3.myworkdayjobs.com/en-US/Careers"

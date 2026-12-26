@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.flows import freelancer_bids_flow as fbf
-from src.automation.tools import freelancer_tool as ft
+from src.jobapply.flows import freelancer_bids_flow as fbf
+from src.jobapply.tools import freelancer_tool as ft
 
 RAW = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "ats" / "freelancer_projects.json")
                  .read_text(encoding="utf-8"))

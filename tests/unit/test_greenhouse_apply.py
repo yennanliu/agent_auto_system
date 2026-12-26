@@ -3,7 +3,7 @@ matching, discovery (fake API client), answer planning, ledger, validator and
 flow wiring. No network, no browser."""
 import pytest
 
-from src.automation.tools import greenhouse_apply_tool as gh
+from src.jobapply.tools import greenhouse_apply_tool as gh
 
 # ── board parsing ─────────────────────────────────────────────────────────────
 
@@ -348,7 +348,7 @@ def test_validator_rejects_error():
 # ── flow ──────────────────────────────────────────────────────────────────────
 
 def test_parse_answer_requires_confidence():
-    from src.automation.flows.greenhouse_apply_flow import _parse_answer, _parse_verdict
+    from src.jobapply.flows.greenhouse_apply_flow import _parse_answer, _parse_verdict
 
     assert _parse_answer('```json\n{"answer": "Yes", "confident": true}\n```') == "Yes"
     assert _parse_answer('{"answer": "Yes", "confident": false}') == ""
@@ -358,7 +358,7 @@ def test_parse_answer_requires_confidence():
 
 
 def test_flow_raises_on_missing_required():
-    from src.automation.flows.greenhouse_apply_flow import GreenhouseApplyFlow
+    from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyFlow
 
     with pytest.raises(Exception):
         GreenhouseApplyFlow().kickoff(inputs={"boards": "figma", "first_name": "A"})
@@ -366,13 +366,13 @@ def test_flow_raises_on_missing_required():
 
 def test_flow_passes_args_and_no_llm_gates_by_default(mocker):
     captured = {}
-    mocker.patch("src.automation.flows.greenhouse_apply_flow.run_greenhouse_apply",
+    mocker.patch("src.jobapply.flows.greenhouse_apply_flow.run_greenhouse_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "jobs_found": 0, "summary": "none"})
     resolve = mocker.patch("src.automation.harness.provider.resolve",
                            return_value=(object(), "gemini", "gemini/gemini-2.5-flash"))
 
-    from src.automation.flows.greenhouse_apply_flow import GreenhouseApplyFlow
+    from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyFlow
 
     GreenhouseApplyFlow().kickoff(inputs={
         "boards": "figma", "first_name": "Ada", "last_name": "L", "email": "a@x.io",
@@ -386,13 +386,13 @@ def test_flow_passes_args_and_no_llm_gates_by_default(mocker):
 
 def test_flow_wires_gates_when_filter_and_background_set(mocker):
     captured = {}
-    mocker.patch("src.automation.flows.greenhouse_apply_flow.run_greenhouse_apply",
+    mocker.patch("src.jobapply.flows.greenhouse_apply_flow.run_greenhouse_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "jobs_found": 0, "summary": "none"})
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(object(), "gemini", "gemini/gemini-2.5-flash"))
 
-    from src.automation.flows.greenhouse_apply_flow import GreenhouseApplyFlow
+    from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyFlow
 
     GreenhouseApplyFlow().kickoff(inputs={
         "boards": "figma", "first_name": "Ada", "last_name": "L", "email": "a@x.io",
@@ -453,7 +453,7 @@ def test_run_result_leads_with_summary_and_strips_skipped_answers(tmp_path):
 
 
 def test_answer_guard_blocks_company_questions_background_doesnt_cover():
-    from src.automation.flows.greenhouse_apply_flow import _names_unmentioned_employer
+    from src.jobapply.flows.greenhouse_apply_flow import _names_unmentioned_employer
 
     job = {"company": "Figma", "token": "figma"}
     assert _names_unmentioned_employer("Why do you want to join Figma?", job, "I admire Discord.")
@@ -717,10 +717,10 @@ def test_extra_answers_still_beat_the_defaults():
 
 def test_flow_passes_default_answers(mocker):
     captured = {}
-    mocker.patch("src.automation.flows.greenhouse_apply_flow.run_greenhouse_apply",
+    mocker.patch("src.jobapply.flows.greenhouse_apply_flow.run_greenhouse_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "jobs_found": 0, "summary": "none"})
-    from src.automation.flows.greenhouse_apply_flow import GreenhouseApplyFlow
+    from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyFlow
 
     GreenhouseApplyFlow().kickoff(inputs={
         "boards": "figma", "first_name": "Ada", "last_name": "L", "email": "a@x.io",
@@ -965,7 +965,7 @@ def test_apply_to_job_logs_each_failure(mocker, opened, failed, submit, reason):
     ("soon", {}),
 ])
 def test_parse_years(text, expected):
-    from src.automation.tools.ats_common import parse_years
+    from src.jobapply.tools.ats_common import parse_years
     assert parse_years(text) == expected
 
 
@@ -987,7 +987,7 @@ def test_plan_without_education_years_adds_no_year_fields():
 
 
 def test_build_profile_carries_school_years():
-    from src.automation.tools.ats_common import build_profile
+    from src.jobapply.tools.ats_common import build_profile
     prof = build_profile(first_name="A", last_name="B", email="a@b.c", school="NTU",
                          degree="MSc", school_years="2011-2013")
     assert prof["education"]["start_year"] == "2011" and prof["education"]["end_year"] == "2013"
@@ -1069,7 +1069,7 @@ def test_closed_browser_is_relaunched_for_the_next_job(tmp_path, mocker):
 
 @pytest.mark.parametrize("loc", ["Valencia", "Málaga", "Bilbao, Spain", "Sevilla", "Madrid, España"])
 def test_spanish_cities_resolve_to_spain(loc):
-    from src.automation.tools.ats_common import job_countries
+    from src.jobapply.tools.ats_common import job_countries
     assert "spain" in job_countries(loc)
 
 
