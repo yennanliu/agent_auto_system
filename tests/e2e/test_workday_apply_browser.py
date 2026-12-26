@@ -88,7 +88,7 @@ def _password(monkeypatch, tmp_path):
     monkeypatch.setenv("WORKDAY_PASSWORD_ACME_WD1", PASSWORD)
     # Never read or write the real data/workday_accounts.json (or the Keychain).
     monkeypatch.setenv("WORKDAY_ACCOUNTS_FILE", str(tmp_path / "workday_accounts.json"))
-    monkeypatch.setattr(wd.sys, "platform", "linux")
+    monkeypatch.setattr("sys.platform", "linux")
 
 
 def _job(base):

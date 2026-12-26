@@ -412,7 +412,7 @@ def test_generated_passwords_meet_workday_rules():
 def test_password_for_reads_the_local_file(monkeypatch, _no_stored_passwords, mocker):
     real = _no_stored_passwords
     mocker.patch("src.settings_store.get_workday_password", return_value=None)
-    monkeypatch.setattr(wd.sys, "platform", "linux")
+    monkeypatch.setattr("sys.platform", "linux")
     wd.save_account("acme.wd5", "a@b.c", "local-pw", status="active")
     assert real("acme.wd5", "A@B.C") == "local-pw"
     wd.mark_account("acme.wd5", "a@b.c", "create_failed")

@@ -51,36 +51,28 @@ Returns partial results + ``warnings``; never raises out of ``run_seek_apply``.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Callable
 from urllib.parse import urlparse
 
-from bs4 import BeautifulSoup
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
 from src.jobapply.tools.ats_common import (
-    Question,
-    answer_question,
-    countries_in,
     expand_keywords,
     first_visible,
     ledger_claim,
     ledger_entry_blocks,
     load_ledger,
-    match_option,
     match_title,
     noop,
     off_loop,
-    parse_amount,
-    rule_answer,
     split_list,
     with_job_location,
 )
 from src.jobapply.tools.ats_router import detect_ats
-from src.jobapply.tools.ats_sources import _APPLY_SIGNAL, SEEK_SITES, _links, seek_search
+from src.jobapply.tools.ats_sources import SEEK_SITES, seek_search
 
 # ── markets ──────────────────────────────────────────────────────────────────
 
@@ -102,7 +94,34 @@ SESSION_STATE = {  # session name → (env var, default storage_state path)
     "seek": ("SEEK_STORAGE_STATE", "data/seek_state.json"),
     "jobstreet": ("JOBSTREET_STORAGE_STATE", "data/jobstreet_state.json"),
 }
-LOGIN_SCRIPT = "uv run python scripts/seek_login.py"
+
+from src.jobapply.tools.seek_wizard import (  # noqa: E402, F401, I001 — moved out; re-exported
+    LOGIN_SCRIPT,
+    STOP_STATUSES,
+    SessionError,
+    _ALREADY_APPLIED,
+    _CHALLENGE_MARKERS,
+    _CLOSED,
+    _ERROR_SELECTORS,
+    _LOGIN_HOSTS,
+    _LOGIN_PATHS,
+    _MAX_STEPS,
+    _STAR,
+    _STEP_HEADINGS,
+    _STEP_PATHS,
+    _clean_label,
+    _group_label,
+    _headings,
+    _label_text,
+    _optional,
+    _page_text,
+    _personalise,
+    _required,
+    classify_step,
+    form_errors,
+    read_questions,
+    walk_wizard,
+)
 # Shared by every seek_apply run and market; keys are "seek:<job id>".
 DEFAULT_LEDGER_PATH = "data/seek_applied.json"
 _MAX_SEARCHES = 5     # undocumented API: keep the footprint small (as ats_sources)
@@ -128,462 +147,24 @@ def site_info(site: str) -> dict:
 def ledger_key(job_id: str) -> str:
     return f"seek:{job_id}"
 
-
-# ── job details over GraphQL (no login, no browser) ──────────────────────────
-
-_JOB_DETAILS_QUERY = (
-    "query($jobId: ID!) { jobDetails(id: $jobId) { job { id title isExpired isLinkOut status "
-    "advertiser { name } location { label } content(platform: WEB) "
-    "products { questionnaire { questions } } } } }"
+from src.jobapply.tools.seek_answers import (  # noqa: E402, F401, I001 — moved out; re-exported
+    _JOB_DETAILS_QUERY,
+    _NOTICE_Q,
+    _RIGHT_TO_WORK,
+    _SALARY_Q,
+    _SPONSOR_OPT,
+    _YES_NO,
+    _amount_k,
+    _authorized_country,
+    _extra_answer,
+    fetch_job_details,
+    offsite_ats_url,
+    parse_job_details,
+    plan_seek_questions,
+    prescreen,
+    salary_option,
+    seek_rule,
 )
-
-
-def fetch_job_details(client, base: str, job_id: str) -> dict | None:
-    """The job's details from Seek's GraphQL (a GET: read-only), parsed by
-    ``parse_job_details``. None when Seek doesn't know the job. Raises on an
-    HTTP error (the caller turns that into a warning)."""
-    resp = client.get(f"{base}/graphql", params={
-        "query": _JOB_DETAILS_QUERY, "variables": json.dumps({"jobId": str(job_id)})})
-    resp.raise_for_status()
-    return parse_job_details(resp.json())
-
-
-def parse_job_details(data: dict) -> dict | None:
-    """GraphQL ``jobDetails`` response → ``{job_id, title, company, location,
-    expired, link_out, questions, content}``; None for an unknown job."""
-    job = (((data or {}).get("data") or {}).get("jobDetails") or {}).get("job")
-    if not isinstance(job, dict) or not job.get("id"):
-        return None
-    products = job.get("products") or {}
-    questionnaire = products.get("questionnaire") or {}
-    questions = [q.strip() for q in questionnaire.get("questions") or [] if isinstance(q, str) and q.strip()]
-    status = str(job.get("status") or "")
-    return {
-        "job_id": str(job["id"]),
-        "title": (job.get("title") or "").strip(),
-        "company": ((job.get("advertiser") or {}).get("name") or "").strip(),
-        "location": ((job.get("location") or {}).get("label") or "").strip(),
-        "expired": bool(job.get("isExpired")) or (bool(status) and status.lower() != "active"),
-        "link_out": bool(job.get("isLinkOut")),
-        "questions": questions,
-        "content": job.get("content") or "",
-    }
-
-
-def offsite_ats_url(content_html: str) -> str:
-    """An ATS *job* link the ad itself presents as how to apply ("Apply via
-    https://jobs.lever.co/acme/<uuid>"), or "". A bare board link is not
-    enough: it names every opening at the company, not this one."""
-    for link in _links(content_html or "", need=_APPLY_SIGNAL):
-        ref = detect_ats(link)
-        if ref is not None and ref.supported and ref.job_id:
-            return link
-    return ""
-
-
-# ── answer planning: Seek's guard rules + the shared planner ─────────────────
-
-_RIGHT_TO_WORK = re.compile(r"right to work|work(ing)? rights|visa status|work visa|"
-                            r"(eligible|eligibility|authori[sz]ed|entitled) to work", re.I)
-_SPONSOR_OPT = re.compile(r"sponsor|require (a )?(work )?visa|need (a )?(work )?visa", re.I)
-_NOTICE_Q = re.compile(r"\bnotice\b|how soon|when can you start|available to start", re.I)
-_SALARY_Q = re.compile(r"salary|remuneration|compensation|pay expectation|expected (base )?pay", re.I)
-_YES_NO = {"yes", "no"}
-
-
-def _extra_answer(label: str, profile: dict) -> str | None:
-    """The user's own "keyword: answer" line for this label, if any."""
-    lbl = label.lower()
-    return next((v for kw, v in profile.get("extra_answers") or [] if kw.lower() in lbl), None)
-
-
-def _authorized_country(label: str, profile: dict, site_country: str) -> bool | None:
-    """Is the candidate authorized to work in the country the question (or the
-    market) is about? None when no authorized_countries list was given."""
-    allowed = profile.get("authorized_countries") or set()
-    if not allowed:
-        return None
-    named = countries_in(label) or countries_in(site_country)
-    return bool(named) and named <= allowed
-
-
-def _amount_k(text: str) -> float | None:
-    """"$80k" → 80000, "$120,000" → 120000, "100000 AUD / year" → 100000."""
-    m = re.search(r"(\d[\d,.\s]*)\s*(k)?\b", text or "", re.I)
-    if not m:
-        return None
-    num = parse_amount(m.group(1).strip())
-    if num is None:
-        return None
-    value = float(num)
-    return value * 1000 if m.group(2) else value
-
-
-def salary_option(options: list[str], salary: str) -> str | None:
-    """The salary-band option nearest the expected salary ("$90k" for 92000).
-    None unless the expectation parses and the options are amounts."""
-    want = _amount_k(salary)
-    if not want:
-        return None
-    priced = [(abs(v - want), o) for o in options if (v := _amount_k(o))]
-    return min(priced)[1] if priced else None
-
-
-def seek_rule(q: Question, profile: dict, site_country: str):
-    """Seek-specific rules, consulted BEFORE the shared planner. Returns an
-    answer value, ``"__skip__"`` (leave unanswered — the job is skipped if the
-    question is required) or None (no Seek rule: use the shared planner)."""
-    label, options = q.label, q.options
-    statements = q.kind in ("select", "multiselect") and options \
-        and not {o.strip().lower() for o in options} <= _YES_NO
-    if _RIGHT_TO_WORK.search(label) and statements:
-        # "Which statement best describes your right to work in Australia?"
-        # Seek lists citizen / PR / visa kinds / sponsorship. The shared
-        # planner would read an inferred "No" into "…visa with NO restrictions",
-        # so this question is ONLY answered from the user's own extra answer
-        # or, when they are not authorized there, the sponsorship statement.
-        own = _extra_answer(label, profile)
-        if own:
-            return match_option(options, own) or "__skip__"
-        if _authorized_country(label, profile, site_country) is False:
-            return next((o for o in options if _SPONSOR_OPT.search(o)), None) or "__skip__"
-        return "__skip__"  # citizen vs PR vs which visa: not ours to guess
-    if _NOTICE_Q.search(label) and profile.get("notice_period") and not _extra_answer(label, profile):
-        if q.kind == "text":
-            return profile["notice_period"]
-        hit = match_option(options, profile["notice_period"])
-        if hit:
-            return hit
-    if _SALARY_Q.search(label) and q.kind in ("select", "multiselect") and profile.get("salary") \
-            and not _extra_answer(label, profile):
-        hit = salary_option(options, profile["salary"])
-        if hit:
-            return hit
-    return None
-
-
-def plan_seek_questions(questions: list[Question], profile: dict, site_country: str,
-                        answer_fn: Callable[[str, str, list[str]], str] | None = None,
-                        ) -> tuple[list[dict], list[str]]:
-    """Like ``ats_common.plan_questions``, with ``seek_rule`` first. Returns
-    ``(answers, unanswered required labels)`` — skip the job when the second
-    list is not empty."""
-    answers: list[dict] = []
-    unanswered: list[str] = []
-    for q in questions:
-        rule = seek_rule(q, profile, site_country)
-        if rule == "__skip__":
-            a = None
-        elif rule is not None:
-            value = [rule] if q.kind == "multiselect" and not isinstance(rule, list) else rule
-            a = {"field": q.key, "kind": q.kind, "value": value, "label": q.label}
-        else:
-            a = answer_question(q, profile, answer_fn)
-        if a is not None:
-            answers.append(a)
-        elif q.required:
-            unanswered.append(q.label or "(unlabelled question)")
-    return answers, unanswered
-
-
-def prescreen(labels: list[str], profile: dict) -> list[str]:
-    """Questionnaire labels (from GraphQL, before any browser) that the shared
-    rules refuse to guess — e.g. work authorization for a job in a country
-    that can't be determined. Such a job is skipped without opening it."""
-    return [lbl for lbl in labels if rule_answer(lbl, profile) == "__skip__"]
-
-
-# ── wizard page reading (pure; HTML → step / questions) ──────────────────────
-
-# URL path suffixes after /job/<id>/apply, most specific first. UNVERIFIED
-# against a logged-in session (see module docstring) — the heading table below
-# is the fallback when a path is not recognised.
-_STEP_PATHS = (
-    ("success", ("/apply/success", "/apply/confirmation", "/apply/submitted")),
-    ("review", ("/apply/review",)),
-    ("questions", ("/apply/role-requirements", "/apply/questions", "/apply/employer-questions")),
-    ("profile", ("/apply/profile", "/apply/update-profile")),
-    ("documents", ("/apply/documents", "/apply")),
-)
-_STEP_HEADINGS = (
-    ("success", re.compile(r"application (has been |was )?(sent|submitted)|you.?ve applied", re.I)),
-    ("review", re.compile(r"review (and|&) submit|review your application", re.I)),
-    ("questions", re.compile(r"answer employer questions|employer questions", re.I)),
-    ("profile", re.compile(r"update (your )?(seek|jobstreet) profile|update your profile", re.I)),
-    ("documents", re.compile(r"choose documents|choose your documents", re.I)),
-)
-_LOGIN_HOSTS = ("login.seek.com", "login.jobstreet.com", "auth.seek.com")
-_LOGIN_PATHS = ("/oauth/login", "/sign-in", "/signin", "/login")
-_CHALLENGE_MARKERS = ("Just a moment", "Verify you are human", "Checking your browser")
-_ALREADY_APPLIED = re.compile(r"you(?: have|'ve|’ve)? already applied|you applied (on|for this)", re.I)
-_CLOSED = re.compile(r"no longer (advertised|available|accepting)|this job (has )?expired|"
-                     r"job (ad )?(is )?no longer", re.I)
-_ERROR_SELECTORS = ("[aria-invalid='true']", "[role='alert']", "[data-automation*='error']")
-
-
-def _page_text(soup) -> str:
-    return " ".join(soup.get_text(" ").split())
-
-
-def _headings(soup) -> str:
-    return " | ".join(" ".join(h.get_text(" ").split()) for h in soup.find_all(["h1", "h2", "h3"]))
-
-
-def classify_step(url: str, html: str) -> str:
-    """Which wizard step a page is: ``documents`` · ``questions`` · ``profile``
-    · ``review`` · ``success`` — or ``login`` (session expired), ``challenge``
-    (bot check), ``already_applied``, ``closed``, ``unknown``."""
-    soup = BeautifulSoup(html or "", "html.parser")
-    title = (soup.title.get_text() if soup.title else "") or ""
-    text = _page_text(soup)
-    if any(m in title or m in text[:600] for m in _CHALLENGE_MARKERS):
-        return "challenge"
-    u = urlparse(url or "")
-    host, path = (u.netloc or "").lower(), (u.path or "").rstrip("/").lower()
-    if any(h in host for h in _LOGIN_HOSTS) or any(path.endswith(p) or f"{p}/" in path for p in _LOGIN_PATHS):
-        return "login"
-    heads = _headings(soup)
-    if _ALREADY_APPLIED.search(heads) or _ALREADY_APPLIED.search(text[:2000]):
-        return "already_applied"
-    for step, suffixes in _STEP_PATHS:
-        if any(path.endswith(s) for s in suffixes) and "/apply" in path:
-            return step
-    for step, pat in _STEP_HEADINGS:
-        if pat.search(heads):
-            return step
-    if _CLOSED.search(text[:3000]):
-        return "closed"
-    return "unknown"
-
-
-def form_errors(html: str) -> list[str]:
-    """Visible validation messages on a wizard page (best-effort)."""
-    soup = BeautifulSoup(html or "", "html.parser")
-    out: list[str] = []
-    for el in soup.select("[role='alert'], [data-automation*='error'], .error, [id$='-message']"):
-        t = " ".join(el.get_text(" ").split())
-        if t and t not in out and len(t) < 300:
-            out.append(t)
-    return out[:5]
-
-
-_STAR = re.compile(r"\s*[*✱]\s*$|\s*\((required|optional)\)\s*$", re.I)
-
-
-def _clean_label(text: str) -> str:
-    t = " ".join((text or "").split())
-    for _ in range(2):
-        t = _STAR.sub("", t)
-    return t.strip()
-
-
-def _label_text(soup, el) -> str:
-    ids = (el.get("aria-labelledby") or "").split()
-    if ids:
-        parts = [soup.find(id=i) for i in ids]
-        txt = " ".join(p.get_text(" ") for p in parts if p is not None)
-        if txt.strip():
-            return txt
-    if el.get("id"):
-        lab = soup.find("label", attrs={"for": el["id"]})
-        if lab is not None:
-            return lab.get_text(" ")
-    parent = el.find_parent("label")
-    if parent is not None:
-        return parent.get_text(" ")
-    return el.get("aria-label") or el.get("placeholder") or ""
-
-
-def _group_label(soup, inputs) -> str:
-    """The question text of a radio / checkbox group: its fieldset legend, or
-    the label of the element named by the group's aria-labelledby."""
-    first = inputs[0]
-    group = first.find_parent(attrs={"role": re.compile("radiogroup|group")})
-    if group is not None and group.get("aria-labelledby"):
-        txt = " ".join(t.get_text(" ") for i in group["aria-labelledby"].split()
-                       if (t := soup.find(id=i)) is not None)
-        if txt.strip():
-            return txt
-    fs = first.find_parent("fieldset")
-    if fs is not None and fs.find("legend") is not None:
-        return fs.find("legend").get_text(" ")
-    if group is not None and group.get("aria-label"):
-        return group["aria-label"]
-    return ""
-
-
-def _optional(text: str) -> bool:
-    return bool(re.search(r"\(optional\)", text or "", re.I))
-
-
-def _required(el, label_raw: str, default: bool) -> bool:
-    if el.has_attr("required") or (el.get("aria-required") or "").lower() == "true":
-        return True
-    if re.search(r"[*✱]\s*$|\(required\)", label_raw or "", re.I):
-        return True
-    return default and not _optional(label_raw)
-
-
-def read_questions(html: str, required_default: bool = True) -> list[Question]:
-    """The employer questions on a wizard page, as shared ``Question``s.
-
-    ``key`` encodes how to fill it: ``"<control>|<attr>=<value>"`` where control
-    is select / radio / checkbox / text and attr is ``id`` or ``name``. A field
-    with no required marker counts as required unless it says "(optional)"
-    (``required_default``): Seek's employer questions are compulsory, and a
-    false "required" only ever skips a job, never sends a guess."""
-    soup = BeautifulSoup(html or "", "html.parser")
-    scope = max(soup.find_all("form"), key=lambda f: len(f.find_all(["input", "select", "textarea"])),
-                default=None) or soup
-    out: list[Question] = []
-    seen_groups: set[str] = set()
-    for el in scope.find_all(["select", "input", "textarea"]):
-        tag = el.name
-        typ = (el.get("type") or "text").lower() if tag == "input" else tag
-        if typ in ("hidden", "submit", "button", "file", "search", "image", "reset"):
-            continue
-        if el.has_attr("disabled"):
-            continue
-        if typ in ("radio", "checkbox"):
-            name = el.get("name") or el.get("id") or ""
-            if not name or name in seen_groups:
-                continue
-            seen_groups.add(name)
-            inputs = [i for i in scope.find_all("input", attrs={"type": typ}) if (i.get("name") or i.get("id")) == name]
-            options = [_clean_label(_label_text(soup, i)) or (i.get("value") or "") for i in inputs]
-            raw = _group_label(soup, inputs)
-            if not raw and len(inputs) == 1:
-                raw = _label_text(soup, inputs[0])  # a lone "I agree…" box
-            attr = "name" if el.get("name") else "id"
-            kind = "multiselect" if typ == "checkbox" and len(inputs) > 1 else "select"
-            req = any(_required(i, raw, required_default and typ == "radio") for i in inputs) or \
-                (typ == "checkbox" and len(inputs) > 1 and required_default and not _optional(raw))
-            out.append(Question(f"{typ}|{attr}={name}", _clean_label(raw), kind, req,
-                                [o for o in options if o]))
-            continue
-        ident = ("id", el["id"]) if el.get("id") else ("name", el.get("name") or "")
-        if not ident[1]:
-            continue
-        raw = _label_text(soup, el)
-        if tag == "select":
-            opts = [" ".join(o.get_text(" ").split()) for o in el.find_all("option")
-                    if (o.get("value") or "").strip() and not o.has_attr("disabled")]
-            opts = [o for o in opts if o and not re.match(r"^(select|choose|please select)\b", o, re.I)]
-            out.append(Question(f"select|{ident[0]}={ident[1]}", _clean_label(raw), "select",
-                                _required(el, raw, required_default), opts))
-        else:
-            out.append(Question(f"text|{ident[0]}={ident[1]}", _clean_label(raw), "text",
-                                _required(el, raw, required_default)))
-    return out
-
-
-# ── the wizard walker (pure logic over a driver; unit-tested with a fake) ────
-
-_MAX_STEPS = 10
-STOP_STATUSES = ("session_expired", "blocked")  # every later job would fail the same way
-
-
-class SessionError(RuntimeError):
-    """The browser / saved session could not be opened: no job can be applied."""
-
-
-def walk_wizard(driver, job: dict, plan_fn: Callable[[list[Question]], tuple[list[dict], list[str]]],
-                *, cover_letter: str = "", resume_name: str = "", dry_run: bool = True,
-                on_submit: Callable[[], bool] | None = None, log: Callable = noop) -> dict:
-    """Walk one Quick Apply wizard. ``driver`` does the browser work
-    (``open``, ``snapshot``, ``choose_documents``, ``fill``, ``click``,
-    ``wait_success``); this function decides. Returns a result entry whose
-    ``status`` is prepared · submitted · unconfirmed · skipped · failed ·
-    session_expired · blocked. ``on_submit`` is called immediately before the
-    Submit click (the ledger marks the job "pending"); False → not sent."""
-    entry = {k: job.get(k, "") for k in ("job_id", "url", "title", "company", "location")}
-    driver.open(job)
-    last = None
-    repeats = 0
-    for _ in range(_MAX_STEPS):
-        url, html = driver.snapshot()
-        step = classify_step(url, html)
-        log(f"  · step: {step}")
-        key = (step, (url or "").split("?")[0])
-        repeats = repeats + 1 if key == last else 0
-        last = key
-        if step == "login":
-            return {**entry, "status": "session_expired", "submitted": False,
-                    "reason": f"Seek asked to sign in — the saved session expired; re-run `{LOGIN_SCRIPT}`"}
-        if step == "challenge":
-            return {**entry, "status": "blocked", "submitted": False,
-                    "reason": "Seek answered with its bot check (Cloudflare) instead of the form"}
-        if step == "already_applied":
-            return {**entry, "status": "skipped", "submitted": False, "reason": "already applied (Seek)"}
-        if step == "closed":
-            return {**entry, "status": "skipped", "submitted": False, "reason": "job no longer advertised"}
-        if step == "unknown":
-            heads = _headings(BeautifulSoup(html or "", "html.parser"))[:120]
-            return {**entry, "status": "skipped", "submitted": False, "unknown_step": True,
-                    "reason": f"unrecognised Quick Apply page ({urlparse(url or '').path or url!r}, "
-                              f"headings: {heads or 'none'}) — layout changed? skipped, nothing sent"}
-        if repeats >= 2:
-            errs = form_errors(html)
-            return {**entry, "status": "skipped", "submitted": False,
-                    "reason": f"stuck on the '{step}' step"
-                              + (f" — the form says: {'; '.join(errs)}" if errs else "")}
-        if step == "success":
-            # Reached without our Submit: the wizard's success page is only
-            # ever shown after a submission (ours or an earlier one).
-            return {**entry, "status": "skipped", "submitted": False,
-                    "reason": "Seek shows this job as already applied (success page)"}
-        if step == "documents":
-            for note in driver.choose_documents(resume_name=resume_name,
-                                                cover_letter=_personalise(cover_letter, job)) or []:
-                log(f"  · {note}")
-            if repeats == 1 and form_errors(html):
-                return {**entry, "status": "skipped", "submitted": False,
-                        "reason": "documents step rejected: " + "; ".join(form_errors(html))}
-            driver.click("continue")
-            continue
-        if step == "questions":
-            questions = read_questions(html)
-            answers, unanswered = plan_fn(questions)
-            if unanswered:
-                return {**entry, "status": "skipped", "submitted": False, "unanswered": unanswered,
-                        "reason": "unanswered required question(s): "
-                                  + "; ".join(u[:70] for u in unanswered[:3])}
-            if repeats == 1:
-                errs = form_errors(html)
-                if errs:
-                    return {**entry, "status": "skipped", "submitted": False,
-                            "reason": "the employer form rejected our answers: " + "; ".join(errs)}
-            driver.fill(answers)
-            entry["answers"] = [{"label": a["label"], "value": a["value"]} for a in answers]
-            driver.click("continue")
-            continue
-        if step == "profile":
-            driver.click("continue")  # never edit the user's Seek profile
-            continue
-        if step == "review":
-            if dry_run:
-                return {**entry, "status": "prepared", "submitted": False, "reason": "dry_run"}
-            if on_submit is not None and on_submit() is False:
-                return {**entry, "status": "skipped", "submitted": False,
-                        "reason": "claim lost to another run before Submit — not sent"}
-            if not driver.click("submit"):
-                return {**entry, "status": "failed", "submitted": False,
-                        "reason": "no Submit button on the review page"}
-            if driver.wait_success():
-                return {**entry, "status": "submitted", "submitted": True,
-                        "confirmation": "Seek showed its application-sent page"}
-            return {**entry, "status": "unconfirmed", "submitted": False,
-                    "reason": "clicked Submit but never saw Seek's success page"}
-    return {**entry, "status": "failed", "submitted": False,
-            "reason": f"did not reach review within {_MAX_STEPS} steps"}
-
-
-def _personalise(text: str, job: dict) -> str:
-    """``{company}`` / ``{title}`` in the cover letter → this job's."""
-    out = (text or "").strip()
-    for k in ("company", "title"):
-        out = out.replace("{" + k + "}", job.get(k) or "")
-    return out
 
 
 # ── Playwright driver (needs a live, logged-in session — not unit-tested) ────
