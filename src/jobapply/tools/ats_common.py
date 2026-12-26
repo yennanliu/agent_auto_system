@@ -26,12 +26,17 @@ existing imports keep working. New code should import from ``core`` directly.
 from src.jobapply.core.browser import (  # noqa: F401
     STEALTH_ARGS,
     STEALTH_IGNORE,
+    captcha_challenge,
+    captcha_wait_s,
     first_visible,
+    headless_run,
     launch_browser,
     noop,
     off_loop,
+    save_evidence,
     url_path_has,
     visible_text,
+    wait_for_human,
 )
 from src.jobapply.core.geo import (  # noqa: F401
     _ANYWHERE,

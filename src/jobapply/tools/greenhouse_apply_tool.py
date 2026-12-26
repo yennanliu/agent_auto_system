@@ -51,6 +51,7 @@ from pydantic import BaseModel
 
 from src.jobapply.tools.ats_common import (
     build_profile,
+    captcha_challenge,
     countries_in,  # noqa: F401 — re-exported for callers / tests
     expand_keywords,  # noqa: F401 — re-exported for callers / tests
     first_visible,
@@ -63,9 +64,11 @@ from src.jobapply.tools.ats_common import (
     off_loop,
     parse_extra_answers,
     parse_start,
+    save_evidence,
     split_list,
     url_path_has,
     visible_text,
+    wait_for_human,
     years_option,
 )
 from src.jobapply.tools.ats_common import record_applied as _record_applied
@@ -423,23 +426,44 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
         log(f"↷ {job['job_id']}: claim lost before Submit — not sending")
         return entry
     submit.click(timeout=8000)
+
+    def confirmed() -> bool:
+        return bool(url_path_has(page.url or "", ("confirmation",))
+                    or visible_text(page, _SUCCESS_TEXTS))
+
+    def asked_for_code() -> bool:
+        return bool(visible_text(page, _VERIFY_TEXTS))
+
+    captcha = ""
     for _ in range(30):
         page.wait_for_timeout(500)
-        if url_path_has(page.url or "", ("confirmation",)) or visible_text(page, _SUCCESS_TEXTS):
+        if not captcha:
+            captcha = captcha_challenge(page)
+            if captcha:  # a person may solve it in the headed window
+                wait_for_human(page, lambda: confirmed() or asked_for_code(), captcha, jid, log)
+        if confirmed():
             entry.update(status="submitted", submitted=True,
                          confirmation="Greenhouse confirmation page shown")
             log(f"✓ {job['token']}/{job['job_id']}: submitted AND confirmed")
             return entry
-        if visible_text(page, _VERIFY_TEXTS):
+        if asked_for_code():
             entry.update(status="needs_verification", submitted=False,
                          reason="Greenhouse e-mailed a security code; finish this one by hand")
             log(f"⚠ {job['job_id']}: e-mail security code required — NOT counting as applied")
             return entry
+        if captcha:
+            break  # the human wait already ran its course
     errors = _form_errors(page)
-    entry.update(status="unconfirmed", submitted=False,
-                 reason=("form rejected: " + " | ".join(errors)) if errors
-                 else "clicked Submit but no confirmation page")
-    log(f"⚠ {jid}: submit unconfirmed ({entry['reason']}) — NOT counting as applied")
+    reason = ("form rejected: " + " | ".join(errors)) if errors \
+        else "clicked Submit but no confirmation page"
+    if captcha:
+        reason += f" ({captcha} challenge after Submit was not solved)"
+    entry.update(status="unconfirmed", submitted=False, reason=reason)
+    evidence = save_evidence(page, jid)
+    if evidence:
+        entry["evidence"] = evidence
+    log(f"⚠ {jid}: submit unconfirmed ({entry['reason']}) — NOT counting as applied"
+        + (f" (screenshot: {evidence})" if evidence else ""))
     return entry
 
 

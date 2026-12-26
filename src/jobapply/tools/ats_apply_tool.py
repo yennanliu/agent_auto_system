@@ -35,6 +35,7 @@ from src.jobapply.tools.ats_common import (
     EMPLOYMENT_TYPES,
     ListingFilter,
     build_profile,
+    captcha_challenge,
     first_visible,
     interleave,
     job_countries,
@@ -45,10 +46,12 @@ from src.jobapply.tools.ats_common import (
     off_loop,
     parse_employment_types,
     record_applied,
+    save_evidence,
     scope_matches,
     split_list,
     url_path_has,
     visible_text,
+    wait_for_human,
 )
 from src.jobapply.tools.ats_paste import (
     MAX_PASTED_FETCHES,
@@ -239,11 +242,26 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
     if before_click is not None:
         before_click()
     submit.click(timeout=8000)
+
+    def confirmed() -> bool:
+        return bool(url_path_has(page.url or "", success_path_segments)
+                    or visible_text(page, success_texts))
+
+    def asked_for_code() -> bool:
+        return bool(verify_texts and visible_text(page, verify_texts))
+
+    captcha = ""
     clicks = 1
     for tick_no in range(1, 41):
         page.wait_for_timeout(500)
-        if fired is not None and not fired() and clicks <= reclicks and tick_no == clicks * 8:
+        if not captcha:
+            captcha = captcha_challenge(page)
+            if captcha:  # a person may solve it in the headed window
+                wait_for_human(page, lambda: confirmed() or asked_for_code(), captcha, jid, log)
+        if (not captcha and fired is not None and not fired() and clicks <= reclicks
+                and tick_no == clicks * 8):
             # 4 s after the last click and nothing was sent: the click was ignored.
+            # (Never while a CAPTCHA is up: that click was answered, not ignored.)
             again = first_visible(page, submit_selectors)
             if again is not None:
                 log(f"↻ {jid}: Submit click was not sent — clicking again ({clicks + 1})")
@@ -251,17 +269,18 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                     before_click()
                 again.click(timeout=8000)
                 clicks += 1
-        url = page.url or ""
-        if url_path_has(url, success_path_segments) or visible_text(page, success_texts):
+        if confirmed():
             entry.update(status="submitted", submitted=True,
                          confirmation=f"{label} confirmation shown")
             log(f"✓ {jid}: submitted AND confirmed")
             return entry
-        if verify_texts and visible_text(page, verify_texts):
+        if asked_for_code():
             entry.update(status="needs_verification", submitted=False,
                          reason=f"{label} asked for an e-mailed code; finish this one by hand")
             log(f"⚠ {jid}: verification required — NOT counting as applied")
             return entry
+        if captcha:
+            break  # the human wait already ran its course
     errors = []
     if error_selector:
         try:
@@ -271,18 +290,24 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                      .map(e => e.innerText.trim().slice(0, 120)).slice(0, 3)""", error_selector)
         except Exception:  # noqa: BLE001
             errors = []
+    captcha_note = f" ({captcha} challenge after Submit was not solved)" if captcha else ""
     if fired is not None and not fired():
         # Provably never sent: a plain failure, so a later run may try again
         # (an "unconfirmed" entry would block the resend for good).
         entry.update(status="failed", submitted=False,
-                     reason=("form rejected: " + " | ".join(errors)) if errors
-                     else f"Submit clicked {clicks}x but the application was never sent")
+                     reason=(("form rejected: " + " | ".join(errors)) if errors
+                             else f"Submit clicked {clicks}x but the application was never sent")
+                     + captcha_note)
         log(f"✗ {jid}: the form never sent the application — not counted, safe to retry")
         return entry
-    entry.update(status="unconfirmed", submitted=False,
-                 reason=("form rejected: " + " | ".join(errors)) if errors
-                 else "clicked Submit but no confirmation")
-    log(f"⚠ {jid}: submit unconfirmed — NOT counting as applied")
+    reason = (("form rejected: " + " | ".join(errors)) if errors
+              else "clicked Submit but no confirmation") + captcha_note
+    entry.update(status="unconfirmed", submitted=False, reason=reason)
+    evidence = save_evidence(page, jid)
+    if evidence:
+        entry["evidence"] = evidence
+    log(f"⚠ {jid}: submit unconfirmed — NOT counting as applied"
+        + (f" (screenshot: {evidence})" if evidence else ""))
     return entry
 
 
