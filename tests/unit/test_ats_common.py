@@ -9,8 +9,8 @@ import json
 
 import pytest
 
-from src.automation.tools import ats_common as ac
-from src.automation.tools.ats_common import Question
+from src.jobapply.tools import ats_common as ac
+from src.jobapply.tools.ats_common import Question
 
 PROFILE = {
     "first_name": "Ada", "last_name": "Lovelace", "location": "Taipei, Taiwan",
@@ -157,7 +157,7 @@ def test_ledger_claim_blocks_a_second_run_and_sees_new_disk_entries(tmp_path):
 
 _CLAIM_IN_SUBPROCESS = """
 import sys, time
-from src.automation.tools import ats_common as ac
+from src.jobapply.tools import ats_common as ac
 with ac.ledger_claim(sys.argv[1], "acme/1") as claim:
     print("got" if claim else "taken", flush=True)
     time.sleep(1.5)            # hold the claim while the other processes try
@@ -234,7 +234,7 @@ def test_profile_field_parsers():
 def test_greenhouse_reexports_stay_compatible():
     """Greenhouse is the first adapter on the shared core; its old names must
     keep resolving to the shared implementations."""
-    from src.automation.tools import greenhouse_apply_tool as gh
+    from src.jobapply.tools import greenhouse_apply_tool as gh
     assert gh.match_option is ac.match_option
     assert gh._years_option is ac.years_option
     assert gh.load_ledger is ac.load_ledger
@@ -1076,7 +1076,7 @@ def test_current_annual_compensation_is_not_the_expectation():
 
 
 def test_saved_answer_naming_several_options_ticks_all_of_them():
-    from src.automation.tools.ats_common import Question, answer_question
+    from src.jobapply.tools.ats_common import Question, answer_question
     label = "Please select up to 3 programming languages you are familiar with"
     opts = ["Java Beginner", "Java Advanced", "Python Advanced", "JavaScript Advanced"]
     q = Question(label, label, "multiselect", True, opts)

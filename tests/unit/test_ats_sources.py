@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools import ats_sources as src
-from src.automation.tools.ats_router import BoardRef
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools import ats_sources as src
+from src.jobapply.tools.ats_router import BoardRef
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 # Working Nomads /job/go/<id> → Location, as answered live (Dec 2026).
@@ -547,10 +547,10 @@ def test_needs_boards_or_sources(run):
 
 
 def test_flow_accepts_sources_without_boards(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
-    runner = mocker.patch("src.automation.flows.ats_apply_flow.run_ats_apply",
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
+    runner = mocker.patch("src.jobapply.flows.ats_apply_flow.run_ats_apply",
                           return_value={"applied": [], "jobs_found": 0})
-    mocker.patch("src.automation.flows.ats_apply_flow.append_log")
+    mocker.patch("src.jobapply.flows.ats_apply_flow.append_log")
     ATSApplyFlow().kickoff(inputs={"sources": "hn", "first_name": "a", "last_name": "b", "email": "c"})
     assert runner.call_args.kwargs["sources"] == "hn" and runner.call_args.kwargs["boards"] == ""
 
@@ -626,7 +626,7 @@ def test_arbeitnow_reads_links_in_entity_encoded_descriptions():
 # ── job type / remote scope filters (part 2) ─────────────────────────────────
 
 def _f(types="", scope="", unknown=True):
-    from src.automation.tools.ats_common import ListingFilter, parse_employment_types, split_list
+    from src.jobapply.tools.ats_common import ListingFilter, parse_employment_types, split_list
     return ListingFilter(parse_employment_types(types)[0], split_list(scope), unknown)
 
 
@@ -759,7 +759,7 @@ def test_seek_and_arbeitnow_listings_are_filtered_by_their_own_type_labels():
 
 
 def test_blank_scope_entries_are_ignored_and_unknown_type_switch_reaches_the_run(tmp_path, mocker):
-    from src.automation.tools.ats_common import ListingFilter
+    from src.jobapply.tools.ats_common import ListingFilter
     assert ListingFilter([], ["", "  "]).active is False
     mocker.patch.object(src, "SOURCES", {"remoteok": src.remoteok_source})
     kw = dict(first_name="A", last_name="B", email="a@b.c", sources="remoteok", employment_types="contract",
@@ -783,7 +783,7 @@ def test_a_type_himalayas_cannot_name_is_filtered_locally_not_server_side():
 def test_a_bare_remote_location_is_no_hire_scope(text):
     assert src._scope_list(text) == []
     assert src._scope_list(f"{text}, Canada") == ["Canada"]
-    from src.automation.tools.ats_common import ListingFilter
+    from src.jobapply.tools.ats_common import ListingFilter
     assert ListingFilter([], ["asia"]).reject([], src._scope_list(text), False) == ""
 
 
@@ -796,7 +796,7 @@ def test_a_bare_remote_location_is_no_hire_scope(text):
 ])
 def test_hn_posts_that_say_onsite_fail_a_remote_scope_filter(header, onsite):
     assert src._onsite_text(header) is onsite
-    from src.automation.tools.ats_common import ListingFilter
+    from src.jobapply.tools.ats_common import ListingFilter
     assert (ListingFilter([], ["taiwan"]).reject([], [], src._onsite_text(header)) == "scope") is onsite
 
 

@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_workday as wd
-from src.automation.tools.ats_common import build_profile
-from src.automation.tools.resume_tailor import load_resume_text
+from src.jobapply.tools import ats_workday as wd
+from src.jobapply.tools.ats_common import build_profile
+from src.jobapply.tools.resume_tailor import load_resume_text
 
 pytestmark = pytest.mark.e2e
 
@@ -88,7 +88,7 @@ def _password(monkeypatch, tmp_path):
     monkeypatch.setenv("WORKDAY_PASSWORD_ACME_WD1", PASSWORD)
     # Never read or write the real data/workday_accounts.json (or the Keychain).
     monkeypatch.setenv("WORKDAY_ACCOUNTS_FILE", str(tmp_path / "workday_accounts.json"))
-    monkeypatch.setattr(wd.sys, "platform", "linux")
+    monkeypatch.setattr("sys.platform", "linux")
 
 
 def _job(base):

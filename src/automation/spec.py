@@ -22,6 +22,7 @@ crew, and (until Phase 2 wires the UI from a manifest) the UI form. See
 """
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 from collections.abc import Callable
@@ -128,6 +129,10 @@ class AutomationSpec:
     # whose items matter most, in order. Items come from these first; a list named
     # "skipped" is reduced to title + reason. () = the largest list (generic).
     summary_lists: tuple[str, ...] = ()
+    # Called after a run of this type is stored, as "module:function" (resolved
+    # lazily, like flow_module): fn(job_type, run_id, result). Derived data only —
+    # it must not raise and cannot change the run. See run_result_hook().
+    result_hook: str | None = None
     # Outward side effects (doc/mcp-server-design.md §4.3). "external" = the run can
     # act on the world (submit an application, place a bid, send an email, submit a
     # form). API-token requests for an external type must carry every
@@ -138,6 +143,21 @@ class AutomationSpec:
 
 
 REGISTRY: dict[str, AutomationSpec] = {}
+
+# The apply types fold their results into the applications read model.
+_TRACK_APPLICATIONS = "src.jobapply.tracker:record_result"
+
+
+def run_result_hook(job_type: str, run_id: int, result: dict) -> None:
+    """Call the spec's ``result_hook`` for a stored run. Never raises."""
+    hook = getattr(REGISTRY.get(job_type), "result_hook", None)
+    if not hook:
+        return
+    try:
+        module, _, fn = hook.partition(":")
+        getattr(importlib.import_module(module), fn)(job_type, run_id, result)
+    except Exception:  # noqa: BLE001 — a hook is derived data; the run already succeeded
+        logger.exception("result hook %s failed for run %s", hook, run_id)
 
 
 def register(spec: AutomationSpec) -> AutomationSpec:
@@ -490,8 +510,8 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="tasker_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to tasker.com.tw cases', custom_ui=True, name="Tasker 自動提案", icon="🧰",
-    flow_module="src.automation.flows.tasker_apply_flow", flow_class="TaskerApplyFlow",
+    job_type="tasker_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to tasker.com.tw cases', custom_ui=True, name="Tasker 自動提案", icon="🧰",
+    flow_module="src.jobapply.flows.tasker_apply_flow", flow_class="TaskerApplyFlow",
     start_log="Loading tasker.com.tw session...", temperature=0.5, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Login", "Loading tasker.com.tw session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -506,13 +526,13 @@ register(AutomationSpec(
         kind="browser", session="tasker",
         url="https://www.tasker.com.tw/cases",
         expect=('a[href*="/cases/"]',),
-        source="src.automation.tools.tasker_apply_tool",
+        source="src.jobapply.tools.tasker_apply_tool",
     ),
 ))
 
 register(AutomationSpec(
-    job_type="tw104_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to 104.com.tw job openings', custom_ui=True, name="104 自動應徵", icon="💼",
-    flow_module="src.automation.flows.tw104_apply_flow", flow_class="TW104ApplyFlow",
+    job_type="tw104_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to 104.com.tw job openings', custom_ui=True, name="104 自動應徵", icon="💼",
+    flow_module="src.jobapply.flows.tw104_apply_flow", flow_class="TW104ApplyFlow",
     start_log="Loading 104.com.tw session...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Login", "Loading 104.com.tw session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -531,13 +551,13 @@ register(AutomationSpec(
         kind="browser", headed=True,
         url="https://www.104.com.tw/jobs/search/?keyword=python&order=1&page=1",
         expect=("a[href*='/job/']",),
-        source="src.automation.tools.tw104_apply_tool",
+        source="src.jobapply.tools.tw104_listing",
     ),
 ))
 
 register(AutomationSpec(
-    job_type="linkedin_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "external", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
-    flow_module="src.automation.flows.linkedin_apply_flow", flow_class="LinkedInApplyFlow",
+    job_type="linkedin_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "external", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
+    flow_module="src.jobapply.flows.linkedin_apply_flow", flow_class="LinkedInApplyFlow",
     start_log="Loading LinkedIn session...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Login", "Loading LinkedIn session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -564,13 +584,13 @@ register(AutomationSpec(
         kind="browser", session="linkedin", headed=True,
         url="https://www.linkedin.com/jobs/search-results/?keywords=software+engineer&f_AL=true",
         expect=("[componentkey^='job-card-component-ref-'], [data-job-id]",),
-        source="src.automation.tools.linkedin_apply_tool",
+        source="src.jobapply.tools.linkedin_listing",
     ),
 ))
 
 register(AutomationSpec(
-    job_type="greenhouse_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc='Auto-apply to jobs on Greenhouse boards', name="Greenhouse Apply", icon="🌱",
-    flow_module="src.automation.flows.greenhouse_apply_flow", flow_class="GreenhouseApplyFlow",
+    job_type="greenhouse_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to jobs on Greenhouse boards', name="Greenhouse Apply", icon="🌱",
+    flow_module="src.jobapply.flows.greenhouse_apply_flow", flow_class="GreenhouseApplyFlow",
     start_log="Discovering Greenhouse jobs...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Discover", "Discovering Greenhouse jobs"), ("Apply", "run complete"), *_QA, _DONE),
@@ -592,7 +612,7 @@ register(AutomationSpec(
         expect=("[id='first_name']",
                 "button[type='submit']:has-text('Submit'), "
                 "button:has-text('Submit application'), input[type='submit']"),
-        source="src.automation.tools.greenhouse_apply_tool",
+        source="src.jobapply.tools.greenhouse_apply_tool",
     ),
     name_template="Greenhouse: {boards}",
     fields=(
@@ -693,9 +713,9 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="freelancer_bids", side_effects="external", safe_overrides={"submit_bids": False}, summary_lists=("drafted", "skipped"), desc="Find Freelancer.com projects and draft bid proposals",
+    job_type="freelancer_bids", side_effects="external", safe_overrides={"submit_bids": False}, result_hook=_TRACK_APPLICATIONS, summary_lists=("drafted", "skipped"), desc="Find Freelancer.com projects and draft bid proposals",
     name="Freelancer Bids", icon="🪙",
-    flow_module="src.automation.flows.freelancer_bids_flow", flow_class="FreelancerBidsFlow",
+    flow_module="src.jobapply.flows.freelancer_bids_flow", flow_class="FreelancerBidsFlow",
     start_log="Searching Freelancer.com projects", temperature=0.5,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Search", "Searching Freelancer.com projects"), ("Draft", "drafting complete"), *_QA, _DONE),
@@ -714,7 +734,7 @@ register(AutomationSpec(
         kind="http",
         url="https://www.freelancer.com/api/projects/0.1/projects/active/?query=python&limit=1&compact=true",
         expect=('"success"', '"projects"'),
-        source="src.automation.tools.freelancer_tool",
+        source="src.jobapply.tools.freelancer_tool",
     ),
     name_template="Freelancer: {keywords}",
     fields=(
@@ -752,10 +772,10 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="proposal_drafts", summary_lists=("drafted", "skipped"),
+    job_type="proposal_drafts", result_hook=_TRACK_APPLICATIONS, summary_lists=("drafted", "skipped"),
     desc="Paste freelance job posts (Contra, Lancers, Wishket…) and get a tailored proposal for each",
     name="Proposal Drafts", icon="✍️",
-    flow_module="src.automation.flows.proposal_drafts_flow", flow_class="ProposalDraftsFlow",
+    flow_module="src.jobapply.flows.proposal_drafts_flow", flow_class="ProposalDraftsFlow",
     start_log="Reading pasted job posts", temperature=0.5,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Draft", "drafting complete"), *_QA, _DONE),
@@ -800,9 +820,9 @@ register(AutomationSpec(
     job_type="ats_apply", side_effects="external",
     # Even a dry run registers a candidate account at each Workday employer when
     # create_workday_accounts is on, so the safe mode pins that off too.
-    safe_overrides={"dry_run": True, "create_workday_accounts": False}, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
+    safe_overrides={"dry_run": True, "create_workday_accounts": False}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
     name="ATS Apply", icon="🧭",
-    flow_module="src.automation.flows.ats_apply_flow", flow_class="ATSApplyFlow",
+    flow_module="src.jobapply.flows.ats_apply_flow", flow_class="ATSApplyFlow",
     start_log="Discovering jobs via each ATS", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Discover", "Discovering jobs via each ATS"), ("Apply", "run complete"), *_QA, _DONE),
@@ -822,7 +842,7 @@ register(AutomationSpec(
         seed_url="https://api.lever.co/v0/postings/palantir?mode=json&limit=1", seed_path="0.id",
         url="https://jobs.lever.co/palantir/{seed}/apply",
         expect=("input[name='name']", "#btn-submit"),
-        source="src.automation.tools.ats_lever",
+        source="src.jobapply.tools.ats_lever",
     ),
     name_template="ATS: {boards} {sources}",
     fields=tuple(
@@ -889,9 +909,9 @@ _SEEK_CANARY_QUERY = quote(
     safe="").replace("SEED", "{seed}")
 
 register(AutomationSpec(
-    job_type="seek_apply", side_effects="external", safe_overrides={"dry_run": True}, summary_lists=("applied", "skipped"), desc="Quick Apply to Seek (AU/NZ) and JobStreet (SG/MY/PH/ID) jobs",
+    job_type="seek_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc="Quick Apply to Seek (AU/NZ) and JobStreet (SG/MY/PH/ID) jobs",
     name="Seek Quick Apply", icon="🦘",
-    flow_module="src.automation.flows.seek_apply_flow", flow_class="SeekApplyFlow",
+    flow_module="src.jobapply.flows.seek_apply_flow", flow_class="SeekApplyFlow",
     start_log="Loading Seek session", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Search", "Loading Seek session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -912,7 +932,7 @@ register(AutomationSpec(
         seed_path="data.0.id",
         url=f"https://au.seek.com/graphql?query={_SEEK_CANARY_QUERY}",
         expect=('"isLinkOut"', '"questionnaire"'),
-        source="src.automation.tools.seek_apply_tool",
+        source="src.jobapply.tools.seek_answers",
     ),
     name_template="Seek ({site}): {keywords}",
     fields=(

@@ -1,0 +1,281 @@
+"""``Question`` → answer: ``answer_question`` / ``plan_questions`` apply profile and rule
+answers, then the optional LLM ``answer_fn``, and report a required question nobody
+could answer so the caller skips the job rather than guessing.
+"""
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from src.jobapply.core.browser import off_loop
+from src.jobapply.core.geo import countries_in
+from src.jobapply.core.options import (
+    _AGREE_RE,
+    _DECLINE_RE,
+    _SOURCE_PREFS,
+    degree_level,
+    degree_option,
+    match_option,
+    pay_option,
+    years_option,
+)
+from src.jobapply.core.rules import (
+    _PROGRAMMING_Q,
+    _home_countries,
+    _language_options,
+    _programming_options,
+    location_parts,
+    rule_answer,
+    source_option,
+)
+
+
+def to_options(answer, options: list[str], label: str = "") -> list[str]:
+    """Every option a list answer (spoken / programming languages) maps onto."""
+    if _PROGRAMMING_Q.search(label or ""):
+        return _programming_options(answer, options)
+    return _language_options(answer, options)
+
+
+def to_option(answer, options: list[str], label: str = "") -> str | None:
+    """Map a heuristic/LLM answer onto one of a select's option labels."""
+    if isinstance(answer, list):
+        picks = to_options(answer, options, label)
+        return picks[0] if picks else None
+    if answer == "__agree__":
+        return next((o for o in options if _AGREE_RE.match(o.strip())), None)
+    hit = match_option(options, answer)
+    if hit:
+        return hit
+    if answer.isdigit():
+        return years_option(options, int(answer))
+    lead = re.match(r"\s*(\d+)\s*(\+|years?|yrs?)?\s*$", answer)
+    if lead:  # "5 years" against "3-5 years" / "5+ years"
+        return years_option(options, int(lead.group(1)))
+    pay = pay_option(answer, options, label)
+    if pay:  # "50,000€" against "Up to 70,000€" / "70,000€ - 80,000€"
+        return pay
+    if answer == "No":
+        # Sentence-style options: "I have never worked at Robinhood", "I do not…",
+        # and a residency list's "Others" ("Citizen / PR / Others").
+        return next((o for o in options if re.search(r"\b(never|not|don.?t|no)\b", o, re.I)), None) \
+            or next((o for o in options if re.fullmatch(r"\s*(others?|none( of the above)?)\s*", o, re.I)), None)
+    if "," in answer:  # "Taipei, Taiwan" against a country list → "Taiwan"
+        for part in reversed(location_parts(answer)):
+            hit = match_option(options, part)
+            if hit:
+                return hit
+    if answer == "__source__":
+        for pat in _SOURCE_PREFS:
+            hit = next((o for o in options if re.search(pat, o, re.I)), None)
+            if hit:
+                return hit
+        return None
+    return None
+
+
+def call_answer_fn(answer_fn: Callable, label: str, kind: str, options: list[str]) -> str:
+    try:
+        return (off_loop(answer_fn, label, kind, options) or "").strip()
+    except Exception:  # noqa: BLE001 — an LLM failure just leaves it unanswered
+        return ""
+
+
+# ── normalized form question → planned answer ────────────────────────────────
+
+QuestionKind = Literal["text", "select", "multiselect", "file"]
+
+
+@dataclass
+class Question:
+    """One answerable form field, in a shape every ATS adapter can produce.
+
+    ``key`` is whatever the adapter fills by (DOM id / API field name);
+    ``kind`` is ``text`` (input or textarea), ``select``, ``multiselect`` or
+    ``file``; ``options`` are the choice labels for select kinds."""
+    key: str
+    label: str
+    kind: QuestionKind
+    required: bool = False
+    options: list[str] = field(default_factory=list)
+
+
+def _from_extra_answers(label: str, profile: dict, ans) -> bool:
+    """Did ``ans`` come from the user's Extra Answers (not a rule)? The same
+    keyword match ``rule_answer`` uses first: the first Extra Answer whose
+    keyword is in the label, and its value is ``ans``."""
+    lbl = label.lower()
+    for kw, value in profile.get("extra_answers") or []:
+        if kw.lower() in lbl:
+            return value == ans
+    return False
+
+
+_LOCATED_OR_RELOCATE_Q = re.compile(
+    r"\b(located|based|living|live|reside|residing) in,? (and/)?or (be )?(willing|open|able) to relocate")
+
+
+_AUTH_BASIS_Q = re.compile(r"basis of (your )?(right|eligibility|authori[sz]ation) to work|"
+                           r"(right|eligibility) to work.{0,40}\b(basis|status|type)\b|"
+                           r"(work|immigration|visa) (authori[sz]ation )?status")
+
+
+_PLAIN_YES_NO = re.compile(r"\s*(yes|no)\s*[.!]?\s*$", re.I)
+
+
+_NEEDS_SPONSOR_OPT = re.compile(r"\b(will|would|do|shall|currently)\s+(require|need)\b.*"
+                                r"\b(sponsor\w*|immigration support|visa)\b", re.I)
+
+
+_NO_SPONSOR_OPT = re.compile(r"\bnot (require|need)|\bwithout\b|\bno sponsor", re.I)
+
+
+def _located_or_relocate_option(label: str, profile: dict, options: list[str]) -> str | None:
+    """The option for "located in or willing to relocate to <country>?": live
+    there → the "yes, I live there" one; else the "willing / not willing to
+    relocate" one, by the profile's own relocation answer. None if unsure."""
+    named, here = countries_in(label.lower()), _home_countries(profile)
+    if not named or not here:
+        return None
+    if named <= here:
+        return next((o for o in options if re.match(r"\s*yes\b", o, re.I)
+                     and not re.search(r"relocat", o, re.I)), None)
+    willing = rule_answer("Are you willing to relocate?", profile)
+    if willing == "Yes":
+        return next((o for o in options if re.search(r"willing to relocate|open to relocat", o, re.I)
+                     and not re.search(r"\bnot (willing|open)", o, re.I)), None)
+    if willing == "No":
+        return next((o for o in options if re.search(r"\bnot (willing|open)", o, re.I)), None)
+    return None
+
+
+_YES_NO_Q = re.compile(r"\s*(are|am|do|does|did|have|has|had|is|was|were|will|would|can|could|"
+                       r"should|shall|may)\b", re.I)
+
+
+def answer_question(q: Question, profile: dict,
+                    answer_fn: Callable[[str, str, list[str]], str] | None = None,
+                    ) -> dict | None:
+    """Plan the answer for one custom question, or None when we have no
+    confident answer (the caller decides whether that blocks the job).
+
+    Returns ``{field, kind, value, label}``: ``value`` is a str, or a list for
+    ``multiselect``. ``answer_fn(label, kind, options) -> str`` is consulted
+    only for REQUIRED questions the rules miss; return "" to abstain. A
+    question whose answer must not be guessed (work authorization for a job in
+    an unknown country) is never sent to ``answer_fn``."""
+    label, kind, options, required = q.label, q.kind, q.options, q.required
+
+    def ans_dict(value) -> dict:
+        return {"field": q.key, "kind": kind, "value": value, "label": label}
+
+    if kind == "select" and _LOCATED_OR_RELOCATE_Q.search(label.lower()):
+        # "Are you located in or willing to relocate to the United States?"
+        # with "Yes, I live in the US." / "No, but I am willing to relocate."
+        # options: a plain "Yes" (from "relocate: Yes") picked the first — a
+        # claim to live there (Tailscale, live 2026-12-22). Decide it here.
+        pick = _located_or_relocate_option(label, profile, options)
+        return ans_dict(pick) if pick else None
+    ans = rule_answer(label, profile)
+    if ans == "__skip__":
+        return None  # must not be guessed — neither by rules nor the LLM
+    if kind == "select" and ans in ("Yes", "No") and _AUTH_BASIS_Q.search(label.lower()) \
+            and not any(_PLAIN_YES_NO.match(o) for o in options):
+        # "Please confirm the basis of your right to work" with statements for
+        # options: "No" fuzzy-matched "…work permit NOT requiring sponsorship"
+        # (BeyondTrust, live 2026-12-22). Only the "will require sponsorship"
+        # statement is safe to pick for "not authorized"; skip otherwise.
+        if ans == "No":
+            pick = next((o for o in options if _NEEDS_SPONSOR_OPT.search(o)
+                         and not _NO_SPONSOR_OPT.search(o)), None)
+            return ans_dict(pick) if pick else None
+        return None
+    if kind == "multiselect" and isinstance(ans, list):
+        picks = to_options(ans, options, label)
+        return ans_dict(picks) if picks else None
+    if kind == "multiselect" and isinstance(ans, str) and "," in ans and ans not in options:
+        # A saved answer listing several options ("Python Advanced, Java
+        # Advanced"): all of them, but only when every one is on the list.
+        by_name = {o.strip().lower(): o for o in options}
+        parts = [by_name.get(a.strip().lower()) for a in ans.split(",") if a.strip()]
+        if parts and all(parts):
+            return ans_dict(list(dict.fromkeys(parts)))
+    if kind in ("select", "multiselect"):
+        pick = source_option(options, profile) if ans == "__source__" else None
+        pick = pick or (to_option(ans, options, label) if ans else None)
+        if pick is None and isinstance(ans, str) and degree_level(ans) \
+                and ans == (profile.get("education") or {}).get("degree"):
+            # The profile's degree onto the list's wording ("Master's Degree" →
+            # "Masters"), only when exactly one option is at that level. Only
+            # for the degree itself: a school ("國立臺灣大學") also reads as a
+            # bachelor's level and must not pick another university.
+            pick = degree_option(options, ans)
+        if pick is None and ans and profile.get("extra_answers"):
+            # An extra answer is a keyword match, so one written for
+            # another question ("currently reside: Taiwan") can catch
+            # this one ("…sponsorship in the country where you currently
+            # reside?"). If it fits none of the options, use the rules.
+            fallback = rule_answer(label, {**profile, "extra_answers": []})
+            if fallback and fallback != "__skip__":
+                pick = to_option(fallback, options, label)
+        if pick is None and required and len(options) == 1:
+            # A required single-option select ("I agree", "Aceito os
+            # termos…") is an acknowledgement — the only way to apply.
+            pick = options[0]
+        if pick is None and required and answer_fn is not None:
+            pick = match_option(options, call_answer_fn(answer_fn, label, "select", options))
+        if pick is None and required:
+            pick = next((o for o in options if _DECLINE_RE.search(o)), None) \
+                if DEMOGRAPHIC_RE.search(label) else None
+        if pick is None:
+            return None
+        return ans_dict([pick] if kind == "multiselect" else pick)
+    if kind == "text":
+        if isinstance(ans, list):
+            ans = ", ".join(ans)
+        if ans == "__source__":
+            ans = "Company careers page"
+        elif ans == "__agree__":
+            ans = None
+        elif ans in ("Yes", "No") and not _YES_NO_Q.match(label) \
+                and not _from_extra_answers(label, profile, ans):
+            # An INFERRED Yes/No only answers a yes/no question: "If you
+            # selected a valid work permit, please specify which type" is not
+            # one. The user's own Extra Answers are always kept (PR review).
+            ans = None
+        if not ans and required and answer_fn is not None:
+            ans = call_answer_fn(answer_fn, label, "text", [])
+        return ans_dict(ans) if ans else None
+    return None  # file uploads etc. are the adapter's job
+
+
+# Voluntary self-identification (EEO / diversity surveys): the only answer we
+# ever give is the decline option. "18 years of age or older?" is NOT one —
+# only a question asking for the age itself.
+DEMOGRAPHIC_RE = re.compile(
+    r"gender|\bsex\b|race|ethnic|veteran|disabilit|neurodivers|pronoun|sexual orientation|"
+    r"hispanic|latin[ao]?\b|first generation|what.?s your age|\byour age\b|age (range|group|bracket)",
+    re.I)
+
+
+def decline_option(options: list[str]) -> str | None:
+    """The "decline to self-identify" option of an EEOC / demographic question —
+    the only answer we ever give one: never a guessed identity."""
+    return next((o for o in options if _DECLINE_RE.search(o)), None)
+
+
+def plan_questions(questions: list[Question], profile: dict,
+                   answer_fn: Callable[[str, str, list[str]], str] | None = None,
+                   ) -> tuple[list[dict], list[str]]:
+    """``answer_question`` over a flat list. Returns ``(answers, unanswered)``
+    where ``unanswered`` holds the labels of REQUIRED questions with no answer —
+    the caller should skip such a job rather than submit a guess."""
+    answers: list[dict] = []
+    unanswered: list[str] = []
+    for q in questions:
+        a = answer_question(q, profile, answer_fn)
+        if a is not None:
+            answers.append(a)
+        elif q.required:
+            unanswered.append(q.label or "(unlabelled question)")
+    return answers, unanswered

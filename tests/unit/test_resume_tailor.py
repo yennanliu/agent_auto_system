@@ -5,8 +5,8 @@ import os
 
 import pytest
 
-from src.automation.tools import greenhouse_apply_tool as gh
-from src.automation.tools import resume_tailor as rt
+from src.jobapply.tools import greenhouse_apply_tool as gh
+from src.jobapply.tools import resume_tailor as rt
 
 RESUME = """Ada Lovelace
 ada@example.com

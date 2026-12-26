@@ -442,4 +442,4 @@ Per the PR-series convention, these could be titled
 - Arbeitnow job board API: <https://www.arbeitnow.com/blog/job-board-api>
 - Upwork developer docs (GraphQL): <https://www.upwork.com/developer/documentation/graphql>
 - Existing repo notes: [ats_apply.md](ats_apply.md), [freelancer_bids.md](freelancer_bids.md),
-  [seek_apply.md](seek_apply.md), `src/automation/tools/ats_sources.py` (live checks, Nov 2026)
+  [seek_apply.md](seek_apply.md), `src/jobapply/tools/ats_sources.py` (live checks, Nov 2026)

@@ -222,9 +222,9 @@ async def test_manifest_shows_the_filter_fields_with_their_defaults(client):
 @pytest.fixture
 def resolver_on(monkeypatch, mocker, tmp_path):
     """Resolver on, with a temp cache, no scan caches, no browser."""
-    from src.automation.tools import ats_apply_tool as ats
-    from src.automation.tools import ats_resolver as res
-    from src.automation.tools.ats_greenhouse import GreenhouseAdapter
+    from src.jobapply.tools import ats_apply_tool as ats
+    from src.jobapply.tools import ats_resolver as res
+    from src.jobapply.tools.ats_greenhouse import GreenhouseAdapter
     monkeypatch.setenv("ATS_RESOLVER_ENABLED", "1")
     monkeypatch.setenv("ATS_RESOLVER_CACHE", str(tmp_path / "resolver.json"))
     monkeypatch.setattr(res, "BOARD_CACHE_PATHS", ())

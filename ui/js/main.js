@@ -29,6 +29,7 @@ import './confirm.js';
 import './steps.js';
 import './overview.js';
 import './schedules.js';
+import './applications.js';
 import './navigation.js';
 import './auth.js';
 import './admin.js';

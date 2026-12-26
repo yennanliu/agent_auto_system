@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import greenhouse_apply_tool as gh
+from src.jobapply.tools import greenhouse_apply_tool as gh
 
 pytestmark = pytest.mark.e2e
 
@@ -303,7 +303,7 @@ def test_form_that_never_loads_fails_that_job_only(site, resume, tmp_path, monke
 
 # ── tailor_resume: the tailored résumé reaches the employer's form ───────────
 
-from src.automation.tools.resume_tailor import Tailor, accept, job_description  # noqa: E402
+from src.jobapply.tools.resume_tailor import Tailor, accept, job_description  # noqa: E402
 
 CV_TEXT = """Ada Lovelace
 ada@example.com | Taipei, Taiwan
@@ -434,8 +434,8 @@ def test_live_llm_tailored_resume_is_submitted(site, cv_txt, tmp_path, monkeypat
                                                provider, model):
     """Opt-in, costs 1–2 small LLM calls; skipped without the provider's key:
     ``uv run pytest tests/e2e/test_greenhouse_apply_browser.py -k live``"""
-    from src.automation.flows import greenhouse_apply_flow as flow
     from src.automation.harness.provider import resolve
+    from src.jobapply.flows import greenhouse_apply_flow as flow
     try:
         resolve(provider, model, temperature=0.2)
     except Exception as exc:  # noqa: BLE001 — no key / package for this provider

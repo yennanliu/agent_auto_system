@@ -1,6 +1,6 @@
 """Live check of the 104 relevance judge (the `task_filter` second gate) against job titles
 seen in real tw104_apply runs. Makes ~45 small LLM calls; run it after editing
-src/automation/crews/tw104_relevance_crew/config/*.yaml.
+src/jobapply/crews/tw104_relevance_crew/config/*.yaml.
 
     uv run python scripts/tw104_relevance_check.py              # gpt-4o-mini
     uv run python scripts/tw104_relevance_check.py gpt-4o
@@ -10,9 +10,9 @@ Exit code 1 when any verdict differs from the expected one.
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from src.automation.crews.tw104_relevance_crew.crew import TW104RelevanceCrew
-from src.automation.flows.tw104_apply_flow import _parse_verdict
 from src.automation.harness.provider import resolve
+from src.jobapply.crews.tw104_relevance_crew.crew import TW104RelevanceCrew
+from src.jobapply.flows.tw104_apply_flow import _parse_verdict
 
 LOOSE = "AI"
 LIST = "AI, software, backend, python, cloud, infra"

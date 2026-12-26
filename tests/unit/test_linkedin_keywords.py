@@ -4,8 +4,8 @@ import contextlib
 import playwright.sync_api
 import pytest
 
-from src.automation.flows import linkedin_apply_flow as flow_mod
-from src.automation.tools import linkedin_apply_tool as t
+from src.jobapply.flows import linkedin_apply_flow as flow_mod
+from src.jobapply.tools import linkedin_apply_tool as t
 
 # ── split_keywords ────────────────────────────────────────────────────────────
 
