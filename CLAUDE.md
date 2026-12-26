@@ -117,7 +117,7 @@ class MyCrew:
 | `navigation.js` · `auth.js` · `admin.js` | routing + landing, login/SSO/401 handling, Admin page |
 | `run-modal.js` · `forms/*.js` · `jobs.js` | New Run modal + job-type cards + generic fields, bespoke per-type forms, submit / schedule / trigger / re-run |
 | `runs.js` · `progress.js` · `steps.js` | history table + pagination + filters + delete/abort, progress panel + SSE, step graph |
-| `overview.js` · `schedules.js` · `system.js` · `performance.js` | the Overview, Schedules, System/Automations and Analytics pages |
+| `overview.js` · `schedules.js` · `applications.js` · `system.js` · `performance.js` | the Overview, Schedules, Applications (`GET /api/applications`), System/Automations and Analytics pages |
 
 **Automation registry (SSOT)** — every job type is declared once as an `AutomationSpec` in `src/automation/spec.py`. The allowlist (`settings_store.ALL_AUTOMATIONS`), dispatch (`executor._FLOW_MAP`), validator (`_CHECKS`), rubrics (`_RUBRICS`), and step graph (`flow_steps.FLOW_STEPS`) are all **derived** from it — do not hand-edit those tables. `test_spec_registry.py` fails loud if a spec is inconsistent or its flow can't import. The allowlist still gates both UI visibility (`enabled_automations`) and server-side running (`assert_can_run` → `is_automation_enabled`).
 
