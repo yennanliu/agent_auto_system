@@ -257,3 +257,22 @@ def test_shared_ledger_entry_joins_the_channel_that_applied(db_session, tmp_path
     assert {(r.channel, r.title) for r in _rows(db_session)} == {
         ("ats_apply", "Backend Engineer"), ("greenhouse_apply", "Only In Ledger")}
     assert tracker.cross_channel(db_session) == set()
+
+
+@pytest.mark.parametrize("channel,key,url", [
+    ("tw104_apply", "8yecp", "https://www.104.com.tw/job/8yecp"),
+    ("greenhouse_apply", "appier/4869920", "https://job-boards.greenhouse.io/appier/jobs/4869920"),
+    ("greenhouse_apply", "not a key", ""),
+    ("ats_apply", "lever:acme/abc", ""),
+])
+def test_ledger_entry_gets_a_url_where_the_key_spells_one(channel, key, url):
+    [entry] = tracker.entries_from_ledger({key: {"title": "Dev", "company": "Acme"}}, channel)
+    assert entry["url"] == url
+
+
+def test_ledger_rows_are_dated_when_applied_not_when_imported(db_session):
+    tracker.upsert(db_session, "tw104_apply", tracker.entries_from_ledger(
+        {"8yecp": {"title": "Dev", "company": "Acme", "applied_at": "2026-11-01T08:00:00+00:00"}}))
+    db_session.commit()
+    [row] = _rows(db_session)
+    assert row.updated_at == row.first_seen_at == row.applied_at == datetime(2026, 11, 1, 8)
