@@ -146,6 +146,21 @@ class Adapter:
         record_applied(ledger_path, self.ledger_key(job), job, status)
 
 
+def _skip_if_seen(seen: str | None, job: dict, jid: str, log: Callable) -> bool:
+    """Mark ``job`` skipped when the ledger already knows it (``ledger_status``)."""
+    if not seen:
+        return False
+    if seen == "pending":
+        job.update(status="skipped", reason=(
+            "submitted on an earlier run but never confirmed (ledger) — check "
+            "your e-mail / the employer's portal; remove it from the ledger to retry"))
+        log(f"↷ {jid}: earlier submission unconfirmed — not resending")
+    else:
+        job.update(status="skipped", reason="already applied (ledger)")
+        log(f"↷ {jid}: already applied — next")
+    return True
+
+
 def discover_with_hint(adapter, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
     """``adapter.discover`` with the ``search`` hint when it takes one. Adapters
     written before the hint existed (plugins, test doubles) keep working."""
@@ -700,6 +715,11 @@ def run_ats_apply(
                     jid = f"{board}/{job['job_id']}"
                     why_manual = adapter.manual_reason_for(job, profile)
                     if why_manual:
+                        # A job sent (or maybe sent) on an earlier run must not come
+                        # back as "apply by hand": that would invite a duplicate.
+                        if _skip_if_seen(adapter.ledger_status(job, ledger), job, jid, log):
+                            skipped.append(job)
+                            continue
                         # Listed even after the cap: they cost nothing to report.
                         manual.append({**job, "status": "manual",
                                        "reason": f"{adapter.label}: {why_manual}"})
@@ -717,17 +737,7 @@ def run_ats_apply(
                     log(f"[{len(applied)}/{max_applications} applied | scan #{scanned}] "
                         f"{jid} — {job['title'][:60]}")
                     try:
-                        seen = adapter.ledger_status(job, ledger)
-                        if seen == "pending":
-                            job.update(status="skipped", reason=(
-                                "submitted on an earlier run but never confirmed (ledger) — check "
-                                "your e-mail / the employer's portal; remove it from the ledger to retry"))
-                            log(f"↷ {jid}: earlier submission unconfirmed — not resending")
-                            skipped.append(job)
-                            continue
-                        if seen:
-                            job.update(status="skipped", reason="already applied (ledger)")
-                            log(f"↷ {jid}: already applied — next")
+                        if _skip_if_seen(adapter.ledger_status(job, ledger), job, jid, log):
                             skipped.append(job)
                             continue
 
