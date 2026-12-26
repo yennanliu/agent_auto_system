@@ -21,12 +21,12 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools.ats_ashby import AshbyAdapter
-from src.automation.tools.ats_common import build_profile, load_ledger
-from src.automation.tools.ats_lever import LeverAdapter, parse_form
-from src.automation.tools.ats_smartrecruiters import SmartRecruitersAdapter
-from src.automation.tools.ats_workable import WorkableAdapter
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools.ats_ashby import AshbyAdapter
+from src.jobapply.tools.ats_common import build_profile, load_ledger
+from src.jobapply.tools.ats_lever import LeverAdapter, parse_form
+from src.jobapply.tools.ats_smartrecruiters import SmartRecruitersAdapter
+from src.jobapply.tools.ats_workable import WorkableAdapter
 
 pytestmark = pytest.mark.e2e
 

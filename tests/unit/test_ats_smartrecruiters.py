@@ -7,8 +7,8 @@ diversity question.
 """
 import pytest
 
-from src.automation.tools import ats_smartrecruiters as sr
-from src.automation.tools.ats_common import build_profile
+from src.jobapply.tools import ats_smartrecruiters as sr
+from src.jobapply.tools.ats_common import build_profile
 
 PROFILE = build_profile(first_name="Ada", last_name="Lovelace", email="ada@example.com",
                         phone="+44 7700 900123", current_location="London, United Kingdom",
@@ -138,8 +138,8 @@ def test_textarea_question_is_answered_like_text():
 
 
 def test_unlisted_posting_maps_to_the_listed_one_by_reference_number():
-    from src.automation.tools.ats_router import BoardRef
-    from src.automation.tools.ats_smartrecruiters import SmartRecruitersAdapter
+    from src.jobapply.tools.ats_router import BoardRef
+    from src.jobapply.tools.ats_smartrecruiters import SmartRecruitersAdapter
 
     class _R:
         status_code = 200

@@ -29,7 +29,7 @@ def _looks_logged_in(page) -> bool:
     """True only when an authenticated marker is positively found. Unlike the
     tool's lenient mid-run _looks_logged_out, the login script must only save on
     explicit confirmation."""
-    from src.automation.tools.linkedin_apply_tool import _AUTHED_SELECTORS
+    from src.jobapply.tools.linkedin_apply_tool import _AUTHED_SELECTORS
     try:
         return any(page.locator(sel).count() > 0 for sel in _AUTHED_SELECTORS)
     except Exception:  # noqa: BLE001

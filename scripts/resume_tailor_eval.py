@@ -25,9 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import httpx  # noqa: E402
 
-from src.automation.flows import greenhouse_apply_flow as flow  # noqa: E402
-from src.automation.tools import resume_tailor as rt  # noqa: E402
-from src.automation.tools.resume_library import ResumeLibrary  # noqa: E402
+from src.jobapply.flows import greenhouse_apply_flow as flow  # noqa: E402
+from src.jobapply.tools import resume_tailor as rt  # noqa: E402
+from src.jobapply.tools.resume_library import ResumeLibrary  # noqa: E402
 
 _API = "https://boards-api.greenhouse.io/v1/boards"
 

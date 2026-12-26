@@ -4,7 +4,7 @@ import json
 import pytest
 
 from src.automation import spec
-from src.automation.flows import proposal_drafts_flow as pdf
+from src.jobapply.flows import proposal_drafts_flow as pdf
 
 
 def test_split_posts_titles_links_and_dedup():

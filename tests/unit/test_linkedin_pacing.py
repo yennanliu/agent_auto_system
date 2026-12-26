@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.automation.tools import linkedin_apply_tool as t
-from src.automation.tools import linkedin_pacing as P
+from src.jobapply.tools import linkedin_apply_tool as t
+from src.jobapply.tools import linkedin_pacing as P
 from tests.unit.test_linkedin_apply import _EASY, _fake_run, _job
 
 NOTICE = ("您的帳戶存取權限已被限制，期限：8 小時\n我什麼時候能重新取得存取權限?\n"

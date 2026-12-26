@@ -6,10 +6,10 @@ résumé widget ("Attach" file input + an "Enter manually" button that reveals
 the ``#resume_text`` textarea) and skip when Chromium isn't installed."""
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools import greenhouse_apply_tool as gh
-from src.automation.tools.ats_greenhouse import GreenhouseAdapter
-from src.automation.tools.resume_tailor import Tailor
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools import greenhouse_apply_tool as gh
+from src.jobapply.tools.ats_greenhouse import GreenhouseAdapter
+from src.jobapply.tools.resume_tailor import Tailor
 
 RESUME = """Ada Lovelace
 ada@example.com
@@ -52,7 +52,7 @@ def _kickoff(mocker, flow_path, flow_cls, **inputs):
 
 
 def _crew_returns(mocker, raw=None, exc=None):
-    crew = mocker.patch("src.automation.flows.greenhouse_apply_flow.ResumeTailorCrew")
+    crew = mocker.patch("src.jobapply.flows.greenhouse_apply_flow.ResumeTailorCrew")
     kickoff = crew.return_value.crew.return_value.kickoff
     if exc:
         kickoff.side_effect = exc
@@ -62,8 +62,8 @@ def _crew_returns(mocker, raw=None, exc=None):
 
 
 def _gh_flow(mocker, **inputs):
-    from src.automation.flows.greenhouse_apply_flow import GreenhouseApplyFlow
-    return _kickoff(mocker, "src.automation.flows.greenhouse_apply_flow", GreenhouseApplyFlow,
+    from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyFlow
+    return _kickoff(mocker, "src.jobapply.flows.greenhouse_apply_flow", GreenhouseApplyFlow,
                     **inputs)
 
 
@@ -104,9 +104,9 @@ def test_flow_no_job_description_skips_the_llm(mocker):
 
 
 def test_flow_no_llm_available_disables_tailoring(mocker):
-    from src.automation.flows.greenhouse_apply_flow import GreenhouseApplyFlow
+    from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyFlow
     captured = {}
-    mocker.patch("src.automation.flows.greenhouse_apply_flow.run_greenhouse_apply",
+    mocker.patch("src.jobapply.flows.greenhouse_apply_flow.run_greenhouse_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "jobs_found": 0, "summary": "none"})
     mocker.patch("src.automation.harness.provider.resolve", side_effect=RuntimeError("no key"))
@@ -117,9 +117,9 @@ def test_flow_no_llm_available_disables_tailoring(mocker):
 
 
 def test_ats_flow_wires_tailoring_too(mocker):
-    from src.automation.flows.ats_apply_flow import ATSApplyFlow
+    from src.jobapply.flows.ats_apply_flow import ATSApplyFlow
     _crew_returns(mocker, raw=TAILORED)
-    captured, _ = _kickoff(mocker, "src.automation.flows.ats_apply_flow", ATSApplyFlow,
+    captured, _ = _kickoff(mocker, "src.jobapply.flows.ats_apply_flow", ATSApplyFlow,
                            tailor_resume=True)
     assert captured["resume_tailor"].rewrite(RESUME, JOB_DATA) == TAILORED
 
@@ -131,7 +131,7 @@ JOB_MLOPS = {**JOB_DATA, "content": "&lt;p&gt;Kubernetes, Go, MLOps&lt;/p&gt;"}
 
 
 def _crew_sequence(mocker, *raws):
-    crew = mocker.patch("src.automation.flows.greenhouse_apply_flow.ResumeTailorCrew")
+    crew = mocker.patch("src.jobapply.flows.greenhouse_apply_flow.ResumeTailorCrew")
     kickoff = crew.return_value.crew.return_value.kickoff
     kickoff.side_effect = [r if isinstance(r, BaseException)
                            else mocker.Mock(raw=r, usage_metrics=None) for r in raws]
@@ -139,7 +139,7 @@ def _crew_sequence(mocker, *raws):
 
 
 def _logs(mocker):
-    return mocker.patch("src.automation.flows.greenhouse_apply_flow.append_log")
+    return mocker.patch("src.jobapply.flows.greenhouse_apply_flow.append_log")
 
 
 def test_flow_retries_once_with_the_check_result_and_pastes(mocker):
@@ -207,7 +207,7 @@ def test_task_prompt_placeholders_are_all_supplied(mocker):
     import re
     from pathlib import Path
 
-    import src.automation.crews.resume_tailor_crew.crew as crew_mod
+    import src.jobapply.crews.resume_tailor_crew.crew as crew_mod
     cfg = (Path(crew_mod.__file__).parent / "config" / "tasks.yaml").read_text(encoding="utf-8")
     wanted = set(re.findall(r"\{(\w+)\}", cfg))
     kickoff = _crew_sequence(mocker, TAILORED)
@@ -219,7 +219,7 @@ def test_task_prompt_placeholders_are_all_supplied(mocker):
 def test_real_crew_interpolates_the_flow_inputs(mocker):
     """The real Crew/Task objects (no LLM call) accept exactly what the flow
     sends — including the keyword plan and the retry note."""
-    from src.automation.crews.resume_tailor_crew.crew import ResumeTailorCrew
+    from src.jobapply.crews.resume_tailor_crew.crew import ResumeTailorCrew
     kickoff = _crew_sequence(mocker, TAILORED + "\n- Ran MLOps pipelines", TAILORED)
     captured, _ = _gh_flow(mocker, tailor_resume=True)
     captured["resume_tailor"].rewrite(RESUME, JOB_MLOPS)
@@ -241,10 +241,10 @@ def test_flow_read_pdf_attaches_the_file_to_the_llm_call(mocker, tmp_path):
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(llm, "gemini", "gemini/gemini-2.5-flash"))
     captured = {}
-    mocker.patch("src.automation.flows.greenhouse_apply_flow.run_greenhouse_apply",
+    mocker.patch("src.jobapply.flows.greenhouse_apply_flow.run_greenhouse_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "jobs_found": 0, "summary": "none"})
-    from src.automation.flows.greenhouse_apply_flow import GreenhouseApplyFlow
+    from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyFlow
     GreenhouseApplyFlow().kickoff(inputs={"boards": "figma", "first_name": "Ada",
                                           "last_name": "L", "email": "a@x.io",
                                           "tailor_resume": True})
@@ -454,10 +454,10 @@ LIVE_JDS = {
 def test_live_llm_really_tailors_the_resume(provider, model, jd_name, monkeypatch, tmp_path):
     """Opt-in (needs the provider's API key; 1–2 small calls per case):
     ``uv run pytest tests/integration/test_resume_tailor_integration.py -m e2e``"""
-    from src.automation.flows import greenhouse_apply_flow as flow
     from src.automation.harness.provider import resolve
-    from src.automation.tools import resume_tailor as rt
-    from src.automation.tools.resume_library import ResumeLibrary
+    from src.jobapply.flows import greenhouse_apply_flow as flow
+    from src.jobapply.tools import resume_tailor as rt
+    from src.jobapply.tools.resume_library import ResumeLibrary
     try:
         resolve(provider, model, temperature=0.2)
     except Exception as exc:  # noqa: BLE001

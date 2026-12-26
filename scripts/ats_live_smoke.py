@@ -40,7 +40,7 @@ import tempfile
 from pathlib import Path
 
 from src.automation.canary import TRANSIENT_STATUSES
-from src.automation.tools import ats_apply_tool as ats
+from src.jobapply.tools import ats_apply_tool as ats
 
 DEFAULT_BOARDS = ("greenhouse:figma", "lever:palantir", "ashby:openai", "workable:huggingface")
 DEFAULT_SOURCES = ("hn", "remoteok", "remotive", "weworkremotely", "himalayas", "jobicy",

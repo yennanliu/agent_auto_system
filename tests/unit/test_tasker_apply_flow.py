@@ -29,7 +29,7 @@ def test_validator_rejects_error():
 # ── flow validation ──────────────────────────────────────────────────────────
 
 def test_flow_raises_on_missing_category():
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     flow = TaskerApplyFlow()
     with pytest.raises(Exception):
@@ -37,7 +37,7 @@ def test_flow_raises_on_missing_category():
 
 
 def test_flow_raises_when_min_gt_max():
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     flow = TaskerApplyFlow()
     with pytest.raises(Exception):
@@ -45,7 +45,7 @@ def test_flow_raises_when_min_gt_max():
 
 
 def test_flow_raises_when_min_below_site_floor():
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     flow = TaskerApplyFlow()
     with pytest.raises(Exception):
@@ -64,10 +64,10 @@ def test_flow_passes_dry_run_and_returns_json(mocker):
 
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(None, "openai", "gpt-4o-mini"))
-    mocker.patch("src.automation.flows.tasker_apply_flow.run_tasker_apply",
+    mocker.patch("src.jobapply.flows.tasker_apply_flow.run_tasker_apply",
                  side_effect=fake_run)
 
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     flow = TaskerApplyFlow()
     raw = flow.kickoff(inputs={
@@ -84,14 +84,14 @@ def test_flow_passes_dry_run_and_returns_json(mocker):
 
 def test_proposal_fn_falls_back_to_template_without_llm(mocker):
     captured = {}
-    mocker.patch("src.automation.flows.tasker_apply_flow.run_tasker_apply",
+    mocker.patch("src.jobapply.flows.tasker_apply_flow.run_tasker_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "cases_found": 0, "summary": "x"})
     # No LLM available → resolve raises → template-only path.
     mocker.patch("src.automation.harness.provider.resolve",
                  side_effect=OSError("no key"))
 
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     flow = TaskerApplyFlow()
     flow.kickoff(inputs={
@@ -105,7 +105,7 @@ def test_proposal_fn_falls_back_to_template_without_llm(mocker):
 # ── tool orchestration (mocked API; no live calls) ───────────────────────────
 
 def _mock_playwright(mocker, page_ids=None, proposed=("TK2",)):
-    import src.automation.tools.tasker_apply_tool as T
+    import src.jobapply.tools.tasker_apply_tool as T
     mocker.patch.object(T.os.path, "exists", return_value=True)
     fake_ctx = mocker.MagicMock()
     fake_pw = mocker.MagicMock()
@@ -266,21 +266,21 @@ def test_no_relevance_fn_filters_nothing(mocker):
 # ── _parse_verdict ────────────────────────────────────────────────────────────
 
 def test_parse_verdict_plain_json():
-    from src.automation.flows.tasker_apply_flow import _parse_verdict
+    from src.jobapply.flows.tasker_apply_flow import _parse_verdict
 
     v = _parse_verdict('{"relevant": true, "reason": "屬於後端開發"}')
     assert v["relevant"] is True and "後端" in v["reason"]
 
 
 def test_parse_verdict_fenced_and_prose_wrapped():
-    from src.automation.flows.tasker_apply_flow import _parse_verdict
+    from src.jobapply.flows.tasker_apply_flow import _parse_verdict
 
     v = _parse_verdict('判斷結果：\n```json\n{"relevant": false, "reason": "美編"}\n```')
     assert v["relevant"] is False
 
 
 def test_parse_verdict_coerces_string_boolean():
-    from src.automation.flows.tasker_apply_flow import _parse_verdict
+    from src.jobapply.flows.tasker_apply_flow import _parse_verdict
 
     assert _parse_verdict('{"relevant": "yes", "reason": "x"}')["relevant"] is True
     assert _parse_verdict('{"relevant": "是", "reason": "x"}')["relevant"] is True
@@ -293,13 +293,13 @@ def test_parse_verdict_null_reason_is_empty_not_none_string(mocker):
     _patch_run(mocker, captured)
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(mocker.MagicMock(), "openai", "gpt-4o-mini"))
-    mocker.patch("src.automation.flows.tasker_apply_flow.extract_usage", return_value={})
-    fake_crew = mocker.patch("src.automation.flows.tasker_apply_flow.TaskerRelevanceCrew")
+    mocker.patch("src.jobapply.flows.tasker_apply_flow.extract_usage", return_value={})
+    fake_crew = mocker.patch("src.jobapply.flows.tasker_apply_flow.TaskerRelevanceCrew")
     verdict = mocker.MagicMock()
     verdict.raw = '{"relevant": false, "reason": null}'
     fake_crew.return_value.crew.return_value.kickoff.return_value = verdict
 
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     TaskerApplyFlow().kickoff(inputs={
         "category_ids": "110", "min_charge": 1000, "max_charge": 2000,
@@ -309,7 +309,7 @@ def test_parse_verdict_null_reason_is_empty_not_none_string(mocker):
 
 
 def test_parse_verdict_returns_none_on_garbage():
-    from src.automation.flows.tasker_apply_flow import _parse_verdict
+    from src.jobapply.flows.tasker_apply_flow import _parse_verdict
 
     assert _parse_verdict("not json at all") is None
     assert _parse_verdict('{"foo": 1}') is None          # no 'relevant' key
@@ -319,7 +319,7 @@ def test_parse_verdict_returns_none_on_garbage():
 # ── flow wiring of the relevance gate ─────────────────────────────────────────
 
 def _patch_run(mocker, captured):
-    mocker.patch("src.automation.flows.tasker_apply_flow.run_tasker_apply",
+    mocker.patch("src.jobapply.flows.tasker_apply_flow.run_tasker_apply",
                  side_effect=lambda **kw: captured.update(kw) or {
                      "applied": [], "skipped": [], "cases_found": 0, "summary": "x"})
 
@@ -330,7 +330,7 @@ def test_flow_no_relevance_fn_without_task_filter(mocker):
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(mocker.MagicMock(), "openai", "gpt-4o-mini"))
 
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     TaskerApplyFlow().kickoff(inputs={
         "category_ids": "110", "min_charge": 1000, "max_charge": 2000})
@@ -342,7 +342,7 @@ def test_flow_skips_gate_when_task_filter_set_but_no_llm(mocker):
     _patch_run(mocker, captured)
     mocker.patch("src.automation.harness.provider.resolve", side_effect=OSError("no key"))
 
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     TaskerApplyFlow().kickoff(inputs={
         "category_ids": "110", "min_charge": 1000, "max_charge": 2000,
@@ -355,13 +355,13 @@ def test_flow_builds_relevance_fn_and_judges(mocker):
     _patch_run(mocker, captured)
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(mocker.MagicMock(), "openai", "gpt-4o-mini"))
-    mocker.patch("src.automation.flows.tasker_apply_flow.extract_usage", return_value={})
-    fake_crew = mocker.patch("src.automation.flows.tasker_apply_flow.TaskerRelevanceCrew")
+    mocker.patch("src.jobapply.flows.tasker_apply_flow.extract_usage", return_value={})
+    fake_crew = mocker.patch("src.jobapply.flows.tasker_apply_flow.TaskerRelevanceCrew")
     verdict = mocker.MagicMock()
     verdict.raw = '{"relevant": false, "reason": "屬於美編，已排除"}'
     fake_crew.return_value.crew.return_value.kickoff.return_value = verdict
 
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     TaskerApplyFlow().kickoff(inputs={
         "category_ids": "110", "min_charge": 1000, "max_charge": 2000,
@@ -376,10 +376,10 @@ def test_flow_relevance_fn_fails_open_on_error(mocker):
     _patch_run(mocker, captured)
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(mocker.MagicMock(), "openai", "gpt-4o-mini"))
-    fake_crew = mocker.patch("src.automation.flows.tasker_apply_flow.TaskerRelevanceCrew")
+    fake_crew = mocker.patch("src.jobapply.flows.tasker_apply_flow.TaskerRelevanceCrew")
     fake_crew.return_value.crew.return_value.kickoff.side_effect = RuntimeError("boom")
 
-    from src.automation.flows.tasker_apply_flow import TaskerApplyFlow
+    from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
     TaskerApplyFlow().kickoff(inputs={
         "category_ids": "110", "min_charge": 1000, "max_charge": 2000,

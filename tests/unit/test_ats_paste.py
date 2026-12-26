@@ -3,15 +3,15 @@ employer pages resolved to one ATS job or left manual. No network."""
 import httpx
 import pytest
 
-from src.automation.tools import ats_apply_tool, ats_paste
-from src.automation.tools.ats_paste import (
+from src.automation.tools.tw_association_tool import _reject_reason as real_reject
+from src.jobapply.tools import ats_apply_tool, ats_paste
+from src.jobapply.tools.ats_paste import (
     job_board_reason,
     page_job,
     resolve_pasted_link,
     split_boards,
 )
-from src.automation.tools.ats_router import BoardRef
-from src.automation.tools.tw_association_tool import _reject_reason as real_reject
+from src.jobapply.tools.ats_router import BoardRef
 
 UUID = "11111111-1111-1111-1111-111111111111"
 LEVER = f"https://jobs.lever.co/acme/{UUID}"

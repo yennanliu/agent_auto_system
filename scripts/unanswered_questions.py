@@ -18,8 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sqlmodel import Session, select  # noqa: E402
 
-from src.automation.tools import unanswered as un  # noqa: E402
-from src.automation.tools.ats_common import DEFAULT_ANSWERS_PATH, default_answers  # noqa: E402
+from src.jobapply.tools import unanswered as un  # noqa: E402
+from src.jobapply.tools.ats_common import DEFAULT_ANSWERS_PATH, default_answers  # noqa: E402
 from src.models import Run, User  # noqa: E402
 
 FORM_PATH = "data/unanswered_questions.txt"

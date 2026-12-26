@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from src.automation.tools.ats_router import parse_board_ref
+from src.jobapply.tools.ats_router import parse_board_ref
 
 _PATH = Path(__file__).resolve().parents[2] / "scripts" / "ats_country_boards.py"
 _spec = importlib.util.spec_from_file_location("ats_country_boards", _PATH)

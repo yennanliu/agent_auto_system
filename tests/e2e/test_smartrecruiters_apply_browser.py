@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools.ats_common import build_profile
-from src.automation.tools.ats_smartrecruiters import SmartRecruitersAdapter
+from src.jobapply.tools.ats_common import build_profile
+from src.jobapply.tools.ats_smartrecruiters import SmartRecruitersAdapter
 
 pytestmark = pytest.mark.e2e
 
@@ -176,7 +176,7 @@ def test_the_bot_wall_is_reported_not_retried(site, page, resume):
 def test_option_labels_reads_the_label_property(page):
     """spl-select-option text lives only in the ``label`` PROPERTY (PR review:
     exercised in a browser, not a fake)."""
-    from src.automation.tools.ats_smartrecruiters import option_labels
+    from src.jobapply.tools.ats_smartrecruiters import option_labels
     page.set_content("<div id=m></div><script>"
                      "for (const t of ['London, England, United Kingdom', 'London, Ontario, Canada']) {"
                      "  const o = document.createElement('spl-select-option'); o.label = t;"

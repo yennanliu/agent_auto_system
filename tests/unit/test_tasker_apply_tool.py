@@ -1,7 +1,7 @@
 """Unit tests for the tasker_apply tool's API/DOM helpers (no live calls)."""
 from unittest.mock import MagicMock
 
-import src.automation.tools.tasker_apply_tool as T
+import src.jobapply.tools.tasker_apply_tool as T
 
 
 def _resp(status=200, payload=None):

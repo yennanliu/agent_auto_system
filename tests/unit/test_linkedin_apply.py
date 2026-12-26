@@ -1,7 +1,7 @@
 """Unit tests for the LinkedIn Easy Apply search helpers (no browser)."""
 from urllib.parse import parse_qs, urlparse
 
-from src.automation.tools import linkedin_apply_tool as t
+from src.jobapply.tools import linkedin_apply_tool as t
 
 
 def test_search_url_uses_new_results_path_and_geo_id():

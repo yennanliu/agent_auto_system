@@ -474,7 +474,7 @@ def _no_bids(*_a, **_k):
 
 
 def _freelancer_run(case: Case, provider: str, model: str) -> object:
-    from src.automation.tools import freelancer_tool as ft
+    from src.jobapply.tools import freelancer_tool as ft
     projects = [ft.normalize(p) for p in case.fixtures["projects"]]
     # Evals judge drafting only: bidding is forced off whatever the case says,
     # and the bid endpoints are stubbed to fail loudly as a second guard.

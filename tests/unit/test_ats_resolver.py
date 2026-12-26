@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools import ats_resolver as res
-from src.automation.tools import ats_sources as src
-from src.automation.tools.ats_router import BoardRef
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools import ats_resolver as res
+from src.jobapply.tools import ats_sources as src
+from src.jobapply.tools.ats_router import BoardRef
 
 TODAY = datetime.date(2026, 12, 11)
 
