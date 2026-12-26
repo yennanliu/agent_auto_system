@@ -53,6 +53,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel
 
 from src.automation.browser_session import session_state_path
+from src.jobapply.core.funnel import Tally, clamp
 from src.jobapply.tools.ats_common import noop as _noop
 
 _BASE = "https://www.tasker.com.tw"
@@ -378,8 +379,8 @@ def run_tasker_apply(
     relevance_fn = relevance_fn or (lambda _t, _d: (True, ""))
     state_path = state_path or session_state_path("tasker")
     username = os.getenv("TASKER_USERNAME", "")  # noqa: F841 (kept for parity/logs)
-    max_cases = max(1, min(int(max_cases), 500))
-    max_pages = max(1, min(int(max_pages), 100))
+    max_cases = clamp(max_cases, 500)
+    max_pages = clamp(max_pages, 100)
 
     base = {"category_ids": category_ids, "dry_run": dry_run,
             "applied": [], "skipped": []}
@@ -425,11 +426,9 @@ def run_tasker_apply(
             # `max_cases` is the number of cases to ACTUALLY apply to (prepare in
             # dry-run). We page through the listing until we hit that target, run
             # out of new cases, or hit an account-wide block.
-            applied: list[dict] = []
-            skipped: list[dict] = []
+            tally = Tally(log, dry_run=dry_run)
+            applied, skipped = tally.applied, tally.skipped
             seen: set[str] = set()
-            scanned = 0
-            filtered = 0
             pages_scanned = 0
             block_msg: str | None = None
             page_num = 1
@@ -446,43 +445,28 @@ def run_tasker_apply(
                 for cid in new_ids:
                     if len(applied) >= max_cases:
                         break
-                    scanned += 1
+                    tally.scanned += 1
                     url = f"{_BASE}/cases/{cid}"
-                    log(f"[{len(applied)}/{max_cases} applied | scan #{scanned}] {cid}")
+                    log(f"[{len(applied)}/{max_cases} applied | scan #{tally.scanned}] {cid}")
                     entry = {"case_id": cid, "url": url}
                     try:
                         if cid in my_proposed:
-                            entry.update(status="skipped", reason="already proposed")
-                            log(f"↷ {cid}: already proposed — next")
-                            skipped.append(entry)
+                            tally.skip(entry, cid, "already proposed")
                             continue
 
                         ok, reason = _check(ctx.request, bearer, cid)
                         if not ok:
-                            entry.update(status="skipped", reason=reason)
-                            log(f"↷ {cid}: {reason} — next")
-                            skipped.append(entry)
+                            tally.skip(entry, cid, reason)
                             continue
 
                         info = _case_info(ctx.request, bearer, cid)
                         entry["title"] = (info.get("title") or cid)[:200]
 
-                        # Second gate: relevance filter on the case content. Fail
-                        # open — a raising relevance_fn must never drop a good case
-                        # (the surrounding except would otherwise mark it failed).
-                        try:
-                            keep, why = relevance_fn(info.get("title", ""),
-                                                     info.get("content", ""))
-                        except Exception as exc:  # noqa: BLE001
-                            keep, why = True, ""
-                            log(f"⚠ {cid}: relevance filter errored ({exc}); "
-                                "keeping case (fail-open)")
-                        if not keep:
-                            reason = f"filtered out: {why}" if why else "filtered out by task_filter"
-                            entry.update(status="skipped", reason=reason, filtered=True)
-                            log(f"↷ {cid}: {reason} — next")
-                            skipped.append(entry)
-                            filtered += 1
+                        # Second gate: relevance filter on the case content (fails
+                        # open — the surrounding except would otherwise mark a case
+                        # failed when only the judge broke).
+                        if not tally.relevant(relevance_fn, entry, cid, info.get("title", ""),
+                                              info.get("content", "")):
                             continue
 
                         proposal = (proposal_fn(info.get("title", ""),
@@ -526,26 +510,22 @@ def run_tasker_apply(
                             log(f"⚠ {cid}: submit unconfirmed — NOT counting as applied")
                             skipped.append(entry)
                     except Exception as exc:  # noqa: BLE001 — one bad case shouldn't stop the run
-                        entry.update(status="failed", reason=f"{type(exc).__name__}: {exc}")
-                        log(f"✗ {cid}: {type(exc).__name__}: {exc}")
-                        skipped.append(entry)
+                        tally.failed(entry, cid, exc)
 
                 if block_msg:
                     break
                 page_num += 1
 
+            scanned = tally.scanned
             if scanned == 0:
                 return {**base, "cases_found": 0,
                         "summary": f"No open cases found for category {category_ids}."}
 
-            submitted_n = sum(1 for e in applied if e.get("submitted"))
-            verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
             summary = (
                 f"Category {category_ids}: {scanned} case(s) scanned across "
-                f"{pages_scanned} page(s), {len(applied)} {verb}, "
+                f"{pages_scanned} page(s), {len(applied)} {tally.verb}, "
                 f"{len(skipped)} skipped"
-            )
-            summary += f" ({filtered} filtered by task_filter)." if filtered else "."
+            ) + tally.filtered_note()
             if block_msg:
                 summary += f" Stopped early: {block_msg}."
             return {
@@ -554,10 +534,7 @@ def run_tasker_apply(
                 "pages_scanned": pages_scanned,
                 "applied": applied,
                 "skipped": skipped,
-                "applied_count": len(applied),
-                "submitted_count": submitted_n,
-                "skipped_count": len(skipped),
-                "filtered_count": filtered,
+                **tally.counts(),
                 "blocked": block_msg,
                 "summary": summary,
             }
