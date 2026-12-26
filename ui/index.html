@@ -38,6 +38,7 @@
     <button class="nav-tab" data-page="activity">Activity</button>
     <button class="nav-tab" data-page="overview">Overview</button>
     <button class="nav-tab" data-page="schedules">Schedules</button>
+    <button class="nav-tab" data-page="applications">Applications</button>
     <button class="nav-tab" data-page="system">System</button>
     <button class="nav-tab" data-page="analytics">Analytics</button>
     <button class="nav-tab" data-page="admin" id="nav-admin" hidden>Admin</button>
@@ -318,6 +319,58 @@
           <tr><td colspan="7" class="empty-state">Loading…</td></tr>
         </tbody>
       </table>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════ APPLICATIONS ══════════════════════════════ -->
+<div class="page" id="page-applications">
+  <div class="page-header">
+    <div class="page-header-row">
+      <div>
+        <h1>Applications</h1>
+        <p>Every job the apply automations reached, across channels. <strong>Needs you</strong> lists the ones waiting on you: unconfirmed submits, manual applies, unanswered questions and failures.</p>
+      </div>
+      <div class="app-actions">
+        <button class="btn btn-ghost btn-sm" id="apps-sync-btn" hidden title="Rebuild from stored runs and the ledger files">⟳ Sync from runs &amp; ledgers</button>
+        <button class="btn btn-ghost btn-sm" id="apps-refresh-btn">↻ Refresh</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section" style="padding-top:0">
+    <div class="app-tabs" id="apps-tabs"></div>
+    <div class="filter-bar">
+      <div class="filter-field">
+        <label for="apps-channel">Channel</label>
+        <select id="apps-channel"><option value="">All</option></select>
+      </div>
+      <div class="filter-field">
+        <label for="apps-search">Company or title</label>
+        <input type="search" id="apps-search" placeholder="Search…" />
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Company</th>
+            <th>Title</th>
+            <th>Channel</th>
+            <th>Status</th>
+            <th>Why</th>
+            <th>Updated</th>
+          </tr>
+        </thead>
+        <tbody id="apps-tbody">
+          <tr><td colspan="6" class="empty-state">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="pagination hidden" id="apps-pagination">
+      <button class="btn btn-ghost btn-sm" id="apps-prev-btn">‹ Prev</button>
+      <button class="btn btn-ghost btn-sm" id="apps-next-btn">Next ›</button>
+      <span class="pagination-info" id="apps-page-info"></span>
     </div>
   </div>
 </div>
