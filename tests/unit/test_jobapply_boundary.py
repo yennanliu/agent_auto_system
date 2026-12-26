@@ -20,14 +20,20 @@ ALLOWED_OUTBOUND = {
     "src.automation.browser_session",   # storage-state / profile paths
     "src.automation.harness.provider",  # LLM resolution
     "src.settings_store",               # encrypted Workday password
+    # tracker.py — the applications read model
+    "src.models",
+    "src.database",
+    "src.automation.spec",              # which job types carry the result hook
     # Debt: ats_paste borrows the email reject rules from email_collect.
     "src.automation.tools.tw_association_tool",
 }
 
-# Platform files that may import src.jobapply (all lazily, inside functions).
+# Platform files that may import src.jobapply. spec.py names it only by string
+# (flow_module / result_hook).
 ALLOWED_INBOUND = {
     "automation/browser_session.py",    # per-site "logged out?" checks
     "automation/harness/evalset.py",    # freelancer_bids eval fixture
+    "routers/applications.py",          # serves the applications read model
 }
 
 

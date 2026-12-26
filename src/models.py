@@ -125,3 +125,33 @@ class CanaryResult(SQLModel, table=True):
     duration_ms: int = 0
     alert: str | None = None  # failing | failure_rate | recovered, when this probe raised one
     checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
+
+
+class Application(SQLModel, table=True):
+    """One posting on one channel, and how far applying to it got (issue #208).
+
+    A **read model**: rows are derived from run results and the per-site ledger
+    files by ``src/jobapply/tracker.py``. The ledgers stay the only thing an apply
+    tool consults before submitting — nothing here decides whether to apply.
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    channel: str = Field(index=True)        # job_type that reached it, e.g. "ats_apply"
+    # Normalised "company|title" — the same posting has the same key on every channel
+    # (and so do two openings of one role in different cities: not unique).
+    posting_key: str = Field(index=True)
+    company: str = ""
+    title: str = ""
+    location: str = ""
+    url: str = ""
+    # The site's own job id (a result's job_id, the last part of a ledger key). What
+    # makes a row one job: tracker.py matches on it before posting_key.
+    ext_ref: str = Field(default="", index=True)
+    # applied | pending | drafted | manual | needs_answer | failed | dry_run
+    status: str = Field(index=True)
+    reason: str = ""                        # why it is not "applied" (unanswered questions, error…)
+    run_id: int | None = Field(default=None, foreign_key="run.id")  # last run that changed it
+    user_id: int | None = Field(default=None, foreign_key="user.id", index=True)
+    applied_at: datetime | None = None      # when it became applied / pending / drafted
+    first_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
