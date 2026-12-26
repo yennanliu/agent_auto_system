@@ -66,6 +66,15 @@ LEDGERS = (
     ("seek_apply", "SEEK_LEDGER", "data/seek_applied.json"),
     ("freelancer_bids", "FREELANCER_LEDGER", "data/freelancer_drafted.json"),
 )
+# A ledger keeps no URL, but for these sites the key spells one.
+_LEDGER_URL = {
+    "tw104_apply": re.compile(r"^(?P<id>[A-Za-z0-9]+)$"),
+    "greenhouse_apply": re.compile(r"^(?P<board>[A-Za-z0-9_-]+)/(?P<id>\d+)$"),
+}
+_LEDGER_URL_FORMAT = {
+    "tw104_apply": "https://www.104.com.tw/job/{id}",
+    "greenhouse_apply": "https://job-boards.greenhouse.io/{board}/jobs/{id}",
+}
 # A ledger other channels write too: ats_apply's Greenhouse adapter records in
 # the Greenhouse ledger. Such an entry belongs to the row that channel already has.
 SHARED_LEDGERS = {"greenhouse_apply": ("ats_apply",)}
@@ -155,7 +164,12 @@ def entries_from_result(result: dict) -> list[dict]:
     return list(best.values())
 
 
-def entries_from_ledger(ledger: dict) -> list[dict]:
+def _ledger_url(channel: str, key: str) -> str:
+    m = _LEDGER_URL[channel].match(key) if channel in _LEDGER_URL else None
+    return _LEDGER_URL_FORMAT[channel].format(**m.groupdict()) if m else ""
+
+
+def entries_from_ledger(ledger: dict, channel: str = "") -> list[dict]:
     """The rows a ledger file yields — pure. Live claims are skipped."""
     out = []
     for key, job in ledger.items():
@@ -167,7 +181,8 @@ def entries_from_ledger(ledger: dict) -> list[dict]:
         out.append({
             "posting_key": posting_key(job.get("company", ""), job["title"], str(key)),
             "company": _text(job.get("company"), 200), "title": _text(job["title"], 300),
-            "location": "", "url": "", "ext_ref": _ledger_ref(str(key)), "status": status,
+            "location": "", "url": _ledger_url(channel, str(key)),
+            "ext_ref": _ledger_ref(str(key)), "status": status,
             "reason": "" if status != "pending" else "Submit was clicked but never confirmed",
             "applied_at": _when(job.get("applied_at") or job.get("drafted_at")),
         })
@@ -218,7 +233,8 @@ def _merge(session: Session, channel: str, entries: list[dict], *, insert: bool,
             if not insert:
                 continue
             row = Application(channel=channel, run_id=run_id, user_id=user_id,
-                              first_seen_at=now, updated_at=now, **{**e, "applied_at": dated})
+                              first_seen_at=dated or now, updated_at=dated or now,
+                              **{**e, "applied_at": dated})
             by_key[e["posting_key"]] = row
             if e["ext_ref"]:
                 by_ref.setdefault(e["ext_ref"], row)
@@ -240,7 +256,7 @@ def _merge(session: Session, channel: str, entries: list[dict], *, insert: bool,
                 row.status, row.reason = e["status"], e["reason"]
                 row.applied_at = dated or row.applied_at
                 row.run_id = run_id if run_id is not None else row.run_id
-                row.updated_at = now
+                row.updated_at = dated or now  # a ledger import carries its own date
             elif not filled:
                 continue
         session.add(row)
@@ -302,7 +318,7 @@ def sync(session: Session | None = None) -> dict:
                                           run_id=run.id, user_id=run.user_id,
                                           seen_at=run.finished_at or run.started_at)
         for channel, env, default in LEDGERS:
-            entries = entries_from_ledger(load_ledger(os.getenv(env, default)))
+            entries = entries_from_ledger(load_ledger(os.getenv(env, default)), channel)
             for other in SHARED_LEDGERS.get(channel, ()):
                 changed, entries = _merge(session, other, entries, insert=False)
                 counts["from_ledgers"] += changed
