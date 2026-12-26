@@ -932,7 +932,7 @@ register(AutomationSpec(
         seed_path="data.0.id",
         url=f"https://au.seek.com/graphql?query={_SEEK_CANARY_QUERY}",
         expect=('"isLinkOut"', '"questionnaire"'),
-        source="src.jobapply.tools.seek_apply_tool",
+        source="src.jobapply.tools.seek_answers",
     ),
     name_template="Seek ({site}): {keywords}",
     fields=(

@@ -43,29 +43,22 @@ LLM-backed ``relevance_fn`` / ``answer_fn``). ``GreenhouseApplyTool`` is a thin
 BaseTool wrapper for catalog/agent parity.
 """
 import os
-import re
 import tempfile
 from collections.abc import Callable
-from urllib.parse import parse_qs, urlparse
 
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
 from src.jobapply.tools.ats_common import (
-    Question,
-    answer_question,
     build_profile,
     countries_in,  # noqa: F401 — re-exported for callers / tests
-    decline_option,
     expand_keywords,  # noqa: F401 — re-exported for callers / tests
     first_visible,
-    interleave,
     job_countries,  # noqa: F401 — re-exported for callers / tests
     launch_browser,
     ledger_claim,
     load_ledger,
     match_option,
-    match_title,
     noop,
     off_loop,
     parse_extra_answers,
@@ -73,13 +66,12 @@ from src.jobapply.tools.ats_common import (
     split_list,
     url_path_has,
     visible_text,
-    with_job_location,
     years_option,
 )
 from src.jobapply.tools.ats_common import record_applied as _record_applied
 from src.jobapply.tools.resume_library import available as resume_available
 from src.jobapply.tools.resume_library import bind_resumes
-from src.jobapply.tools.resume_tailor import Tailor, job_description, tailored_text
+from src.jobapply.tools.resume_tailor import Tailor, job_description
 
 # Pre-refactor private names, kept so existing callers / tests keep working.
 _noop = noop
@@ -89,13 +81,21 @@ _parse_extra_answers = parse_extra_answers
 # Looked up at call time so tests can patch it on this module.
 _launch_browser = launch_browser
 
-_API = "https://boards-api.greenhouse.io/v1/boards"
-_EMBED_APP = "https://job-boards.greenhouse.io/embed/job_app?for={token}&token={job_id}"
-_HOSTED_JOB = "https://job-boards.greenhouse.io/{token}/jobs/{job_id}"
+from src.jobapply.tools.greenhouse_board import (  # noqa: E402, F401, I001 — moved out; re-exported
+    _API,
+    _EMBED_APP,
+    _GH_HOSTS,
+    _HOSTED_JOB,
+    _TOKEN_RE,
+    discover_jobs,
+    fetch_questions,
+    match_job,
+    parse_board_ref,
+)
+
+
 DEFAULT_LEDGER_PATH = "data/greenhouse_applied.json"
 
-_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-_GH_HOSTS = ("greenhouse.io",)
 
 _SUBMIT_SELECTORS = [
     "button[type='submit']:has-text('Submit')",
@@ -113,264 +113,11 @@ _VERIFY_TEXTS = ("security code", "verification code", "verify your email")
 _ERROR_SELECTOR = "[id$='-error'], .helper-text--error, .error-message"
 
 
-
-# ── board parsing / discovery (JSON API) ─────────────────────────────────────
-
-def parse_board_ref(ref: str) -> tuple[str, str] | None:
-    """A board token (and optional job id) from whatever the user pasted.
-
-    Accepts a bare token (``figma``), a board URL
-    (``https://boards.greenhouse.io/figma``, ``job-boards.greenhouse.io/figma``),
-    a job URL (``…/figma/jobs/5426468004``) or an embed URL
-    (``…/embed/job_board?for=figma``, ``…/embed/job_app?for=figma&token=123``).
-    Returns ``(token, job_id)`` with job_id ``""`` for a whole board, or None
-    when the input isn't a recognisable Greenhouse board."""
-    ref = (ref or "").strip().strip("/")
-    if not ref:
-        return None
-    if "://" not in ref and "/" not in ref and "." not in ref:
-        return (ref.lower(), "") if _TOKEN_RE.match(ref) else None
-    if "://" not in ref:
-        ref = "https://" + ref
-    u = urlparse(ref)
-    host = u.netloc.lower().split(":")[0]
-    if not any(host == h or host.endswith("." + h) for h in _GH_HOSTS):  # not evilgreenhouse.io
-        return None
-    q = parse_qs(u.query)
-    parts = [p for p in u.path.split("/") if p]
-    if parts and parts[0] == "embed":
-        token = (q.get("for") or [""])[0]
-        job_id = (q.get("token") or [""])[0]
-    else:
-        token = parts[0] if parts else ""
-        job_id = parts[2] if len(parts) >= 3 and parts[1] == "jobs" else ""
-    job_id = job_id or (q.get("gh_jid") or [""])[0]
-    if not token or not _TOKEN_RE.match(token):
-        return None
-    return token.lower(), job_id if job_id.isdigit() else ""
-
-
-
-def match_job(job: dict, keywords: list[str], locations: list[str]) -> bool:
-    """``ats_common.match_title`` on a Job Board API job dict."""
-    return match_title(job.get("title") or "", (job.get("location") or {}).get("name") or "",
-                       keywords, locations)
-
-
-
-def discover_jobs(client, boards: list[str], keywords: list[str],
-                  locations: list[str], log: Callable,
-                  warnings: list) -> tuple[list[dict], int]:
-    """Matching jobs across boards as ``[{token, job_id, title, company,
-    location, url}]`` (interleaved), plus the total number of jobs listed."""
-    groups: list[list[dict]] = []
-    total = 0
-    for ref in boards:
-        parsed = parse_board_ref(ref)
-        if parsed is None:
-            warnings.append(f"'{ref}': not a Greenhouse board token or URL")
-            log(f"⚠ '{ref}': not a Greenhouse board token or URL — skipped")
-            continue
-        token, only_id = parsed
-        try:
-            resp = client.get(f"{_API}/{token}/jobs")
-            if resp.status_code == 404:
-                warnings.append(f"{token}: no such Greenhouse board")
-                log(f"⚠ {token}: no such Greenhouse board")
-                continue
-            resp.raise_for_status()
-            jobs = resp.json().get("jobs") or []
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"{token}: could not list jobs ({exc})")
-            log(f"⚠ {token}: could not list jobs ({exc})")
-            continue
-        total += len(jobs)
-        picked = []
-        for j in jobs:
-            jid = str(j.get("id") or "")
-            if not jid or (only_id and jid != only_id):
-                continue
-            # A pasted job URL is an explicit pick — don't let filters drop it.
-            if not only_id and not match_job(j, keywords, locations):
-                continue
-            picked.append({
-                "token": token,
-                "job_id": jid,
-                "title": (j.get("title") or "").strip()[:200] or jid,
-                "company": (j.get("company_name") or token).strip()[:120],
-                "location": ((j.get("location") or {}).get("name") or "").strip()[:160],
-                "url": _HOSTED_JOB.format(token=token, job_id=jid),
-            })
-        log(f"{token}: {len(picked)} matching of {len(jobs)} open job(s)")
-        groups.append(picked)
-    return interleave(groups), total
-
-
-def fetch_questions(client, token: str, job_id: str) -> dict:
-    resp = client.get(f"{_API}/{token}/jobs/{job_id}", params={"questions": "true"})
-    resp.raise_for_status()
-    return resp.json()
-
-
-# ── answer planning (pure; unit-tested) ──────────────────────────────────────
-
-_STANDARD_TEXT = {"first_name": "first_name", "last_name": "last_name",
-                  "email": "email", "phone": "phone"}
-_KIND_BY_TYPE = {"input_text": "text", "textarea": "text", "input_file": "file",
-                 "multi_value_single_select": "select",
-                 "multi_value_multi_select": "multiselect"}
-
-
-def plan_answers(job_data: dict, profile: dict,
-                 answer_fn: Callable[[str, str, list[str]], str] | None = None,
-                 ) -> tuple[list[dict], list[str]]:
-    """Answer an application form described by the Job Board API.
-
-    Returns ``(answers, unanswered)``: ``answers`` is
-    ``[{field, kind, value, label}]`` with kind one of text / select /
-    multiselect / file / location, and ``unanswered`` lists the labels of
-    REQUIRED questions we could not answer — the caller skips such a job rather
-    than submitting a guess. Optional questions without a confident answer are
-    simply left blank. ``answer_fn(label, kind, options) -> str`` is consulted
-    only for required custom questions the heuristics miss; return "" to abstain.
-    """
-    answers: list[dict] = []
-    unanswered: list[str] = []
-    paste_resume = False  # the form offers "Enter manually" beside the résumé upload
-    profile = with_job_location(profile, (job_data.get("location") or {}).get("name"),
-                                job_data.get("company_name"))
-
-    def add(field: str, kind: str, value, label: str) -> None:
-        answers.append({"field": field, "kind": kind, "value": value, "label": label})
-
-    for q in job_data.get("questions") or []:
-        label = (q.get("label") or "").strip()
-        required = bool(q.get("required"))
-        fields = [f for f in q.get("fields") or [] if f.get("type") in _KIND_BY_TYPE]
-        names = {f.get("name") for f in fields}
-        paste_resume = paste_resume or {"resume", "resume_text"} <= names
-        done = False
-        for f in fields:
-            name, kind = f.get("name") or "", _KIND_BY_TYPE[f["type"]]
-            options = [str(v.get("label")) for v in f.get("values") or [] if v.get("label")]
-            if name in _STANDARD_TEXT:
-                val = profile.get(_STANDARD_TEXT[name]) or ""
-                if val:
-                    add(name, "text", val, label)
-                    done = True
-                break
-            if name == "resume":
-                if profile.get("resume_path"):
-                    add(name, "file", profile["resume_path"], label)
-                    done = True
-                break
-            if name == "cover_letter":
-                if profile.get("cover_letter_path"):
-                    add(name, "file", profile["cover_letter_path"], label)
-                    done = True
-                break
-            if name in ("resume_text", "cover_letter_text") and names & {"resume", "cover_letter"}:
-                continue  # the paste-instead alternative of a file field
-            # A custom question: the shared, platform-neutral rules.
-            ans = answer_question(Question(name, label, kind, required, options), profile, answer_fn)
-            if ans is not None:
-                answers.append(ans)
-                done = True
-            break
-        if required and not done and fields:
-            unanswered.append(label or "(unlabelled question)")
-
-    # Structured Education / Employment blocks (not in `questions`; the API
-    # flags them as "education_required" / "employment_required"). Field ids
-    # are fixed: school--0, degree--0, discipline--0, company-name-0, title-0…
-    edu_mode, emp_mode = str(job_data.get("education") or ""), str(job_data.get("employment") or "")
-    edu = profile.get("education") or {}
-    if edu_mode.endswith(("_required", "_optional")):
-        if edu.get("school") and edu.get("degree"):
-            edu_opt = edu_mode.endswith("_optional")
-            answers.append({"field": "school--0", "kind": "combo", "value": edu["school"],
-                            "label": "School", "optional": edu_opt})
-            answers.append({"field": "degree--0", "kind": "select", "value": edu["degree"],
-                            "label": "Degree", "optional": edu_opt})
-            if edu.get("discipline"):
-                answers.append({"field": "discipline--0", "kind": "combo", "value": edu["discipline"],
-                                "label": "Discipline", "optional": True})
-            # Some boards add start / end date year inputs to the block (not in
-            # the API; required on e.g. towerresearchcapital). "optional": filled
-            # only where the form has them.
-            for fld, key, lab in (("start-year--0", "start_year", "Start date year"),
-                                  ("end-year--0", "end_year", "End date year")):
-                if edu.get(key):
-                    answers.append({"field": fld, "kind": "text", "value": edu[key],
-                                    "label": lab, "optional": True})
-        elif edu_mode.endswith("_required"):
-            unanswered.append("Education (school / degree)")
-    emp = profile.get("employment") or {}
-    if emp_mode.endswith(("_required", "_optional")):
-        if emp.get("company") and emp.get("title") and emp.get("start_month") and emp.get("start_year"):
-            emp_opt = emp_mode.endswith("_optional")
-            for fld, knd, val, lab in (("company-name-0", "text", emp["company"], "Company name"),
-                                       ("title-0", "text", emp["title"], "Title"),
-                                       ("start-date-month-0", "select", emp["start_month"], "Start date month"),
-                                       ("start-date-year-0", "text", emp["start_year"], "Start date year"),
-                                       ("current-role-0_1", "check", True, "Current role")):
-                answers.append({"field": fld, "kind": knd, "value": val, "label": lab, "optional": emp_opt})
-        elif emp_mode.endswith("_required"):
-            unanswered.append("Employment (company / title / start date)")
-
-    for q in job_data.get("location_questions") or []:
-        for f in q.get("fields") or []:
-            if f.get("name") == "location":
-                if profile.get("location"):
-                    add("location", "location", profile["location"], q.get("label") or "Location")
-                elif q.get("required"):
-                    unanswered.append(q.get("label") or "Location")
-
-    # EEOC / compliance questions are voluntary; answer a required one with the
-    # "decline to self-identify" option, never a guessed identity.
-    for block in job_data.get("compliance") or []:
-        for q in block.get("questions") or []:
-            if not q.get("required"):
-                continue
-            label = q.get("label") or ""
-            for f in q.get("fields") or []:
-                options = [str(v.get("label")) for v in f.get("values") or [] if v.get("label")]
-                pick = decline_option(options)
-                if pick:
-                    add(f.get("name") or "", "select", pick, label)
-                else:
-                    unanswered.append(label)
-                break
-
-    # Newer boards' self-identification survey: input id = the question id, and
-    # the API flags the decline option explicitly. Same policy as EEOC above.
-    demo = job_data.get("demographic_questions") or {}
-    for q in (demo.get("questions") or []) if isinstance(demo, dict) else []:
-        if not q.get("required"):
-            continue
-        label = q.get("label") or "demographic question"
-        opts = q.get("answer_options") or []
-        pick = next((o.get("label") for o in opts if o.get("decline_to_answer")), None) \
-            or decline_option([o.get("label") or "" for o in opts])
-        if pick and q.get("id"):
-            kind = "multiselect" if q.get("type") == "multi_value_multi_select" else "select"
-            add(str(q["id"]), kind, [pick] if kind == "multiselect" else pick, label)
-        else:
-            unanswered.append(f"{label} (demographic)")
-
-    # tailor_resume: paste a JD-tailored résumé where the form offers "Enter
-    # manually" — only for a job we will apply to, so a skipped one costs no
-    # LLM call. Any failure keeps the planned file upload.
-    if paste_resume and not unanswered:
-        for i, a in enumerate(answers):
-            if a["field"] == "resume" and a["kind"] == "file":
-                text = tailored_text(profile, job_data)
-                if text:
-                    answers[i] = {"field": "resume_text", "kind": "paste", "value": text,
-                                  "label": a["label"], "fallback": a}
-                break
-
-    return answers, unanswered
+from src.jobapply.tools.greenhouse_answers import (  # noqa: E402, F401, I001 — moved out; re-exported
+    _KIND_BY_TYPE,
+    _STANDARD_TEXT,
+    plan_answers,
+)
 
 
 # ── local ledger (no site-side "already applied" without a login) ────────────
