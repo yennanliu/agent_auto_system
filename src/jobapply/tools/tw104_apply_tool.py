@@ -52,6 +52,7 @@ from src.jobapply.tools import tw104_pacing as pacing
 from src.jobapply.tools.ats_common import first_visible as _first_visible
 from src.jobapply.tools.ats_common import ledger_claim, ledger_entry_blocks, load_ledger
 from src.jobapply.tools.ats_common import noop as _noop
+from src.jobapply.tools.tw104_questions import answer_company_questions
 from src.jobapply.tools.tw104_session import (  # noqa: E402, F401, I001 — moved out; re-exported
     _BASE,
     _SEARCH,
@@ -221,6 +222,16 @@ def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
     try:
         popup.wait_for_timeout(1000)
         _fill_cover_letter(popup, cover_letter, log, warnings, job["job_id"])
+
+        # 公司提問: 104 refuses a form with a required question left blank, so
+        # sending it would only look like an unconfirmed submit. Never guessed.
+        unanswered = answer_company_questions(popup, log)
+        if unanswered:
+            entry.update(status="skipped", submitted=False, unanswered=unanswered,
+                         reason="公司提問 we won't guess: "
+                                + "; ".join(q[:60] for q in unanswered[:3]))
+            log(f"↷ {job['job_id']}: {len(unanswered)} 公司提問 without a saved answer — not sent")
+            return entry
 
         if dry_run:
             entry.update(status="prepared", submitted=False, reason="dry_run")
