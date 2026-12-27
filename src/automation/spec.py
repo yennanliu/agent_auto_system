@@ -820,7 +820,7 @@ register(AutomationSpec(
     job_type="ats_apply", side_effects="external",
     # Even a dry run registers a candidate account at each Workday employer when
     # create_workday_accounts is on, so the safe mode pins that off too.
-    safe_overrides={"dry_run": True, "create_workday_accounts": False}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
+    safe_overrides={"dry_run": True, "create_workday_accounts": False}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
     name="ATS Apply", icon="🧭",
     flow_module="src.jobapply.flows.ats_apply_flow", flow_class="ATSApplyFlow",
     start_log="Discovering jobs via each ATS", temperature=0.2, browser=True,
@@ -854,8 +854,8 @@ register(AutomationSpec(
                    help="One per line or comma-separated. Browsing Indeed yourself? Click through to the "
                         "employer's site and paste that link: a careers page is checked for the one ATS "
                         "job behind it, else listed for manual apply. Indeed links are never opened. "
-                        "Takes board or job URLs on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
-                        "Personio / BambooHR (listed for manual apply: CAPTCHA-protected forms) or "
+                        "Takes board or job URLs on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
+                        "Lever / Personio / BambooHR (listed for manual apply: CAPTCHA-protected forms) or "
                         "Workday, or platform:token (greenhouse:figma). A job URL applies to that one job. "
                         "SmartRecruiters' apply page needs headed Chrome (its bot wall blocks headless). Optional when "
                         "Discovery Sources are set."),

@@ -138,6 +138,8 @@ def main() -> int:
                     help="exit 1 when a site throttled / bot-walled us, too")
     args = ap.parse_args()
     os.environ["ATS_HEADLESS"] = "0" if args.headed else "1"
+    # Lever jobs are manual by default; still dry-run its form here to see drift.
+    os.environ["ATS_LEVER_AUTO_APPLY"] = "1"
 
     # (label, board, source): boards are checked by ref, sources by discovery name.
     targets = [(b, b, "") for b in _split(args.boards)]
