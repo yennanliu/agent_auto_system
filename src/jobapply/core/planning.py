@@ -76,10 +76,11 @@ def to_option(answer, options: list[str], label: str = "") -> str | None:
 
 # Questions whose answer is a legal statement, a binding number or a credential:
 # work authorization, criminal record, pay, dates, licences, identity numbers,
-# legal undertakings. Only the candidate's own inputs (profile, Extra Answers,
-# the default-answers file) may answer these; a model never does, however much
-# background it was given. Self-identification (``DEMOGRAPHIC_RE``) is the same.
-NEVER_LLM_RE = re.compile(
+# legal undertakings. An LLM answerer may answer one only from the candidate's
+# own stated facts, and must flag it for review (``is_sensitive``; the apply
+# flows record these as ``sensitive``). Self-identification (``DEMOGRAPHIC_RE``)
+# is different: a model is never asked, the only answer is the decline option.
+SENSITIVE_RE = re.compile(
     r"authori[sz]\w* to work|(right|eligib\w+|entitled|permitted|allowed|able) to (legally )?work|legally\b|"
     r"work (permit|visa|authori[sz]ation)|\bvisas?\b|sponsor|citizen|nationalit|immigration|"
     r"permanent residen|residency status|"
@@ -95,15 +96,14 @@ NEVER_LLM_RE = re.compile(
     r"government official|politically exposed|under penalty", re.I)
 
 
-def llm_may_answer(label: str) -> bool:
-    """May a required question the rules missed be put to the LLM at all?"""
-    label = label or ""
-    return not (NEVER_LLM_RE.search(label) or DEMOGRAPHIC_RE.search(label))
+def is_sensitive(label: str) -> bool:
+    """Is this a question whose LLM answer must be flagged for the candidate's review?"""
+    return bool(SENSITIVE_RE.search(label or ""))
 
 
 def call_answer_fn(answer_fn: Callable, label: str, kind: str, options: list[str]) -> str:
-    if not llm_may_answer(label):
-        return ""
+    if DEMOGRAPHIC_RE.search(label or ""):
+        return ""   # an identity is never guessed
     try:
         return (off_loop(answer_fn, label, kind, options) or "").strip()
     except Exception:  # noqa: BLE001 — an LLM failure just leaves it unanswered
@@ -192,9 +192,8 @@ def answer_question(q: Question, profile: dict,
     ``multiselect``. ``answer_fn(label, kind, options) -> str`` is consulted
     only for REQUIRED questions the rules miss; return "" to abstain. A
     question whose answer must not be guessed (work authorization for a job in
-    an unknown country), or that only the candidate may answer
-    (``NEVER_LLM_RE``: authorization, pay, criminal record, dates, licences…),
-    is never sent to ``answer_fn``."""
+    an unknown country), or that asks the candidate to self-identify
+    (``DEMOGRAPHIC_RE``), is never sent to ``answer_fn``."""
     label, kind, options, required = q.label, q.kind, q.options, q.required
 
     def ans_dict(value) -> dict:

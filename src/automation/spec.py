@@ -683,9 +683,9 @@ register(AutomationSpec(
         Field("candidate_background", "textarea", "Candidate Background (for LLM answers)",
               help="Your own summary. When set, the LLM answers required screening questions "
                    "from it — and abstains (job skipped) when it can't answer truthfully. "
-                   "Every answer must quote its evidence from your own text (checked), and "
-                   "authorization, pay, criminal-record, date and licence questions are never "
-                   "put to the LLM. The run lists what it wrote in llm_answered."),
+                   "Every answer must quote its evidence from your own text (checked). The run "
+                   "lists what it wrote in llm_answered, and what it couldn't answer in "
+                   "llm_declined."),
         Field("answer_from_resume", "checkbox", "LLM answers may also use your résumé text",
               default=False,
               help="Lets the screening answerer read the résumé at Resume Path (and your saved "
@@ -693,6 +693,12 @@ register(AutomationSpec(
         Field("llm_answer_scope", "select", "LLM May Answer", default="all",
               options=(("all", "Choice and free-text questions"),
                        ("select", "Choice questions only (never writes text)"))),
+        Field("llm_sensitive", "select", "Sensitive Questions (authorization, pay, dates, licences…)",
+              default="answer",
+              options=(("answer", "LLM answers from your facts, flagged for review"),
+                       ("skip", "Never ask the LLM (job skipped, question reported)")),
+              help="Either way the answer must quote evidence found in your own text. Check "
+                   "llm_answered on a dry run before submitting."),
         Field("task_filter", "textarea", "Relevance Filter (LLM)",
               placeholder="Only backend / platform roles; no management"),
         Field("tailor_resume", "checkbox", "Tailor résumé to each job (LLM, plain-text paste)",

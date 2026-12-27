@@ -208,20 +208,28 @@ required question with no confident answer **skips the job**, never guessed.
 
 The screening answerer (`GreenhouseAnswerCrew`, shared by `greenhouse_apply`, `ats_apply`
 and `seek_apply`) is asked only about a **required** question the rules missed, and only
-when `candidate_background` is set or `answer_from_resume` is on. It is held to four rules,
-all enforced in code rather than in the prompt:
+when `candidate_background` is set or `answer_from_resume` is on. A job is skipped only when
+neither the rules nor the answerer can answer, and the question is then **reported**. The
+rules below are enforced in code rather than in the prompt:
 
 | Rule | Where |
 |---|---|
-| **Never asked** about work authorization / visa / citizenship, criminal record, pay, notice or start dates, clearances / certificates / licences, identity numbers, legal undertakings or self-identification. Those come from your profile, Extra Answers or `data/default_answers.txt`, or the job is skipped | `core/planning.NEVER_LLM_RE`, `llm_may_answer` (in `call_answer_fn`, so every adapter) |
+| **Sensitive questions** (work authorization / visa / citizenship, criminal record, pay, notice or start dates, clearances / certificates / licences, identity numbers, legal undertakings) are answered like any other, from your facts with checked evidence, and flagged `sensitive: true`. `llm_sensitive=skip` keeps them from the LLM altogether | `core/planning.SENSITIVE_RE`, `is_sensitive` |
+| **Self-identification** (gender, ethnicity, veteran, disability…) is never put to the LLM: the only answer is the decline option | `call_answer_fn`, `DEMOGRAPHIC_RE` |
 | **Evidence**: each answer comes with a passage quoted from your own facts; the flow checks the quote is really there (case and whitespace folded) and drops the answer if not | `greenhouse_apply_flow._evidence_found` |
 | **Facts** are your `candidate_background`, your saved `keyword: answer` lines, and with `answer_from_resume` the résumé text at `resume_path` (every variant in a folder), up to 24,000 characters | `_candidate_facts` |
 | **Scope**: `llm_answer_scope=select` lets it only pick among a question's options, never write text | `build_llm_callbacks` |
 
-Every answer it wrote is listed in the result's `llm_answered[]` (`company`, `title`,
-`job_id`, `question`, `answer`, `evidence`; count in `llm_answered_count`). Read that list
-on a dry run before submitting; an answer you want to keep for good belongs in
-`data/default_answers.txt`, where the rules use it without the LLM.
+The run result reports both sides:
+
+- `llm_answered[]`: every answer it wrote (`company`, `title`, `job_id`, `question`,
+  `answer`, `evidence`, `sensitive`), sensitive ones first; counts in `llm_answered_count`
+  and `llm_sensitive_count`. Read it on a dry run before submitting.
+- `llm_declined[]`: every question it was asked and did not answer, with the `reason` and,
+  when the model had an answer whose evidence failed the check, that `suggestion`. These are
+  the answers to add to `data/default_answers.txt`, where the rules use them without the LLM.
+
+One question is put to the LLM once per company and run.
 
 Platform specifics:
 

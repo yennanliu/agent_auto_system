@@ -9,6 +9,7 @@ from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
+from src.jobapply.core.planning import is_sensitive
 from src.jobapply.core.profile import default_answers, parse_extra_answers
 from src.jobapply.crews.greenhouse_answer_crew.crew import GreenhouseAnswerCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
@@ -101,12 +102,23 @@ def _candidate_facts(state, background: str) -> str:
 
 
 def attach_llm_answers(result: dict, answer_fn) -> dict:
-    """List what the screening answerer wrote in ``result["llm_answered"]``, so a
-    dry run shows every model-written answer and its evidence before a submit."""
+    """Report the screening answerer's work in the run result: ``llm_answered``
+    (every answer it wrote, with evidence; ``sensitive`` ones first) so a dry run
+    can be read before a submit, and ``llm_declined`` (questions it was asked but
+    couldn't answer from the candidate's facts, with its unverified suggestion)
+    so the candidate knows which answers to save."""
+    if not isinstance(result, dict):
+        return result
     answered = getattr(answer_fn, "answered", None)
-    if answered and isinstance(result, dict):
+    if answered:
+        answered = sorted(answered, key=lambda a: not a["sensitive"])
         result["llm_answered"] = answered[:MAX_LLM_ANSWERED]
         result["llm_answered_count"] = len(answered)
+        result["llm_sensitive_count"] = sum(a["sensitive"] for a in answered)
+    declined = getattr(answer_fn, "declined", None)
+    if declined:
+        result["llm_declined"] = declined[:MAX_LLM_ANSWERED]
+        result["llm_declined_count"] = len(declined)
     return result
 
 
@@ -192,6 +204,7 @@ def build_llm_callbacks(state) -> tuple:
     # answerer stays off and unanswerable required questions skip the job.
     background = (state.candidate_background or "").strip()
     select_only = (getattr(state, "llm_answer_scope", "") or "all").strip().lower() == "select"
+    skip_sensitive = (getattr(state, "llm_sensitive", "") or "answer").strip().lower() == "skip"
     answer_fn = None
     # Saved answers alone don't switch it on: they already answer by keyword.
     facts = _candidate_facts(state, background) \
@@ -204,6 +217,8 @@ def build_llm_callbacks(state) -> tuple:
                        "answered from the candidate's own facts"
                        + (" (choice questions only)." if select_only else "."))
             answered: list[dict] = []
+            declined: list[dict] = []
+            asked: dict[tuple, str] = {}    # one LLM call per (company, question, options)
             profile_txt = "\n".join(f"{k}: {v}" for k, v in {
                 "name": f"{state.first_name} {state.last_name}".strip(),
                 "based in": state.current_location,
@@ -215,10 +230,24 @@ def build_llm_callbacks(state) -> tuple:
             }.items() if v not in ("", None))
 
             def answer_fn(label: str, kind: str, options: list[str], job: dict) -> str:  # noqa: F811
+                sensitive = is_sensitive(label)
+                row = {"company": job.get("company", ""), "title": job.get("title", ""),
+                       "job_id": str(job.get("job_id", "")), "question": label, "kind": kind,
+                       "sensitive": sensitive}
+
+                def decline(reason: str, suggestion: str = "") -> str:
+                    declined.append({**row, "reason": reason, "suggestion": suggestion})
+                    return ""
                 if select_only and kind != "select":
-                    return ""
+                    return decline("free-text answers are off (llm_answer_scope=select)")
+                if sensitive and skip_sensitive:
+                    return decline("sensitive question, and llm_sensitive=skip")
                 if _names_unmentioned_employer(label, job, facts):
-                    return ""
+                    return decline("asks about this employer, which your background never mentions")
+                key = (row["company"], label, tuple(options))
+                if key in asked:
+                    return asked[key]
+                asked[key] = ""
                 try:
                     result = GreenhouseAnswerCrew(llm=llm).crew().kickoff(inputs={
                         "job_title": job.get("title", ""),
@@ -234,23 +263,25 @@ def build_llm_callbacks(state) -> tuple:
                     answer, evidence = _parse_grounded(
                         (result.raw if hasattr(result, "raw") else str(result)) or "")
                     if not answer:
-                        return ""
+                        return decline("your facts don't answer this")
                     if not _evidence_found(evidence, f"{profile_txt}\n{facts}"):
                         append_log(state.run_id,
                                    f"Screening answer dropped (its evidence isn't in the "
                                    f"candidate's facts): {label[:80]}")
-                        return ""
-                    answered.append({
-                        "company": job.get("company", ""), "title": job.get("title", ""),
-                        "job_id": str(job.get("job_id", "")), "question": label, "kind": kind,
-                        "answer": answer, "evidence": evidence})
+                        return decline("the model's evidence isn't in your facts", answer)
+                    if sensitive:
+                        append_log(state.run_id, f"⚠ Sensitive question answered by the LLM — "
+                                                 f"review: {label[:80]} → {answer[:60]}")
+                    answered.append({**row, "answer": answer, "evidence": evidence})
+                    asked[key] = answer
                     return answer
                 except Exception as exc:  # noqa: BLE001
                     append_log(state.run_id,
                                f"Screening answerer failed ({exc}); leaving unanswered.")
-                    return ""
+                    return decline(f"the answerer failed ({exc})")
 
             answer_fn.answered = answered
+            answer_fn.declined = declined
 
     # ── Tailored résumé (forms with a paste-résumé option) ──
     tailor_fn = None
@@ -340,6 +371,7 @@ class GreenhouseApplyState(BaseModel):
     candidate_background: str = ""  # enables LLM answers to required screening questions
     answer_from_resume: bool = False  # the answerer also reads the résumé text (on even without a background)
     llm_answer_scope: str = "all"   # "all", or "select" = the LLM only picks among a question's options
+    llm_sensitive: str = "answer"   # authorization / pay / dates / licences…: "answer" (flagged) or "skip"
     tailor_resume: bool = False     # paste a JD-tailored résumé where the form allows plain text
     task_filter: str = ""           # optional 2nd gate: LLM relevance filter (nat-lang)
     max_applications: int = 5

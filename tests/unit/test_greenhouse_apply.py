@@ -1118,25 +1118,33 @@ def test_cleared_fields_are_refilled_before_submit():
     "What is your nationality?", "Have you ever been convicted of a crime?",
     "What are your salary expectations?", "Expected compensation (EUR)", "What is your notice period?",
     "When can you start?", "Do you hold an active security clearance?", "List your certifications",
-    "Passport number", "Are you bound by a non-compete agreement?", "What is your gender?",
+    "Passport number", "Are you bound by a non-compete agreement?",
 ])
-def test_llm_is_never_asked_what_only_the_candidate_may_state(label):
-    from src.jobapply.core.planning import Question, answer_question, llm_may_answer
-    assert not llm_may_answer(label)
-    profile = {"extra_answers": []}
-    asked = []
-    for q in (Question("k", label, "text", True), Question("k", label, "select", True, ["Maybe", "Other"])):
-        answer_question(q, profile, lambda *a: asked.append(a) or "Maybe")
-    assert asked == []
+def test_sensitive_questions_are_recognised(label):
+    from src.jobapply.core.planning import is_sensitive
+    assert is_sensitive(label)
 
 
 @pytest.mark.parametrize("label", [
     "Why do you want to join?", "Describe a project you are proud of", "Do you enjoy pair programming?",
     "How did you hear about this payment platform role?", "Which of our products have you used?",
 ])
-def test_llm_may_answer_ordinary_screening_questions(label):
-    from src.jobapply.core.planning import llm_may_answer
-    assert llm_may_answer(label)
+def test_ordinary_screening_questions_are_not_sensitive(label):
+    from src.jobapply.core.planning import is_sensitive
+    assert not is_sensitive(label)
+
+
+def test_llm_is_never_asked_to_self_identify_but_is_asked_sensitive_questions():
+    from src.jobapply.core.planning import Question, answer_question
+    asked = []
+
+    def fake(label, *_a):
+        asked.append(label)
+        return "Maybe"
+    for label in ("What is your gender?", "Describe your certifications in cloud platforms"):
+        for q in (Question("k", label, "text", True), Question("k", label, "select", True, ["Maybe", "Other"])):
+            answer_question(q, {"extra_answers": []}, fake)
+    assert asked == ["Describe your certifications in cloud platforms"] * 2
 
 
 def test_parse_grounded_and_evidence_check():
@@ -1192,13 +1200,38 @@ def test_answer_needs_evidence_from_the_candidates_own_facts(mocker, tmp_path, m
     assert answer_fn("Have you used Rust in production?", "select", ["Yes", "No"], JOB) == ""
     _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true}'
     assert answer_fn("Do you like pairing?", "select", ["Yes", "No"], JOB) == ""
-    # Only the grounded answer is in the audit list.
+    # Only the grounded answer is in the audit list; the rest are reported with why.
     out = flow.attach_llm_answers({"applied": []}, answer_fn)
-    assert out["llm_answered_count"] == 1
+    assert out["llm_answered_count"] == 1 and out["llm_sensitive_count"] == 0
     assert out["llm_answered"] == [{
-        "company": "Figma", "title": "Backend Engineer", "job_id": "7", "kind": "select",
+        "company": "Figma", "title": "Backend Engineer", "job_id": "7", "kind": "select", "sensitive": False,
         "question": "Have you used Go in production?", "answer": "Yes", "evidence": "8 years of Go at Acme"}]
+    assert [(d["question"], d["suggestion"]) for d in out["llm_declined"]] == [
+        ("Have you used Rust in production?", "Yes"), ("Do you like pairing?", "Yes")]
+    assert all("evidence" in d["reason"] for d in out["llm_declined"])
     assert flow.attach_llm_answers({"applied": []}, None) == {"applied": []}
+
+
+def test_sensitive_question_is_answered_flagged_or_reported(mocker, tmp_path, monkeypatch):
+    bg = "Notice period at my current job is one month. 8 years of Go."
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background=bg)
+    _FakeAnswerCrew.reply = '{"answer": "1 month", "confident": true, "evidence": "Notice period at my current job is one month"}'
+    assert answer_fn("What is your notice period?", "text", [], JOB) == "1 month"
+    _FakeAnswerCrew.reply = '{"answer": "", "confident": false}'
+    assert answer_fn("Do you hold a security clearance?", "select", ["Yes", "No"], JOB) == ""
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "8 years of Go"}'
+    answer_fn("Have you used Go?", "select", ["Yes", "No"], JOB)
+    out = flow.attach_llm_answers({}, answer_fn)
+    assert [(a["question"], a["sensitive"]) for a in out["llm_answered"]] == [
+        ("What is your notice period?", True), ("Have you used Go?", False)]      # sensitive first
+    assert out["llm_sensitive_count"] == 1
+    assert [(d["question"], d["sensitive"]) for d in out["llm_declined"]] == [("Do you hold a security clearance?", True)]
+    # llm_sensitive=skip: not asked at all, but still reported.
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background=bg, llm_sensitive="skip")
+    _FakeAnswerCrew.inputs = None
+    assert answer_fn("What is your notice period?", "text", [], JOB) == ""
+    assert _FakeAnswerCrew.inputs is None
+    assert "llm_sensitive=skip" in flow.attach_llm_answers({}, answer_fn)["llm_declined"][0]["reason"]
 
 
 def test_select_scope_never_writes_text(mocker, tmp_path, monkeypatch):
