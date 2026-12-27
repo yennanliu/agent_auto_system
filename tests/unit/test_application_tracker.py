@@ -276,3 +276,45 @@ def test_ledger_rows_are_dated_when_applied_not_when_imported(db_session):
     db_session.commit()
     [row] = _rows(db_session)
     assert row.updated_at == row.first_seen_at == row.applied_at == datetime(2026, 11, 1, 8)
+
+
+def test_settle_turns_a_checked_pending_row_into_not_received_and_replay_keeps_it(db_session):
+    """The site was asked and has no application: that finding must survive a
+    rebuild that replays the run which saw "unconfirmed"."""
+    from datetime import datetime, timedelta
+
+    job = {"job_id": "8w445", "title": "Golang Developer", "company": "Acme",
+           "url": "https://www.104.com.tw/job/8w445", "status": "unconfirmed"}
+    ran_at = datetime(2026, 11, 25, 23, 55)
+    tracker.upsert(db_session, "tw104_apply", tracker.entries_from_result({"skipped": [job]}),
+                   seen_at=ran_at)
+    db_session.commit()
+    row = db_session.exec(select(Application)).one()
+    assert row.status == "pending"
+
+    assert tracker.settle(db_session, "tw104_apply", ["8w445", "nope"], "104 has no application") == 1
+    db_session.commit()
+    assert row.status == "not_received" and row.reason == "104 has no application"
+    assert "not_received" not in tracker.ATTENTION
+
+    # The old run replayed (sync): older than the check, so it changes nothing.
+    tracker.upsert(db_session, "tw104_apply", tracker.entries_from_result({"skipped": [job]}),
+                   seen_at=ran_at)
+    db_session.commit()
+    assert db_session.exec(select(Application)).one().status == "not_received"
+
+    # A later run really applies: newer evidence moves the row on.
+    done = {**job, "status": "submitted", "submitted": True}
+    tracker.upsert(db_session, "tw104_apply", tracker.entries_from_result({"applied": [done]}),
+                   seen_at=datetime.now() + timedelta(days=1))
+    db_session.commit()
+    assert db_session.exec(select(Application)).one().status == "applied"
+
+
+def test_settle_never_touches_a_row_that_is_not_pending(db_session):
+    job = {"job_id": "98knu", "title": "Dev", "company": "Acme", "status": "submitted",
+           "submitted": True}
+    tracker.upsert(db_session, "tw104_apply", tracker.entries_from_result({"applied": [job]}))
+    db_session.commit()
+    assert tracker.settle(db_session, "tw104_apply", ["98knu"], "x") == 0
+    assert db_session.exec(select(Application)).one().status == "applied"

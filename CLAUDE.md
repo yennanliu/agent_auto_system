@@ -35,6 +35,7 @@ uv run python scripts/ats_country_boards.py scan                   # same for Le
 uv run python scripts/ats_country_boards.py report taiwan           # per-country `platform:token` board list for ats_apply
 uv run python scripts/unanswered_questions.py report                # required questions past apply runs couldn't answer; template / save → data/default_answers.txt
 uv run python scripts/ats_region_report.py europe                   # region-wide SWE board report from that cache (europe / asia; --create-issue)
+uv run python scripts/tw104_reconcile.py [--write]                  # read 104 for ledger entries left "pending" (submitted, never confirmed); read-only on 104
 uv run python -m src.jobapply.tracker                               # rebuild the applications read model from stored runs + ledger files (idempotent)
 ```
 

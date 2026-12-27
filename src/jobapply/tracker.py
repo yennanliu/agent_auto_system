@@ -39,11 +39,17 @@ from src.models import Application, Job, Run
 
 logger = logging.getLogger(__name__)
 
-STATUSES = ("applied", "pending", "drafted", "manual", "needs_answer", "failed", "dry_run")
+STATUSES = ("applied", "pending", "drafted", "manual", "needs_answer", "failed", "dry_run",
+            "not_received")
 # Statuses that still need the candidate to do something.
 ATTENTION = ("pending", "manual", "needs_answer", "failed")
 _RANK = {"applied": 6, "pending": 5, "drafted": 5, "manual": 4, "needs_answer": 3,
-         "failed": 2, "dry_run": 1}
+         "failed": 2, "dry_run": 1, "not_received": 0}
+# Set only by ``settle``: the site itself was asked and has no application. It is
+# a finding, not a step forward, so it replaces "pending" and holds against
+# evidence older than the check — a replayed run that saw "unconfirmed" must not
+# bring the question back.
+SETTLED = ("not_received",)
 
 # A tool's own status word → ours. Anything else falls back to the list it was in.
 _STATUS = {
@@ -245,7 +251,8 @@ def _merge(session: Session, channel: str, entries: list[dict], *, insert: bool,
                     filled = True
             if row.user_id is None and user_id is not None:
                 row.user_id, filled = user_id, True
-            if _RANK[e["status"]] > _RANK.get(row.status, 0):
+            stale = row.status in SETTLED and (dated or now) <= row.updated_at
+            if _RANK[e["status"]] > _RANK.get(row.status, 0) and not stale:
                 row.status, row.reason = e["status"], e["reason"]
                 row.applied_at = dated or row.applied_at
                 row.run_id = run_id if run_id is not None else row.run_id
@@ -263,6 +270,23 @@ def upsert(session: Session, channel: str, entries: list[dict], *, run_id: int |
     The caller commits."""
     return _merge(session, channel, entries, insert=True, run_id=run_id, user_id=user_id,
                   seen_at=seen_at)[0]
+
+
+def settle(session: Session, channel: str, ext_refs, reason: str) -> int:
+    """Record that the site was asked about these unconfirmed submissions and has
+    none of them: ``pending`` rows become ``not_received``. Returns rows changed.
+    The caller commits."""
+    refs = {str(r) for r in ext_refs}
+    if not refs:
+        return 0
+    now = datetime.now(UTC).replace(tzinfo=None)
+    rows = session.exec(select(Application).where(
+        Application.channel == channel, Application.status == "pending",
+        Application.ext_ref.in_(refs))).all()
+    for row in rows:
+        row.status, row.reason, row.updated_at = "not_received", reason[:500], now
+        session.add(row)
+    return len(rows)
 
 
 def _engine():
