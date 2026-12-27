@@ -8,7 +8,11 @@ from crewai.flow.flow import Flow, listen, start
 
 from src.automation.flows.base import FlowMixin
 from src.automation.progress import append_log
-from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyState, build_llm_callbacks
+from src.jobapply.flows.greenhouse_apply_flow import (
+    GreenhouseApplyState,
+    attach_llm_answers,
+    build_llm_callbacks,
+)
 from src.jobapply.tools.ats_apply_tool import run_ats_apply
 
 
@@ -75,6 +79,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
             relevance_fn=relevance_fn, answer_fn=answer_fn, resume_tailor=tailor_fn,
             log=lambda m: append_log(st.run_id, m),
         )
+        attach_llm_answers(result, answer_fn)
         self.state.usage = usage_acc
         append_log(self.state.run_id, "ATS apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

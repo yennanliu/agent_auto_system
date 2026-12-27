@@ -1109,3 +1109,119 @@ def test_cleared_fields_are_refilled_before_submit():
     logs = []
     assert gh._refill_cleared(page, answers, logs.append) == ["First Name"]
     assert els["first_name"].value == "Ada" and any("re-filled" in m for m in logs)
+
+
+# ── LLM screening answers: what is never asked, evidence, audit ──────────────
+
+@pytest.mark.parametrize("label", [
+    "Are you legally authorized to work in Germany?", "Will you require visa sponsorship?",
+    "What is your nationality?", "Have you ever been convicted of a crime?",
+    "What are your salary expectations?", "Expected compensation (EUR)", "What is your notice period?",
+    "When can you start?", "Do you hold an active security clearance?", "List your certifications",
+    "Passport number", "Are you bound by a non-compete agreement?", "What is your gender?",
+])
+def test_llm_is_never_asked_what_only_the_candidate_may_state(label):
+    from src.jobapply.core.planning import Question, answer_question, llm_may_answer
+    assert not llm_may_answer(label)
+    profile = {"extra_answers": []}
+    asked = []
+    for q in (Question("k", label, "text", True), Question("k", label, "select", True, ["Maybe", "Other"])):
+        answer_question(q, profile, lambda *a: asked.append(a) or "Maybe")
+    assert asked == []
+
+
+@pytest.mark.parametrize("label", [
+    "Why do you want to join?", "Describe a project you are proud of", "Do you enjoy pair programming?",
+    "How did you hear about this payment platform role?", "Which of our products have you used?",
+])
+def test_llm_may_answer_ordinary_screening_questions(label):
+    from src.jobapply.core.planning import llm_may_answer
+    assert llm_may_answer(label)
+
+
+def test_parse_grounded_and_evidence_check():
+    from src.jobapply.flows.greenhouse_apply_flow import _evidence_found, _parse_grounded
+    assert _parse_grounded('{"answer": "Yes", "confident": true, "evidence": "8 years of Go"}') == ("Yes", "8 years of Go")
+    assert _parse_grounded('{"answer": "Yes", "confident": false, "evidence": "x"}') == ("", "")
+    facts = "I spent 8 years\n  writing Go at Acme. Led the “payments” team."
+    assert _evidence_found("8 years writing go at acme", facts)          # case / whitespace folded
+    assert _evidence_found('Led the "payments" team.', facts)
+    assert not _evidence_found("10 years writing Go", facts)
+    assert not _evidence_found("", facts) and not _evidence_found("go", facts)
+
+
+class _FakeAnswerCrew:
+    reply = ""
+
+    def __init__(self, llm=None):
+        pass
+
+    def crew(self):
+        return self
+
+    def kickoff(self, inputs):
+        _FakeAnswerCrew.inputs = inputs
+        return type("R", (), {"raw": _FakeAnswerCrew.reply})()
+
+
+def _answerer(mocker, tmp_path, monkeypatch, saved_answers="", **state):
+    from types import SimpleNamespace
+
+    from src.jobapply.flows import greenhouse_apply_flow as flow
+    mocker.patch.object(flow, "GreenhouseAnswerCrew", _FakeAnswerCrew)
+    mocker.patch.object(flow, "append_log")
+    mocker.patch("src.automation.harness.provider.resolve", return_value=(object(), "p", "m"))
+    (tmp_path / "saved.txt").write_text(saved_answers, encoding="utf-8")
+    monkeypatch.setenv("ATS_DEFAULT_ANSWERS_FILE", str(tmp_path / "saved.txt"))
+    st = SimpleNamespace(**{
+        "run_id": 1, "llm_provider": "", "llm_model": "", "task_filter": "", "tailor_resume": False,
+        "candidate_background": "", "first_name": "Ada", "last_name": "L", "current_location": "Taipei",
+        "years_experience": 8, "work_authorized": True, "needs_sponsorship": False,
+        "authorized_countries": "", "salary_expectation": "", "extra_answers": "", "resume_path": "", **state})
+    return flow, flow.build_llm_callbacks(st)[1]
+
+
+JOB = {"company": "Figma", "title": "Backend Engineer", "job_id": 7}
+
+
+def test_answer_needs_evidence_from_the_candidates_own_facts(mocker, tmp_path, monkeypatch):
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background="8 years of Go at Acme.")
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "8 years of Go at Acme"}'
+    assert answer_fn("Have you used Go in production?", "select", ["Yes", "No"], JOB) == "Yes"
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "5 years of Rust at Acme"}'
+    assert answer_fn("Have you used Rust in production?", "select", ["Yes", "No"], JOB) == ""
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true}'
+    assert answer_fn("Do you like pairing?", "select", ["Yes", "No"], JOB) == ""
+    # Only the grounded answer is in the audit list.
+    out = flow.attach_llm_answers({"applied": []}, answer_fn)
+    assert out["llm_answered_count"] == 1
+    assert out["llm_answered"] == [{
+        "company": "Figma", "title": "Backend Engineer", "job_id": "7", "kind": "select",
+        "question": "Have you used Go in production?", "answer": "Yes", "evidence": "8 years of Go at Acme"}]
+    assert flow.attach_llm_answers({"applied": []}, None) == {"applied": []}
+
+
+def test_select_scope_never_writes_text(mocker, tmp_path, monkeypatch):
+    _flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background="8 years of Go at Acme.",
+                                 llm_answer_scope="select")
+    _FakeAnswerCrew.reply = '{"answer": "I love Go", "confident": true, "evidence": "8 years of Go at Acme"}'
+    assert answer_fn("Describe your Go experience", "text", [], JOB) == ""
+    assert answer_fn("Favourite language?", "select", ["I love Go", "Other"], JOB) == "I love Go"
+
+
+def test_resume_and_saved_answers_are_facts_and_resume_alone_turns_it_on(mocker, tmp_path, monkeypatch):
+    cv = tmp_path / "cv.txt"
+    cv.write_text("Senior Engineer at Acme: built Kafka pipelines.", encoding="utf-8")
+    _flow, off = _answerer(mocker, tmp_path, monkeypatch, resume_path=str(cv))
+    assert off is None                                   # nothing asked for it
+    _flow, off = _answerer(mocker, tmp_path, monkeypatch, answer_from_resume=True, resume_path=str(tmp_path / "no.pdf"))
+    assert off is None                                   # no résumé text, no background
+    _flow, off = _answerer(mocker, tmp_path, monkeypatch, saved_answers="favourite editor: Vim\n")
+    assert off is None                                   # saved answers alone already answer by keyword
+    _flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, saved_answers="favourite editor: Vim\n",
+                                 answer_from_resume=True, resume_path=str(cv))
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "built Kafka pipelines"}'
+    assert answer_fn("Have you worked with Kafka?", "select", ["Yes", "No"], JOB) == "Yes"
+    assert "built Kafka pipelines" in _FakeAnswerCrew.inputs["candidate_background"]
+    _FakeAnswerCrew.reply = '{"answer": "Vim", "confident": true, "evidence": "favourite editor: Vim"}'
+    assert answer_fn("Which editor do you use?", "text", [], JOB) == "Vim"

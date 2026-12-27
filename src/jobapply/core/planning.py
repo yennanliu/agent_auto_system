@@ -74,7 +74,36 @@ def to_option(answer, options: list[str], label: str = "") -> str | None:
     return None
 
 
+# Questions whose answer is a legal statement, a binding number or a credential:
+# work authorization, criminal record, pay, dates, licences, identity numbers,
+# legal undertakings. Only the candidate's own inputs (profile, Extra Answers,
+# the default-answers file) may answer these; a model never does, however much
+# background it was given. Self-identification (``DEMOGRAPHIC_RE``) is the same.
+NEVER_LLM_RE = re.compile(
+    r"authori[sz]\w* to work|(right|eligib\w+|entitled|permitted|allowed|able) to (legally )?work|legally\b|"
+    r"work (permit|visa|authori[sz]ation)|\bvisas?\b|sponsor|citizen|nationalit|immigration|"
+    r"permanent residen|residency status|"
+    r"criminal|convict|felony|misdemeanou?r|\barrest|background (check|screening)|"
+    r"salary|salaries|compensation|remuneration|\bpay\b|\bwages?\b|\bctc\b|"
+    r"(hourly|daily|day|expected|desired) rate|"
+    r"notice period|start date|when (can|could|would) you (start|join)|(available|able) to (start|join)|"
+    r"earliest\b.{0,30}\b(start|join)|date of birth|\bdob\b|"
+    r"clearance|certif|licen[cs]e|accredit|"
+    r"passport|social security|\bssn\b|national (id|insurance)|tax (id|number|file)|"
+    r"\bid(entification)? (number|no\b)|"
+    r"non-?compete|non-?solicit|conflict of interest|restrictive covenant|"
+    r"government official|politically exposed|under penalty", re.I)
+
+
+def llm_may_answer(label: str) -> bool:
+    """May a required question the rules missed be put to the LLM at all?"""
+    label = label or ""
+    return not (NEVER_LLM_RE.search(label) or DEMOGRAPHIC_RE.search(label))
+
+
 def call_answer_fn(answer_fn: Callable, label: str, kind: str, options: list[str]) -> str:
+    if not llm_may_answer(label):
+        return ""
     try:
         return (off_loop(answer_fn, label, kind, options) or "").strip()
     except Exception:  # noqa: BLE001 — an LLM failure just leaves it unanswered
@@ -163,7 +192,9 @@ def answer_question(q: Question, profile: dict,
     ``multiselect``. ``answer_fn(label, kind, options) -> str`` is consulted
     only for REQUIRED questions the rules miss; return "" to abstain. A
     question whose answer must not be guessed (work authorization for a job in
-    an unknown country) is never sent to ``answer_fn``."""
+    an unknown country), or that only the candidate may answer
+    (``NEVER_LLM_RE``: authorization, pay, criminal record, dates, licences…),
+    is never sent to ``answer_fn``."""
     label, kind, options, required = q.label, q.kind, q.options, q.required
 
     def ans_dict(value) -> dict:

@@ -17,8 +17,10 @@ class GreenhouseAnswerCrew:
 
     Pure-LLM (no browser tools). The flow calls `.crew().kickoff(...)` per
     unanswered required question, before the browser opens. Returns a small JSON
-    ``{"answer": str, "confident": bool}``; a non-confident answer leaves the
-    question unanswered, so the job is skipped instead of sent with a guess.
+    ``{"answer": str, "confident": bool, "evidence": str}``; a non-confident
+    answer, or one whose evidence the flow can't find in the candidate's facts,
+    leaves the question unanswered, so the job is skipped instead of sent with
+    a guess.
 
     No `@CrewBase` (see CLAUDE.md): build Agent/Task/Crew fresh each call so a
     reused id(self) can't hand back a stale LLM.

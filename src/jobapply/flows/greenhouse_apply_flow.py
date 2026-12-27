@@ -1,4 +1,6 @@
 import json
+import os
+import re
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -7,13 +9,16 @@ from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
+from src.jobapply.core.profile import default_answers, parse_extra_answers
 from src.jobapply.crews.greenhouse_answer_crew.crew import GreenhouseAnswerCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
 from src.jobapply.crews.resume_tailor_crew.crew import ResumeTailorCrew
 from src.jobapply.tools.greenhouse_apply_tool import run_greenhouse_apply
+from src.jobapply.tools.resume_library import resume_files
 from src.jobapply.tools.resume_tailor import (
     Tailor,
     job_description,
+    load_resume_text,
     save_copy,
     tailor_with_checks,
 )
@@ -43,13 +48,66 @@ def _parse_verdict(text: str) -> dict | None:
     return obj
 
 
-def _parse_answer(text: str) -> str:
-    """The answer from {"answer": str, "confident": bool}, or "" when the model
-    abstained, wasn't confident, or the output is unparseable."""
+def _parse_grounded(text: str) -> tuple[str, str]:
+    """``(answer, evidence)`` from {"answer": str, "confident": bool, "evidence":
+    str}; ``("", "")`` when the model abstained, wasn't confident, or the output
+    is unparseable."""
     obj = _parse_json_obj(text, "answer")
     if obj is None or not _truthy(obj.get("confident", False)):
-        return ""
-    return str(obj.get("answer") or "").strip()
+        return "", ""
+    return str(obj.get("answer") or "").strip(), str(obj.get("evidence") or "").strip()
+
+
+def _parse_answer(text: str) -> str:
+    """Just the answer of ``_parse_grounded``."""
+    return _parse_grounded(text)[0]
+
+
+MAX_FACTS_CHARS = 24_000        # candidate facts sent with each question
+MAX_LLM_ANSWERED = 200          # audit rows kept in a run's result
+
+
+def _squash(text: str) -> str:
+    """Lower-case, quotes and whitespace folded: how evidence is compared."""
+    text = (text or "").lower().translate(str.maketrans("‘’“”", "''\"\""))
+    return re.sub(r"\s+", " ", text).strip(" .\"'")
+
+
+def _evidence_found(evidence: str, facts: str) -> bool:
+    """Is the model's evidence a passage of the candidate's own facts? Checked
+    in code: a model saying "confident" is not proof it read the answer there."""
+    ev = _squash(evidence)
+    return len(ev) >= 3 and ev in _squash(facts)
+
+
+def _candidate_facts(state, background: str) -> str:
+    """Everything the answerer may draw on: the candidate's summary, their saved
+    ``keyword: answer`` lines, and (``answer_from_resume``) the résumé text."""
+    parts = [background] if background else []
+    saved = parse_extra_answers(getattr(state, "extra_answers", "") or "") + default_answers()
+    if saved:
+        parts.append("Answers the candidate saved (keyword: answer):\n"
+                     + "\n".join(f"{k}: {v}" for k, v in saved))
+    if getattr(state, "answer_from_resume", False):
+        path = (getattr(state, "resume_path", "") or os.getenv("ATS_RESUME_PATH", "")
+                or os.getenv("GREENHOUSE_RESUME_PATH", "")).strip()
+        texts = [t for t in (load_resume_text(f) for f in resume_files(path)) if t.strip()]
+        if texts:
+            parts.append("Résumé:\n" + "\n\n".join(texts))
+        else:
+            append_log(state.run_id, "answer_from_resume is on but no résumé text could be read "
+                                     f"('{path or 'unset'}').")
+    return "\n\n".join(parts)[:MAX_FACTS_CHARS]
+
+
+def attach_llm_answers(result: dict, answer_fn) -> dict:
+    """List what the screening answerer wrote in ``result["llm_answered"]``, so a
+    dry run shows every model-written answer and its evidence before a submit."""
+    answered = getattr(answer_fn, "answered", None)
+    if answered and isinstance(result, dict):
+        result["llm_answered"] = answered[:MAX_LLM_ANSWERED]
+        result["llm_answered_count"] = len(answered)
+    return result
 
 
 def _names_unmentioned_employer(question: str, job: dict, background: str) -> bool:
@@ -66,8 +124,8 @@ def build_llm_callbacks(state) -> tuple:
     """The optional LLM steps of an apply flow, built from its state:
     ``(relevance_fn, answer_fn, tailor_fn, usage_acc)``. ``relevance_fn`` is
     None unless ``task_filter`` is set; ``answer_fn`` is None unless
-    ``candidate_background`` is; ``tailor_fn`` is None unless ``tailor_resume``
-    is. Shared by the Greenhouse and multi-ATS apply flows; the LLM is resolved
+    ``candidate_background`` is set or ``answer_from_resume`` found résumé text;
+    ``tailor_fn`` is None unless ``tailor_resume`` is. Shared by the Greenhouse and multi-ATS apply flows; the LLM is resolved
     lazily, so a run using neither makes no LLM call."""
     usage_acc = {"prompt_tokens": 0, "completion_tokens": 0}
 
@@ -133,13 +191,19 @@ def build_llm_callbacks(state) -> tuple:
     # Without background text the model could only invent facts, so the
     # answerer stays off and unanswerable required questions skip the job.
     background = (state.candidate_background or "").strip()
+    select_only = (getattr(state, "llm_answer_scope", "") or "all").strip().lower() == "select"
     answer_fn = None
-    if background:
+    # Saved answers alone don't switch it on: they already answer by keyword.
+    facts = _candidate_facts(state, background) \
+        if background or getattr(state, "answer_from_resume", False) else ""
+    if facts and (background or "Résumé:\n" in facts):
         llm = _get_llm()
         if llm is not None:
             append_log(state.run_id,
-                       "Screening answerer active: required questions the rules "
-                       "miss are answered from candidate_background.")
+                       "Screening answerer active: required questions the rules miss are "
+                       "answered from the candidate's own facts"
+                       + (" (choice questions only)." if select_only else "."))
+            answered: list[dict] = []
             profile_txt = "\n".join(f"{k}: {v}" for k, v in {
                 "name": f"{state.first_name} {state.last_name}".strip(),
                 "based in": state.current_location,
@@ -151,7 +215,9 @@ def build_llm_callbacks(state) -> tuple:
             }.items() if v not in ("", None))
 
             def answer_fn(label: str, kind: str, options: list[str], job: dict) -> str:  # noqa: F811
-                if _names_unmentioned_employer(label, job, background):
+                if select_only and kind != "select":
+                    return ""
+                if _names_unmentioned_employer(label, job, facts):
                     return ""
                 try:
                     result = GreenhouseAnswerCrew(llm=llm).crew().kickoff(inputs={
@@ -162,15 +228,29 @@ def build_llm_callbacks(state) -> tuple:
                         "field_kind": "select" if kind == "select" else "free text",
                         "options": "\n".join(f"- {o}" for o in options) or "(free text)",
                         "candidate_profile": profile_txt,
-                        "candidate_background": background,
+                        "candidate_background": facts,
                     })
                     _acc_usage(result)
-                    return _parse_answer(
+                    answer, evidence = _parse_grounded(
                         (result.raw if hasattr(result, "raw") else str(result)) or "")
+                    if not answer:
+                        return ""
+                    if not _evidence_found(evidence, f"{profile_txt}\n{facts}"):
+                        append_log(state.run_id,
+                                   f"Screening answer dropped (its evidence isn't in the "
+                                   f"candidate's facts): {label[:80]}")
+                        return ""
+                    answered.append({
+                        "company": job.get("company", ""), "title": job.get("title", ""),
+                        "job_id": str(job.get("job_id", "")), "question": label, "kind": kind,
+                        "answer": answer, "evidence": evidence})
+                    return answer
                 except Exception as exc:  # noqa: BLE001
                     append_log(state.run_id,
                                f"Screening answerer failed ({exc}); leaving unanswered.")
                     return ""
+
+            answer_fn.answered = answered
 
     # ── Tailored résumé (forms with a paste-résumé option) ──
     tailor_fn = None
@@ -258,6 +338,8 @@ class GreenhouseApplyState(BaseModel):
     reason_for_leaving: str = "Looking for more challenging opportunities."
     has_criminal_record: bool = False
     candidate_background: str = ""  # enables LLM answers to required screening questions
+    answer_from_resume: bool = False  # the answerer also reads the résumé text (on even without a background)
+    llm_answer_scope: str = "all"   # "all", or "select" = the LLM only picks among a question's options
     tailor_resume: bool = False     # paste a JD-tailored résumé where the form allows plain text
     task_filter: str = ""           # optional 2nd gate: LLM relevance filter (nat-lang)
     max_applications: int = 5
@@ -332,6 +414,7 @@ class GreenhouseApplyFlow(FlowMixin, Flow[GreenhouseApplyState]):
             log=lambda m: append_log(self.state.run_id, m),
         )
 
+        attach_llm_answers(result, answer_fn)
         self.state.usage = usage_acc
         append_log(self.state.run_id, "Greenhouse apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

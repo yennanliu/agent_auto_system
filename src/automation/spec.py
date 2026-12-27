@@ -682,7 +682,17 @@ register(AutomationSpec(
               help="Uploaded as a .txt where the form has a cover-letter field."),
         Field("candidate_background", "textarea", "Candidate Background (for LLM answers)",
               help="Your own summary. When set, the LLM answers required screening questions "
-                   "from it — and abstains (job skipped) when it can't answer truthfully."),
+                   "from it — and abstains (job skipped) when it can't answer truthfully. "
+                   "Every answer must quote its evidence from your own text (checked), and "
+                   "authorization, pay, criminal-record, date and licence questions are never "
+                   "put to the LLM. The run lists what it wrote in llm_answered."),
+        Field("answer_from_resume", "checkbox", "LLM answers may also use your résumé text",
+              default=False,
+              help="Lets the screening answerer read the résumé at Resume Path (and your saved "
+                   "default answers), and turns it on even without a Candidate Background."),
+        Field("llm_answer_scope", "select", "LLM May Answer", default="all",
+              options=(("all", "Choice and free-text questions"),
+                       ("select", "Choice questions only (never writes text)"))),
         Field("task_filter", "textarea", "Relevance Filter (LLM)",
               placeholder="Only backend / platform roles; no management"),
         Field("tailor_resume", "checkbox", "Tailor résumé to each job (LLM, plain-text paste)",

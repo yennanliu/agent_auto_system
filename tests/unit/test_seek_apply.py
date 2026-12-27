@@ -233,12 +233,16 @@ def test_salary_option_parsing():
 
 
 def test_unanswerable_required_question_is_reported_and_llm_only_when_given():
-    q = Question("select|id=d", "Do you have a current Australian driver's licence?", "select", True, ["Yes", "No"])
+    q = Question("select|id=d", "Have you operated a forklift in a warehouse?", "select", True, ["Yes", "No"])
     _, unanswered = sk.plan_seek_questions([q], _profile(), "Australia")
     assert unanswered == [q.label]
     answers, unanswered = sk.plan_seek_questions([q], _profile(), "Australia",
                                                  answer_fn=lambda _l, _k, _o: "Yes")
     assert unanswered == [] and answers[0]["value"] == "Yes"
+    # A licence is the candidate's to state: the LLM is never asked.
+    q = Question("select|id=d", "Do you have a current Australian driver's licence?", "select", True, ["Yes", "No"])
+    _, unanswered = sk.plan_seek_questions([q], _profile(), "Australia", answer_fn=lambda _l, _k, _o: 1 / 0)
+    assert unanswered == [q.label]
 
 
 def test_whole_fixture_page_plans_except_the_right_to_work_statement():

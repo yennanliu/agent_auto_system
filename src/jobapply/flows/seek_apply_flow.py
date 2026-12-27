@@ -12,7 +12,11 @@ from crewai.flow.flow import Flow, listen, start
 
 from src.automation.flows.base import FlowMixin
 from src.automation.progress import append_log
-from src.jobapply.flows.greenhouse_apply_flow import GreenhouseApplyState, build_llm_callbacks
+from src.jobapply.flows.greenhouse_apply_flow import (
+    GreenhouseApplyState,
+    attach_llm_answers,
+    build_llm_callbacks,
+)
 from src.jobapply.tools.ats_common import build_profile
 from src.jobapply.tools.seek_apply_tool import resolve_site, run_seek_apply
 
@@ -89,6 +93,7 @@ class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
             cover_letter=st.cover_letter, resume_name=st.resume_name, dry_run=st.dry_run,
             relevance_fn=relevance_fn, answer_fn=answer_fn, ats_apply_fn=ats_apply_fn, log=log,
         )
+        attach_llm_answers(result, answer_fn)
         self.state.usage = usage_acc
         append_log(st.run_id, "Seek apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

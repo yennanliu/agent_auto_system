@@ -202,8 +202,28 @@ dry-run.
 Answers are planned **in Python before any browser opens**, using the same rules as
 Greenhouse (`ats_common.answer_question`): extra answers, profile defaults, sponsorship
 vs. authorization, languages, "decline" for EEO questions, and acknowledgements. A
-required question with no confident answer **skips the job**, never guessed. The LLM
-answerer only runs with `candidate_background`. Platform specifics:
+required question with no confident answer **skips the job**, never guessed.
+
+### LLM answers to required questions (optional)
+
+The screening answerer (`GreenhouseAnswerCrew`, shared by `greenhouse_apply`, `ats_apply`
+and `seek_apply`) is asked only about a **required** question the rules missed, and only
+when `candidate_background` is set or `answer_from_resume` is on. It is held to four rules,
+all enforced in code rather than in the prompt:
+
+| Rule | Where |
+|---|---|
+| **Never asked** about work authorization / visa / citizenship, criminal record, pay, notice or start dates, clearances / certificates / licences, identity numbers, legal undertakings or self-identification. Those come from your profile, Extra Answers or `data/default_answers.txt`, or the job is skipped | `core/planning.NEVER_LLM_RE`, `llm_may_answer` (in `call_answer_fn`, so every adapter) |
+| **Evidence**: each answer comes with a passage quoted from your own facts; the flow checks the quote is really there (case and whitespace folded) and drops the answer if not | `greenhouse_apply_flow._evidence_found` |
+| **Facts** are your `candidate_background`, your saved `keyword: answer` lines, and with `answer_from_resume` the résumé text at `resume_path` (every variant in a folder), up to 24,000 characters | `_candidate_facts` |
+| **Scope**: `llm_answer_scope=select` lets it only pick among a question's options, never write text | `build_llm_callbacks` |
+
+Every answer it wrote is listed in the result's `llm_answered[]` (`company`, `title`,
+`job_id`, `question`, `answer`, `evidence`; count in `llm_answered_count`). Read that list
+on a dry run before submitting; an answer you want to keep for good belongs in
+`data/default_answers.txt`, where the rules use it without the LLM.
+
+Platform specifics:
 
 - **Ashby and Workday date questions** ("When can you start?") are answered from the notice period
   (`2 weeks` → today + 14 days) or from an explicit `start date: 2027-01-15` extra answer.
