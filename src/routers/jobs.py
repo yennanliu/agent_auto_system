@@ -55,10 +55,14 @@ def _refuse_token_schedule(request: Request) -> None:
         )
 
 
-def _guard_side_effects(job_type: str, payload: dict) -> None:
-    """API tokens may only store / run dry runs of side-effecting types (§4.4.1)."""
+def _guard_side_effects(job_type: str, payload: dict, token=None) -> None:
+    """API tokens may only store / run dry runs of side-effecting types (§4.4.1),
+    unless the owner granted the token ``run:external``."""
+    from src.api_tokens import may_submit
     from src.side_effects import decide
 
+    if token is not None and may_submit(token):
+        return
     decision = decide(job_type, payload)
     if not decision.allowed:
         raise HTTPException(
@@ -131,7 +135,7 @@ def create_job(
     token = request_token(request)
     _check_payload(data, strict=token is not None)
     if token is not None:
-        _guard_side_effects(data.job_type, data.payload)
+        _guard_side_effects(data.job_type, data.payload, token)
         if data.schedule:
             _refuse_token_schedule(request)
         existing = _matching_api_job(session, user, data)

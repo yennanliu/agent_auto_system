@@ -11,8 +11,13 @@ A token never has more rights than its user (same allowlist / visibility checks)
 * ``run``  — create / update / delete jobs, trigger and cancel runs
   (``TOKEN_WRITE_ROUTES``). Every other write route refuses tokens.
 
-``run:external`` (real submits of side-effecting automations) is reserved for a
-later phase and refused here. See doc/mcp-server-design.md §4.1.
+* ``run:external`` — real submits of side-effecting automations (an apply run
+  with ``dry_run: false``). Without it a token can only start dry runs of those
+  types (``src/side_effects.py``). It is never part of the default scopes: the
+  owner grants it on purpose, per token, with
+  ``scripts/create_api_token.py --scopes read,run,run:external``. It needs ``run``.
+
+See doc/mcp-server-design.md §4.1.
 """
 
 import hashlib
@@ -26,8 +31,8 @@ from sqlmodel import Session, select
 from src.models import ApiToken, User
 
 PREFIX = "aas_"
-SCOPES = ("read", "run")
-RESERVED_SCOPES = ("run:external",)
+SCOPES = ("read", "run", "run:external")
+EXTERNAL = "run:external"
 
 # Write (non-GET) routes a token with scope ``run`` may call, as (method, route
 # template). Fail closed: any other write route answers 403 to a token.
@@ -68,10 +73,10 @@ def parse_scopes(raw: str | list[str]) -> list[str]:
     if not scopes:
         raise ValueError("at least one scope is required")
     for s in scopes:
-        if s in RESERVED_SCOPES:
-            raise ValueError(f"scope {s!r} is not available yet")
         if s not in SCOPES:
             raise ValueError(f"unknown scope {s!r} (valid: {', '.join(SCOPES)})")
+    if EXTERNAL in scopes and "run" not in scopes:
+        raise ValueError(f"scope {EXTERNAL!r} needs 'run' as well")
     return sorted(set(scopes), key=SCOPES.index)
 
 
@@ -85,6 +90,11 @@ def token_scopes(token: ApiToken) -> list[str]:
 
 def has_scope(token: ApiToken, scope: str) -> bool:
     return scope in token_scopes(token)
+
+
+def may_submit(token: ApiToken) -> bool:
+    """This token was granted real submits of side-effecting automations."""
+    return has_scope(token, EXTERNAL)
 
 
 def _aware(dt: datetime | None) -> datetime | None:

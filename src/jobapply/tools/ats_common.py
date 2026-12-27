@@ -28,11 +28,13 @@ from src.jobapply.core.browser import (  # noqa: F401
     STEALTH_IGNORE,
     captcha_challenge,
     captcha_wait_s,
+    close_quietly,
     first_visible,
     headless_run,
     launch_browser,
     noop,
     off_loop,
+    page_alive,
     save_evidence,
     url_path_has,
     visible_text,
@@ -79,6 +81,7 @@ from src.jobapply.core.matching import (  # noqa: F401
     phrase_in,
     scope_matches,
     split_list,
+    title_excluded,
 )
 from src.jobapply.core.options import (  # noqa: F401
     _AGREE_RE,

@@ -17,11 +17,16 @@ Design: [mcp-server-design.md](mcp-server-design.md) · Plan:
 - A token never has more rights than its user. Scopes narrow it further:
   - `read` covers GET routes;
   - `run` covers creating jobs and triggering and cancelling runs.
-- **Nothing outward-facing happens over the API.** Apply and bid automations
-  (`*_apply`, `freelancer_bids`) always run as **dry runs**. `email_sender` and
-  `google_form_fill` cannot be run at all.
-- To submit for real, the user opens the web UI → **History**, clicks **↺** on the
-  dry run, unticks **Dry run** and starts it.
+  - `run:external` (needs `run`) lets the token submit for real. It is never a
+    default: the owner grants it on purpose, per token —
+    `scripts/create_api_token.py --user … --name … --scopes read,run,run:external`.
+- **Without `run:external`, nothing outward-facing happens over the API.** Apply and
+  bid automations (`*_apply`, `freelancer_bids`) run as **dry runs** only, and
+  `email_sender` / `google_form_fill` cannot be run at all. With it, the REST API
+  accepts those requests as the web UI does (`aas-mcp`'s own `run_automation` tool
+  still asks for dry runs).
+- Without that scope, to submit for real the user opens the web UI → **History**,
+  clicks **↺** on the dry run, unticks **Dry run** and starts it.
 - Tokens cannot set cron schedules. Each token may start at most 30 runs per hour
   (`API_RUN_RATE_LIMIT`).
 - Kill switch: `API_TOKENS_ENABLED=0` on the app makes every token request 401.

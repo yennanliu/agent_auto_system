@@ -881,6 +881,10 @@ register(AutomationSpec(
                         "jobstreet_ph, jobstreet_id. Links to a supported ATS are applied to (still "
                         "filtered by keywords / location); everything else — careers pages, e-mails, "
                         "board listings — is returned as manual leads."),
+             Field("exclude_keywords", "text", "Exclude Titles", placeholder="manager, director, intern",
+                   help="Comma-separated; a job whose title contains every word of a phrase (whole "
+                        "words) is left out, whatever Role / Title Keywords says. A job link you "
+                        "paste is never excluded."),
              Field("employment_types", "text", "Job Types (discovery sources)",
                    placeholder="contract, part_time, freelance",
                    help="Keep only source listings of these types: full_time, part_time, contract, "

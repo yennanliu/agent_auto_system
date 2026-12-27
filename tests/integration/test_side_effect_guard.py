@@ -116,3 +116,23 @@ async def test_schema_and_summary_expose_side_effects(anon_client, test_engine, 
     run_id = (await anon_client.post(f"/api/jobs/{jid}/run", headers=alice["h"])).json()["run_id"]
     summary = (await anon_client.get(f"/api/runs/{run_id}/summary", headers=alice["h"])).json()
     assert summary["safe_mode"] is True
+
+
+# ── run:external — the owner's explicit grant of real submits to one token ───
+
+async def test_token_with_run_external_may_create_and_trigger_a_real_submit(
+        anon_client, test_engine, alice):
+    with Session(test_engine) as s:
+        _, plain = api_tokens.create(s, s.get(User, alice["id"]), "submit",
+                                     "read,run,run:external")
+    granted = {"Authorization": f"Bearer {plain}"}
+    resp = await anon_client.post("/api/jobs", headers=granted, json={
+        "name": "gh", "job_type": "greenhouse_apply", "payload": {**GH, "dry_run": False}})
+    assert resp.status_code == 201, resp.text
+    resp = await anon_client.post(f"/api/jobs/{resp.json()['id']}/run", headers=granted)
+    assert resp.status_code == 202
+    assert len(_runs(test_engine)) == 1
+    # the grant is per token: the same user's ordinary token is still refused
+    resp = await anon_client.post("/api/jobs", headers=alice["h"], json={
+        "name": "gh2", "job_type": "greenhouse_apply", "payload": {**GH, "dry_run": False}})
+    assert resp.status_code == 403

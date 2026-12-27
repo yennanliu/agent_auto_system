@@ -598,6 +598,8 @@ def runner(tmp_path, mocker):
     page = mocker.MagicMock()
     browser = mocker.MagicMock()
     browser.new_context.return_value.new_page.return_value = page
+    browser.is_connected.return_value = True
+    page.is_closed.return_value = False
     launch = mocker.patch.object(ats, "launch_browser", return_value=browser)
     mocker.patch("playwright.sync_api.sync_playwright")
 
@@ -606,7 +608,7 @@ def runner(tmp_path, mocker):
                     ledger_path=str(tmp_path / "ledger.json"), client=_Client({}),
                     adapters=adapters, max_applications=10)
         return ats.run_ats_apply(**{**args, **kw})
-    run.launch = launch
+    run.launch, run.page = launch, page
     return run
 
 
@@ -621,6 +623,47 @@ def test_runner_routes_boards_filters_and_lists_manual(runner):
     assert sr.applied == []
     assert any("not a recognised ATS board" in w for w in out["warnings"])
     assert "listed for manual apply" in out["summary"]
+
+
+def test_runner_opens_a_new_browser_after_the_window_was_closed(runner):
+    """A headed run's window can be closed by the person at the screen. Seen
+    live: every later job then failed with TargetClosedError, 0 of 73 applied."""
+    lever = _FakeAdapter("lever", [("1", "Backend Engineer", "Taipei"),
+                                   ("2", "Backend Engineer", "Taipei"),
+                                   ("3", "Backend Engineer", "Taipei")])
+    runner.page.is_closed.side_effect = [False, True, False, False, False, False]
+    logs = []
+    out = runner({"lever": lever}, boards="lever:acme", log=logs.append)
+    assert lever.applied == ["1", "2", "3"] and out["applied_count"] == 3
+    assert runner.launch.call_count == 2
+    assert any("opening a new one" in m for m in logs)
+
+
+def test_runner_one_browser_serves_every_job_while_it_lives(runner):
+    lever = _FakeAdapter("lever", [("1", "Backend Engineer", "Taipei"),
+                                   ("2", "Backend Engineer", "Taipei")])
+    runner({"lever": lever}, boards="lever:acme")
+    assert runner.launch.call_count == 1
+
+
+def test_runner_exclude_keywords_leaves_titles_out(runner):
+    """Seen live: "Platform Engineer" matched "Engineering Manager, Platform"
+    and 7 manager roles were applied to."""
+    lever = _FakeAdapter("lever", [("1", "Platform Engineer", "Taipei"),
+                                   ("2", "Engineering Manager, Platform", "Taipei"),
+                                   ("3", "Manager, Software Engineering - AI Platform", "Taipei"),
+                                   ("4", "Engineer, Management Platform", "Taipei")])
+    out = runner({"lever": lever}, boards="lever:acme", keywords="platform engineer",
+                 exclude_keywords="manager, director")
+    assert lever.applied == ["1", "4"]            # whole words: "management" is not "manager"
+    assert out["excluded_by_title"] == 2
+
+
+def test_runner_job_url_is_never_excluded(runner):
+    lever = _FakeAdapter("lever", [("11111111-1111-1111-1111-111111111111", "Engineering Manager", "Paris")])
+    runner({"lever": lever}, boards="https://jobs.lever.co/acme/11111111-1111-1111-1111-111111111111",
+           exclude_keywords="manager")
+    assert lever.applied == ["11111111-1111-1111-1111-111111111111"]
 
 
 def test_runner_job_url_bypasses_filters(runner):
@@ -748,7 +791,7 @@ def test_ats_apply_registered_with_shared_fields():
     from src.automation.spec import REGISTRY
     spec, gh = REGISTRY["ats_apply"], REGISTRY["greenhouse_apply"]
     names = [f.name for f in spec.fields]
-    after_boards = ("boards", "sources", "employment_types", "remote_scope", "include_unknown_type",
+    after_boards = ("boards", "sources", "exclude_keywords", "employment_types", "remote_scope", "include_unknown_type",
                     "resolve_employers", "expand_career_pages")
     assert names == [n for f in gh.fields for n in (after_boards if f.name == "boards" else (f.name,))]
     assert not next(f for f in spec.fields if f.name == "boards").required   # boards or sources

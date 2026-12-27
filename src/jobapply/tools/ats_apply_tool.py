@@ -36,6 +36,7 @@ from src.jobapply.tools.ats_common import (
     ListingFilter,
     build_profile,
     captcha_challenge,
+    close_quietly,
     first_visible,
     interleave,
     job_countries,
@@ -44,11 +45,13 @@ from src.jobapply.tools.ats_common import (
     match_title,
     noop,
     off_loop,
+    page_alive,
     parse_employment_types,
     record_applied,
     save_evidence,
     scope_matches,
     split_list,
+    title_excluded,
     url_path_has,
     visible_text,
     wait_for_human,
@@ -428,7 +431,8 @@ def _outside_scope(location: str, remote_scope: tuple) -> bool:
 def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
               locations: list[str], log: Callable, warnings: list,
               sourced: set | frozenset = frozenset(), remote_scope: tuple = (),
-              stats: dict | None = None) -> tuple[list[dict], int]:
+              stats: dict | None = None,
+              exclude: tuple[str, ...] = ()) -> tuple[list[dict], int]:
     """Matching jobs across ``refs``, interleaved by board. A job ref the user
     pasted is an explicit pick and skips the filters; a ref found by a discovery
     source (``sourced``) is still filtered by title and location — and, with a
@@ -482,6 +486,11 @@ def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
             if not (ref.job_id and explicit) and \
                     not match_title(j.get("title", ""), j.get("location", ""), keywords, locations):
                 continue
+            if exclude and not (ref.job_id and explicit) and \
+                    title_excluded(j.get("title", ""), list(exclude)):
+                if stats is not None:
+                    stats["excluded_by_title"] = stats.get("excluded_by_title", 0) + 1
+                continue
             if remote_scope and not explicit and _outside_scope(j.get("location", ""), remote_scope):
                 # The source listed it as remote, but the employer's own board
                 # pins it to countries outside the scope (live 2026-12-22: 19
@@ -515,6 +524,7 @@ def run_ats_apply(
     keywords: str = "",
     location: str = "",
     phone: str = "",
+    exclude_keywords: str = "",
     resume_path: str = "",
     linkedin_url: str = "",
     github_url: str = "",
@@ -675,7 +685,12 @@ def run_ats_apply(
         scope_stats: dict = {}
         candidates, total_listed = _discover(client, refs, adapters, split_list(keywords),
                                              split_list(location), log, warnings, sourced,
-                                             listing_filter.remote_scope, scope_stats)
+                                             listing_filter.remote_scope, scope_stats,
+                                             exclude=tuple(split_list(exclude_keywords)))
+        if scope_stats.get("excluded_by_title"):
+            base["excluded_by_title"] = scope_stats["excluded_by_title"]
+            log(f"{scope_stats['excluded_by_title']} job(s) left out by exclude_keywords "
+                f"({exclude_keywords}).")
         if scope_stats.get("filtered_by_scope"):
             base["filtered_by_scope"] = base.get("filtered_by_scope", 0) + scope_stats["filtered_by_scope"]
             log(f"{scope_stats['filtered_by_scope']} board job(s) outside remote scope "
@@ -810,6 +825,12 @@ def run_ats_apply(
 
                         def _page():
                             nonlocal browser, page
+                            if browser is not None and not page_alive(browser, page):
+                                # The window was closed (or Chrome crashed) during an
+                                # earlier job: without a new one every later job fails.
+                                log("Browser window was closed — opening a new one.")
+                                close_quietly(browser)
+                                browser = None
                             if browser is None:
                                 browser = launch_browser(pw, headless)
                                 page = browser.new_context(
@@ -858,14 +879,15 @@ def run_ats_apply(
                             manual.append(entry)
                         else:
                             skipped.append(entry)
-                        page.wait_for_timeout(2000)  # human-like pause between jobs
+                        if page_alive(browser, page):
+                            page.wait_for_timeout(2000)  # human-like pause between jobs
                     except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
                         job.update(status="failed", reason=f"{type(exc).__name__}: {exc}")
                         log(f"✗ {jid}: {type(exc).__name__}: {exc}")
                         skipped.append(job)
             finally:
                 if browser is not None:
-                    browser.close()
+                    close_quietly(browser)
 
         submitted_n = sum(1 for e in applied if e.get("submitted"))
         verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"

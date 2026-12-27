@@ -57,6 +57,19 @@ def match_title(title: str, location: str, keywords: list[str], locations: list[
     return True
 
 
+def title_excluded(title: str, exclude: list[str]) -> str:
+    """The exclusion phrase ``title`` matches, or "": the
+    title names every word of the phrase. Unlike a keyword, the words are
+    whole words: "manager" drops "Engineering Manager, Platform" and "Manager,
+    Software Engineering", not "Engineer, Management Platform"."""
+    t = (title or "").lower()
+    for phrase in exclude:
+        words = phrase.lower().split()
+        if words and all(re.search(r"\b" + re.escape(w) + r"\b", t) for w in words):
+            return phrase
+    return ""
+
+
 # ── job type / remote scope (board listings) ────────────────────────────────
 
 # The one set every board's job-type labels map onto.

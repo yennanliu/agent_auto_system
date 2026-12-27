@@ -25,7 +25,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--user", required=True, help="username that owns the token")
     ap.add_argument("--name", required=True, help="label, e.g. laptop-claude")
-    ap.add_argument("--scopes", default="read,run", help="comma-separated (default: read,run)")
+    ap.add_argument("--scopes", default="read,run",
+                    help="comma-separated (default: read,run). Add run:external to let "
+                         "this token submit for real (apply runs with dry_run=false)")
     ap.add_argument("--expires-days", type=int, default=None, help="optional expiry")
     args = ap.parse_args(argv)
 

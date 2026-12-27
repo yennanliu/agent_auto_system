@@ -69,6 +69,13 @@ board's address anywhere in the page source) is read as that board (`ats_paste.p
 A page about one job still gives that one job. The ledger, the per-run cap and the
 "skip rather than guess" answer rules apply unchanged.
 
+## Leaving titles out (`exclude_keywords`)
+
+`exclude_keywords` (e.g. `manager, director, intern`) drops a listed job whose title has
+every word of a phrase, as whole words, whatever `keywords` matched: `platform engineer`
+also matches "Engineering Manager, Platform". The run reports `excluded_by_title`. A job
+link you paste is never excluded.
+
 ## Discovery sources (`sources`)
 
 Besides boards you name, `sources` finds jobs elsewhere (`tools/ats_sources.py`). Each
