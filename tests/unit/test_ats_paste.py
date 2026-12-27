@@ -7,6 +7,7 @@ from src.automation.tools.tw_association_tool import _reject_reason as real_reje
 from src.jobapply.tools import ats_apply_tool, ats_paste
 from src.jobapply.tools.ats_paste import (
     job_board_reason,
+    page_board,
     page_job,
     resolve_pasted_link,
     split_boards,
@@ -180,3 +181,75 @@ def test_runner_applies_to_only_the_pasted_job(web, tmp_path, mocker):
         ledger_path=str(tmp_path / "l.json"))
     assert fake.applied == [UUID]                 # keyword filter skipped; the board's other job untouched
     assert [m["source"] for m in out["manual"]] == ["pasted link"]
+
+
+# ── expand_career_pages: a careers page that names one whole board ───────────
+
+@pytest.mark.parametrize("url,page,expected", [
+    ("https://a.example/careers", '<a href="https://jobs.lever.co/acme">Open roles</a>', BoardRef("lever", "acme")),
+    ("https://a.example/careers", f'<a href="{LEVER}">Backend</a><a href="{LEVER[:-1]}2">Designer</a>',
+     BoardRef("lever", "acme")),                                             # several jobs, one board
+    ("https://a.example/careers", '<script src="https://boards.greenhouse.io/embed/job_board/js?for=Acme"></script>',
+     BoardRef("greenhouse", "acme")),
+    ("https://a.example/careers", '<script>fetch("https:\\/\\/apply.workable.com\\/acme\\/")</script>',
+     BoardRef("workable", "acme")),                                          # only in script source
+    ("https://a.example/careers", '<script src="https://jobs.ashbyhq.com/Acme/embed"></script>'
+     '<a href="https://jobs.ashbyhq.com/acme">Jobs</a>', BoardRef("ashby", "Acme")),
+    ("https://jobs.lever.co/acme", "", BoardRef("lever", "acme")),           # the redirect landed on a board
+    ("https://a.example/careers", '<a href="https://jobs.lever.co/acme">A</a><a href="https://jobs.lever.co/other">B</a>',
+     None),                                                                  # two companies
+    ("https://a.example/careers", '<a href="https://www.greenhouse.io/privacy">Privacy</a>', None),  # not a board host
+    ("https://a.example/careers", '<a href="https://www.greenhouse.io/privacy">Privacy</a>'
+     '<script>fetch("https://boards-api.greenhouse.io/v1/boards/acme/jobs")</script>', BoardRef("greenhouse", "acme")),
+    ("https://a.example/careers", "<p>We are hiring</p>", None),
+])
+def test_page_board(url, page, expected):
+    assert page_board(url, page) == expected
+
+
+def test_board_page_is_a_ref_only_when_asked(web):
+    web.pages["https://a.example/careers"] = _page('<a href="https://jobs.lever.co/acme">Open roles</a>')
+    ref, lead = _resolve(web, "https://a.example/careers")
+    assert ref is None and "lever:acme" in lead["reason"]
+    assert resolve_pasted_link(web, "https://a.example/careers", lambda _m: None, boards=True) == (
+        BoardRef("lever", "acme"), None)
+    # One job on the page still wins over its board.
+    web.pages["https://a.example/be"] = _page(f'<a href="{LEVER}">Apply now</a>')
+    assert resolve_pasted_link(web, "https://a.example/be", lambda _m: None, boards=True)[0].job_id == UUID
+
+
+class _Board(_Fake):
+    def discover(self, client, ref):
+        return [{"platform": "lever", "token": ref.company, "job_id": f"j{i}", "title": title, "company": "Acme",
+                 "location": "Paris", "url": "u", "apply_url": "a"}
+                for i, title in enumerate(["Backend Engineer"] * 5 + ["Designer"])]
+
+
+def _run_board(web, tmp_path, mocker, **kw):
+    mocker.patch.object(ats_apply_tool, "launch_browser")
+    mocker.patch("playwright.sync_api.sync_playwright")
+    cv = tmp_path / "cv.pdf"
+    cv.write_bytes(b"%PDF")
+    web.pages["https://a.example/careers"] = _page('<a href="https://jobs.lever.co/acme">Open roles</a>')
+    fake = _Board()
+    out = ats_apply_tool.run_ats_apply(
+        boards="https://a.example/careers", first_name="A", last_name="B", email="a@b.c", resume_path=str(cv),
+        client=web, adapters={"lever": fake}, ledger_path=str(tmp_path / "l.json"), max_applications=10, **kw)
+    return fake, out
+
+
+def test_runner_expands_a_careers_page_with_filter_and_cap(web, tmp_path, mocker):
+    fake, out = _run_board(web, tmp_path, mocker, keywords="backend", expand_career_pages=True)
+    assert fake.applied == ["j0", "j1", "j2"]          # Designer filtered out; capped per company
+    assert out["expanded"] == [{"url": "https://a.example/careers", "board": "lever:acme"}]
+    assert out["manual"] == []
+    fake, out = _run_board(web, tmp_path, mocker, keywords="backend", expand_career_pages=True, max_per_board=4)
+    assert len(fake.applied) == 4                      # the run's own cap wins
+
+
+def test_runner_keeps_a_board_page_manual_by_default_or_without_keywords(web, tmp_path, mocker):
+    fake, out = _run_board(web, tmp_path, mocker, keywords="backend")
+    assert fake.applied == [] and out["manual_count"] == 1 and "expanded" not in out
+    fake, out = _run_board(web, tmp_path, mocker, expand_career_pages=True)
+    assert fake.applied == [] and out["manual_count"] == 1
+    assert any("expand_career_pages needs role keywords" in w for w in out["warnings"])

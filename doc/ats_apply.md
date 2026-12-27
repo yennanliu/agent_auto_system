@@ -46,12 +46,28 @@ job type does the form:
 | Employer's page with `gh_jid=` / `ashby_jid=` in the address | Fetched once; the embed on the page names the board, giving that one job. For `gh_jid` without an embed (Stripe, Databricks), Greenhouse's API is asked for that job on the board named like the domain, and it counts only if Greenhouse says the job is published on that same site |
 | Employer's page with one ATS job link presented as how to apply | Fetched once; that job |
 | A short link that redirects to an ATS job | That job |
-| Employer's page naming only a whole board, several jobs or no supported ATS | `manual[]`: never widened to the company's other jobs |
+| Employer's page naming only a whole board, several jobs or no supported ATS | `manual[]`: never widened to the company's other jobs, unless `expand_career_pages` is on (below) |
 | Indeed, LinkedIn, 104, Seek, JobStreet, Glassdoor | `manual[]` with what to do instead. **Never requested**, not even through a redirect |
 
 A resolved job is treated like a pasted job URL: it skips the keyword and location filters.
 Pages built entirely by JavaScript can't be read this way and stay manual. Only public
 addresses are fetched, at most 30 per run.
+
+### A careers page that lists several jobs (`expand_career_pages`)
+
+Off by default. When on **and** `keywords` is set, a pasted page that names one whole board
+(a link or redirect to it, several job links on it, a Greenhouse / Ashby embed, or the
+board's address anywhere in the page source) is read as that board (`ats_paste.page_board`):
+
+- the board is listed and filtered by `keywords` and `location`, like a board you paste;
+- at most 3 applications go to it (`EXPANDED_BOARD_CAP`) unless `max_per_board` is set;
+- a page naming boards of more than one company, or none, stays in `manual[]`;
+- without `keywords` nothing is expanded and the run warns: the pick would be every open
+  job at the company;
+- the result's `expanded[]` lists each page and the board it led to.
+
+A page about one job still gives that one job. The ledger, the per-run cap and the
+"skip rather than guess" answer rules apply unchanged.
 
 ## Discovery sources (`sources`)
 

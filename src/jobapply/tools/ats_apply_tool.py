@@ -70,6 +70,11 @@ DEFAULT_LEDGER_PATH = "data/ats_applied.json"
 USER_AGENT = "agent-auto-system/ats-apply"
 
 
+# Applications per board reached through a careers page (``expand_career_pages``)
+# when the run sets no ``max_per_board`` of its own.
+EXPANDED_BOARD_CAP = 3
+
+
 def job_ref(job: dict) -> str:
     """``platform:token/job_id`` — the ledger key and the id used in run logs."""
     return f"{job['platform']}:{job['token']}/{job['job_id']}"
@@ -542,6 +547,7 @@ def run_ats_apply(
     remote_scope: str = "",
     include_unknown_type: bool = True,
     resolve_employers: bool = True,
+    expand_career_pages: bool = False,
     max_applications: int = 5,
     max_per_board: int = 0,
     max_scans_per_board: int = 0,
@@ -613,12 +619,24 @@ def run_ats_apply(
         if len(pasted_links) > MAX_PASTED_FETCHES:
             warnings.append(f"only the first {MAX_PASTED_FETCHES} non-ATS links were checked; "
                             f"{len(pasted_links) - MAX_PASTED_FETCHES} left out")
+        # A careers page that names a whole board is only expanded when there
+        # are keywords to filter that board by: without them "every open job at
+        # the company" would be the pick.
+        expand = bool(expand_career_pages) and bool(split_list(keywords))
+        if expand_career_pages and not expand and pasted_links:
+            warnings.append("expand_career_pages needs role keywords — careers pages that list "
+                            "a whole board stay manual leads")
+        expanded: dict[str, str] = {}   # "platform:token" → the page that named it
         for link in pasted_links[:MAX_PASTED_FETCHES]:
-            ref, lead = resolve_pasted_link(client, link, log)
+            ref, lead = resolve_pasted_link(client, link, log, boards=expand)
             if lead:
                 pasted_manual.append(lead)
             elif ref not in refs:
                 refs.append(ref)
+                if not ref.job_id:
+                    expanded[f"{ref.platform}:{ref.company}".lower()] = link
+        if expanded:
+            base["expanded"] = [{"url": u, "board": b} for b, u in expanded.items()]
         source_manual: list[dict] = []
         resolved_leads: dict[BoardRef, dict] = {}
         sourced: set[BoardRef] = set()
@@ -753,7 +771,10 @@ def run_ats_apply(
                     # they use up the cap like confirmed ones.
                     if len(applied) + len(pending) >= max_applications:
                         continue
-                    if max_per_board and per_board.get(board, 0) >= max_per_board:
+                    # A board the user never named (a careers page led to it)
+                    # is capped even when no per-company cap was set.
+                    board_cap = max_per_board or (EXPANDED_BOARD_CAP if board.lower() in expanded else 0)
+                    if board_cap and per_board.get(board, 0) >= board_cap:
                         continue  # this company's quota is used; keep the others going
                     if max_scans_per_board and scans.get(board, 0) >= max_scans_per_board:
                         continue  # looked at enough of this company's jobs

@@ -12,7 +12,12 @@ the links that aren't an ATS URL:
   * **an employer's careers page** is fetched once and searched for the ONE ATS
     job it is about. A page that only names a whole board, or several jobs,
     stays a manual lead: the person picked one job, not the company.
+
+With ``boards=True`` (the run's ``expand_career_pages`` switch) such a page is
+read as the ONE board it names (``page_board``) and comes back as a board ref:
+the caller filters that board by the run's keywords like any pasted board.
 """
+import dataclasses
 import html
 import re
 from collections.abc import Callable
@@ -21,7 +26,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 from src.automation.tools.tw_association_tool import _reject_reason
 from src.jobapply.tools.ats_resolver import _BROWSER_UA, SITE_MAX_BYTES
 from src.jobapply.tools.ats_router import _UUID_RE, BoardRef, detect_ats, parse_board_ref
-from src.jobapply.tools.ats_sources import _APPLY_SIGNAL, _links
+from src.jobapply.tools.ats_sources import _APPLY_SIGNAL, _URL_RE, _links
 
 MAX_PASTED_FETCHES = 30     # employer pages fetched per run
 _MAX_REDIRECTS = 5
@@ -43,6 +48,10 @@ JOB_BOARDS = {
 _GH_TOKEN = re.compile(
     r"greenhouse\.io/(?:embed/job_(?:board|app)(?:/js)?\?(?:[^\"'\s<>]*?&)?for=|v1/boards/)([A-Za-z0-9_-]+)", re.I)
 _ASHBY_PAGE = re.compile(r"jobs\.ashbyhq\.com/([A-Za-z0-9_.-]+)/embed", re.I)
+# Greenhouse hosts whose first path segment is a board token. Its other hosts
+# (www, boards-api, …) parse as a "board" named after the path: never trusted.
+_GH_BOARD_HOSTS = {"boards.greenhouse.io", "job-boards.greenhouse.io",
+                   "boards.eu.greenhouse.io", "job-boards.eu.greenhouse.io"}
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 
 
@@ -129,6 +138,36 @@ def page_job(url: str, page: str) -> BoardRef | None:
     return jobs.pop() if len(jobs) == 1 else None
 
 
+def page_board(url: str, page: str) -> BoardRef | None:
+    """The one ATS board an employer's page lists its jobs on, or None when it
+    names no board or more than one company's (a page about several employers
+    doesn't say whose jobs the person meant). ``url`` is where the fetch ended:
+    a redirect that lands on a board is that board."""
+    found: dict[tuple, BoardRef] = {}
+
+    def add(ref: BoardRef | None) -> None:
+        if ref and ref.company:
+            found.setdefault((ref.platform, ref.company.lower(), ref.region),
+                             dataclasses.replace(ref, job_id=""))
+    add(detect_ats(url))
+    text = html.unescape(page).replace("\\/", "/")
+    for token in _GH_TOKEN.findall(text):
+        add(BoardRef("greenhouse", token.lower()))
+    for name in _ASHBY_PAGE.findall(text):
+        add(BoardRef("ashby", name))
+    # Every address in the page source: script / iframe embeds and JSON count
+    # too, as most careers pages list their jobs from script.
+    for m in _URL_RE.finditer(text):
+        link = m.group(0)
+        host = (urlparse(link).hostname or "").lower()
+        if host.endswith("greenhouse.io") and (host not in _GH_BOARD_HOSTS or "/embed/" in link):
+            continue    # embeds were read above, by their for= token
+        if host == "jobs.ashbyhq.com" and "/embed" in link:
+            continue
+        add(detect_ats(link))
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
 def _site(url: str) -> str:
     return (urlparse(url).hostname or "").lower().removeprefix("www.")
 
@@ -152,8 +191,11 @@ def greenhouse_job_by_domain(client, url: str, gh_jid: str) -> BoardRef | None:
     return None
 
 
-def resolve_pasted_link(client, url: str, log: Callable) -> tuple[BoardRef | None, dict | None]:
-    """``(job ref, None)`` or ``(None, manual lead)`` for a pasted non-ATS link."""
+def resolve_pasted_link(client, url: str, log: Callable, *,
+                        boards: bool = False) -> tuple[BoardRef | None, dict | None]:
+    """``(job ref, None)`` or ``(None, manual lead)`` for a pasted non-ATS link.
+    With ``boards``, a page that names one whole board instead of one job gives
+    ``(board ref, None)`` (``job_id`` ""): the caller must filter that board."""
     title = ""
     reason = job_board_reason(url)
     if not reason:
@@ -175,7 +217,15 @@ def resolve_pasted_link(client, url: str, log: Callable) -> tuple[BoardRef | Non
             if ref and ref.job_id:
                 log(f"{url} → {ref.platform}:{ref.company}/{ref.job_id}")
                 return ref, None
-            reason = job_board_reason(final) or (
+            reason = job_board_reason(final)
+            board = None if reason else page_board(final, page)
+            if board and boards:
+                log(f"{url} → {board.platform}:{board.company} (whole board, filtered by keywords)")
+                return board, None
+            if board:
+                reason = (f"this page lists the whole {board.platform}:{board.company} board, not one "
+                          "job — paste one job's link, or turn on careers-page expansion with role keywords")
+            reason = reason or (
                 "no single supported ATS job found on this page — apply on the employer's site")
             if m := _TITLE.search(page):
                 title = " ".join(html.unescape(m.group(1)).split())[:120]
