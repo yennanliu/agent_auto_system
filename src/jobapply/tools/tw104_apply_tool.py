@@ -52,6 +52,7 @@ from src.jobapply.tools import tw104_pacing as pacing
 from src.jobapply.tools.ats_common import first_visible as _first_visible
 from src.jobapply.tools.ats_common import ledger_claim, ledger_entry_blocks, load_ledger
 from src.jobapply.tools.ats_common import noop as _noop
+from src.jobapply.tools.tw104_questions import answer_company_questions
 from src.jobapply.tools.tw104_session import (  # noqa: E402, F401, I001 — moved out; re-exported
     _BASE,
     _SEARCH,
@@ -161,7 +162,8 @@ def _fill_cover_letter(popup, cover_letter: str, log: Callable,
 
 
 def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
-                  log: Callable, warnings: list, on_submit: Callable | None = None) -> dict:
+                  log: Callable, warnings: list, on_submit: Callable | None = None,
+                  answer_fn: Callable | None = None) -> dict:
     """Drive the apply funnel for a single job. Returns a result entry. The final
     確認送出 is skipped in dry-run. Success is ONLY a confirmed /job/apply/done/
     URL — a click alone is never trusted. ``on_submit`` is called immediately
@@ -221,6 +223,20 @@ def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
     try:
         popup.wait_for_timeout(1000)
         _fill_cover_letter(popup, cover_letter, log, warnings, job["job_id"])
+
+        # 公司提問: 104 refuses a form with a required question left blank, so
+        # sending it would only look like an unconfirmed submit. Never guessed.
+        ask = None
+        if answer_fn is not None:
+            def ask(label, kind, options, _job=job):
+                return answer_fn(label, kind, options, _job)
+        unanswered = answer_company_questions(popup, log, ask=ask)
+        if unanswered:
+            entry.update(status="skipped", submitted=False, unanswered=unanswered,
+                         reason="公司提問 we won't guess: "
+                                + "; ".join(q[:60] for q in unanswered[:3]))
+            log(f"↷ {job['job_id']}: {len(unanswered)} 公司提問 without a saved answer — not sent")
+            return entry
 
         if dry_run:
             entry.update(status="prepared", submitted=False, reason="dry_run")
@@ -326,13 +342,17 @@ def run_tw104_apply(
     log: Callable[[str], None] | None = None,
     state_path: str | None = None,
     ledger_path: str | None = None,
+    answer_fn: Callable[[str, str, list[str], dict], str] | None = None,
 ) -> dict:
     """Load the saved 104 session and auto-apply to open jobs matching a keyword.
 
     ``max_applications`` is the number of jobs to actually apply to (prepare, in
     dry-run); the scanner auto-advances through listing pages — skipping jobs
     already applied to or filtered out — until it reaches that target or runs out
-    of new jobs (up to ``max_pages``). See the module docstring."""
+    of new jobs (up to ``max_pages``). See the module docstring.
+
+    ``answer_fn(label, kind, options, job) -> str`` answers a required 公司提問 the
+    saved answers miss ("" = declined); without it such a job is skipped."""
     from playwright.sync_api import sync_playwright
 
     log = log or _noop
@@ -463,7 +483,8 @@ def run_tw104_apply(
                                            note="applied / being applied by another run")
                                 continue
                             entry = _apply_to_job(ctx, page, job, cover_letter, dry_run, log,
-                                                  warnings, None if dry_run else claim.submitting)
+                                                  warnings, None if dry_run else claim.submitting,
+                                                  *((answer_fn,) if answer_fn else ()))
                             if tally.record(entry):
                                 if entry.get("submitted"):
                                     claim.confirmed()

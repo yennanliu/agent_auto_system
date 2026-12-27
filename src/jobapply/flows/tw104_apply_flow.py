@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -8,6 +9,7 @@ from src.automation.flows.utils import extract_usage, parse_json_obj, parse_verd
 from src.automation.progress import append_log
 from src.jobapply.crews.tw104_area_crew.crew import TW104AreaCrew
 from src.jobapply.crews.tw104_relevance_crew.crew import TW104RelevanceCrew
+from src.jobapply.flows.greenhouse_apply_flow import attach_llm_answers, build_llm_callbacks
 from src.jobapply.tools.tw104_apply_tool import run_tw104_apply
 from src.jobapply.tools.tw104_area import CANONICAL_NAMES, resolve_area
 
@@ -29,6 +31,20 @@ def _parse_areas(text: str) -> list[str]:
     return [str(a) for a in obj["areas"] if a]
 
 
+def _company_question_answerer(state) -> tuple:
+    """(answer_fn or None, its token usage). The same grounded answerer the ATS
+    flows use, fed this run's facts; the 104 flow keeps its own relevance gate,
+    so that part of the shared builder is switched off."""
+    if not ((state.candidate_background or "").strip() or state.answer_from_resume):
+        return None, {}
+    facts = SimpleNamespace(
+        **state.model_dump(), work_authorized=True, needs_sponsorship=False,
+        authorized_countries="Taiwan", citizen_countries="Taiwan", tailor_resume=False)
+    facts.task_filter = ""
+    _relevance, answer_fn, _tailor, usage = build_llm_callbacks(facts)
+    return answer_fn, usage
+
+
 class TW104ApplyState(BaseModel):
     keyword: str = ""               # 104 search keyword (required)
     area: str = ""                  # optional 104 area code(s), e.g. 6001001000
@@ -40,6 +56,20 @@ class TW104ApplyState(BaseModel):
     max_applications: int = 5
     max_pages: int = 10
     dry_run: bool = True            # safety: don't click 確認送出 unless explicitly false
+    # 公司提問 the saved answers miss: answered from the candidate's own facts by
+    # the grounded screening answerer (it declines rather than invent). Off unless
+    # a background or answer_from_resume is given; such jobs are then skipped.
+    candidate_background: str = ""
+    answer_from_resume: bool = False
+    resume_path: str = ""
+    extra_answers: str = ""
+    first_name: str = ""
+    last_name: str = ""
+    current_location: str = ""
+    years_experience: int = 0
+    salary_expectation: str = ""
+    llm_answer_scope: str = "all"   # all | select (choice questions only)
+    llm_sensitive: str = "answer"   # answer | skip
     run_id: int = 0
     usage: dict = {}
     llm_provider: str = ""
@@ -145,6 +175,8 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
                                    f"Relevance judge failed ({exc}); keeping job (fail-open).")
                         return True, ""
 
+        answer_fn, answer_usage = _company_question_answerer(self.state)
+
         append_log(self.state.run_id, "Loading 104.com.tw session and scanning jobs...")
         result = run_tw104_apply(
             keyword=self.state.keyword,
@@ -158,7 +190,11 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
             dry_run=self.state.dry_run,
             relevance_fn=relevance_fn,
             log=lambda m: append_log(self.state.run_id, m),
+            answer_fn=answer_fn,
         )
+        attach_llm_answers(result, answer_fn)
+        for key in usage_acc:
+            usage_acc[key] += answer_usage.get(key, 0)
 
         self.state.usage = usage_acc
         append_log(self.state.run_id, "104 apply run complete, formatting result...")
