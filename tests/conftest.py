@@ -7,6 +7,9 @@ os.environ["APP_SECRET"] = "test-secret"
 os.environ["ATS_DEFAULT_ANSWERS_FILE"] = os.devnull
 # No live employer look-ups (or writes to data/ats_resolver.json) unless a test asks.
 os.environ["ATS_RESOLVER_ENABLED"] = "0"
+# Unconfirmed-submit screenshots never land in the real data/ folder.
+os.environ["ATS_EVIDENCE_DIR"] = os.path.join(
+    os.environ.get("TMPDIR", "/tmp"), "aas-test-evidence")
 
 import json
 
