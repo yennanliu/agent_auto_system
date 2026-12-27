@@ -1032,6 +1032,19 @@ def test_located_or_willing_to_relocate_never_claims_to_live_there():
     assert _sel(tw, ["Yes, I live in Taiwan.", "No, but I am willing to relocate."], US_JOB) == "Yes, I live in Taiwan."
 
 
+def test_relocate_question_naming_no_country_takes_an_exact_saved_option():
+    # Tailscale: "…the country for which you are applying" names no country, so
+    # the rule can't decide; the candidate's saved option, word for word, can.
+    opts = ["Yes, I live in the country for which I am applying.",
+            "No, but I am willing to relocate.", "No, and I am not willing to relocate."]
+    q = "Are you located in or willing to relocate to the country for which you are applying?"
+    saved = {**US_JOB, "extra_answers": [("willing to relocate to the country", opts[1])]}
+    assert _sel(q, opts, saved) == opts[1]
+    # a plain "Yes" is still never mapped onto "Yes, I live in …"
+    assert _sel(q, opts, {**US_JOB, "extra_answers": [("relocate", "Yes")]}) is None
+    assert _sel(q, opts, US_JOB) is None
+
+
 # --- citizen_countries: no sponsorship where the candidate is a citizen ---
 
 SPONSOR_Q = "Will you now or in the future require visa sponsorship for employment?"

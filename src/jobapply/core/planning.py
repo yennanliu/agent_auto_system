@@ -205,6 +205,14 @@ def answer_question(q: Question, profile: dict,
         # options: a plain "Yes" (from "relocate: Yes") picked the first — a
         # claim to live there (Tailscale, live 2026-12-22). Decide it here.
         pick = _located_or_relocate_option(label, profile, options)
+        if not pick:
+            # The label names no country ("…the country for which you are
+            # applying"), so the rule can't tell. A saved answer that IS one of
+            # the options, word for word, is the candidate's own pick — unlike
+            # a plain "Yes", it can't land on the wrong statement.
+            saved = next((v for kw, v in profile.get("extra_answers") or []
+                          if kw.lower() in label.lower()), None)
+            pick = saved if saved in options else None
         return ans_dict(pick) if pick else None
     ans = rule_answer(label, profile)
     if ans == "__skip__":
