@@ -9,6 +9,9 @@
         upload (``forms--inputs--upload``, ``…-required-value``), the cover
         letter textarea and the consent boxes; a field is required when its
         label says "Required";
+      - some employers add an Address box (``candidate[location][query]``), an
+        autocomplete whose pick fills hidden ``candidate[location][…]`` inputs;
+        it is answered only when required;
       - questions: ``[data-question-mandatory]`` blocks, each with a hidden
         ``candidate[answers_attributes][N][question_id]`` and a
         ``forms--inputs--<kind>`` control: ``text`` (``[text]`` / ``[number]``),
@@ -32,13 +35,17 @@ from src.jobapply.tools.ats_apply_tool import (
     Adapter,
     entry_for,
     open_form,
+    pick_autocomplete,
     submit_and_confirm,
     tick,
 )
 from src.jobapply.tools.ats_common import (
     Question,
     answer_question,
+    countries_in,
     first_visible,
+    job_countries,
+    location_parts,
     match_option,
     parse_amount,
     standard_value,
@@ -53,6 +60,7 @@ SUCCESS_TEXTS = ("Thank you for applying", "Thanks for applying", "Thank you for
 ERROR_SELECTOR = "[role='alert'], .field_with_errors, [class*='error']"
 COOKIE_DECLINE = ["button:has-text('Decline all')", "button:has-text('Reject all')",
                   "button:has-text('Only necessary')", "button:has-text('Decline')"]
+LOCATION_FIELD = "candidate[location][query]"
 _JOB_RE = re.compile(r"/jobs/(\d+)(?:-[^/?#]*)?/?$")
 
 
@@ -118,6 +126,12 @@ class TeamtailorAdapter(Adapter):
                     answers.append({"field": name, "kind": "text", "value": value, "label": f["label"]})
                 elif f["required"]:
                     unanswered.append(f["label"])
+        if form.get("location_required"):
+            where = standard_value("location", profile)
+            if where:
+                answers.append({"field": LOCATION_FIELD, "kind": "location", "value": where, "label": "Address"})
+            else:
+                unanswered.append("Address")
         if form.get("resume_required") or form.get("resume"):
             resume = standard_value("resume", profile)
             if resume:
@@ -197,6 +211,8 @@ def parse_form(html: str) -> dict:
         lab = s.select_one(f"label[for='{el.get('id')}']") if el.get("id") else None
         text = _label_text(lab)
         fields[name] = {"label": _clean(text) or name, "required": "Required" in text or el.has_attr("required")}
+    address = s.select_one(f"[name='{LOCATION_FIELD}']")
+    address_label = s.select_one(f"label[for='{address.get('id')}']") if address is not None else None
     upload = s.select_one("[data-controller~='forms--inputs--upload']")
     cover = s.select_one("textarea[name$='[cover_letter]']")
     questions = []
@@ -217,6 +233,8 @@ def parse_form(html: str) -> dict:
             "options": list(dict.fromkeys(options)),
         })
     return {"fields": fields,
+            "location_required": address is not None and (
+                "Required" in _label_text(address_label) or address.has_attr("required")),
             "resume": upload is not None,
             "resume_required": bool(upload and upload.get("data-forms--inputs--upload-required-value") == "true"),
             "cover_letter": cover.get("name") if cover is not None else "",
@@ -257,6 +275,27 @@ def _choose(page, name: str, value: str) -> None:
     tick(boxes.nth(labels.index(pick)))
 
 
+def _pick_address(page, value: str) -> None:
+    """Choose ``value`` in the Address autocomplete. Typed text alone is rejected
+    ("Address can't be blank"): a suggestion must fill the hidden place id. The
+    options are scoped to this box, as the phone field has its own country list."""
+    box = page.locator(f"[name={_q(LOCATION_FIELD)}]").first
+    options = f"[id={_q(box.get_attribute('aria-controls') or '')}] [role=option]"
+    city = (location_parts(value) or [value])[0]
+    if not pick_autocomplete(page, box, value, options, value, also=(city,)):
+        raise LookupError(f"no address suggestion matches {value!r}")
+    page.wait_for_timeout(1000)  # the pick loads the place's details
+    def hidden(part: str) -> str:
+        return page.locator(f"[name={_q(f'candidate[location][{part}]')}]").first.input_value().strip()
+    if not hidden("place_id"):
+        raise LookupError("the address suggestion was not accepted")
+    got = hidden("country")
+    # job_countries: "San Francisco, CA" names no country, but is in one.
+    want_in, got_in = job_countries(value) - {"*"}, countries_in(got)
+    if want_in and got_in and not want_in & got_in:
+        raise LookupError(f"the address suggestion is in {got}, not in {value}")
+
+
 def fill(page, answers: list[dict], log) -> list[str]:
     failed: list[str] = []
     for a in answers:
@@ -270,6 +309,8 @@ def fill(page, answers: list[dict], log) -> list[str]:
                 page.wait_for_timeout(3000)
             elif kind == "text":
                 page.locator(f"[name={_q(field)}]").first.fill(str(value))
+            elif kind == "location":
+                _pick_address(page, str(value))
             else:
                 prefix = _prefix(page, field)
                 if prefix is None:

@@ -417,6 +417,7 @@ def test_missing_form_fails_only_that_job(site, page, resume):
 
 def test_run_ats_apply_full_funnel_through_lever(site, resume, tmp_path, monkeypatch):
     monkeypatch.setenv("ATS_HEADLESS", "1")
+    monkeypatch.setenv("ATS_LEVER_AUTO_APPLY", "1")  # manual by default (hCaptcha)
     postings = _api("lever_postings.json")[:1]
     postings[0]["applyUrl"] = f"{site.base}/lever/apply"
     client = _Client({

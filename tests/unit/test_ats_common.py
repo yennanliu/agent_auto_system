@@ -1084,3 +1084,25 @@ def test_saved_answer_naming_several_options_ticks_all_of_them():
     assert ask("Python Advanced, Java Advanced")["value"] == ["Python Advanced", "Java Advanced"]
     got = ask("Python Advanced, Cobol Advanced")
     assert got is None or len(got["value"]) == 1      # one is not on the list: never a partial set
+
+
+def test_prior_employment_phrasings_seen_live():
+    """Wordings that used to reach the LLM / block the job, at the hiring company."""
+    def at(company, label):
+        return ac.rule_answer(label, {"job_company": company})
+    assert at("GitLab", "Have you previously worked at or consulted for GitLab?") == "No"
+    assert at("The Clorox Company", "Have you been previously employed by Clorox Company?") == "No"
+    assert at("The Trade Desk", "Have you previously worked at The Trade Desk?") == "No"
+    assert at("KLA", "Have You Been Previously Employed By KLA? (If you're a current KLA "
+                     "employee, please do NOT use this application process.") == "No"
+    assert at("Genesys", "Are you a former Genesys employee, intern, or contractor?") == "No"
+
+
+def test_prior_employment_new_phrasings_stay_about_the_hiring_company():
+    acme = {"job_company": "Acme"}
+    # Someone else's name, or no name to compare: a fact about the person, never guessed.
+    assert ac.rule_answer("Have you previously worked at or consulted for GitLab?", acme) is None
+    assert ac.rule_answer("Have you been previously employed by Clorox Company?", acme) is None
+    assert ac.rule_answer("Are you a former government employee?", acme) is None
+    assert ac.rule_answer("Are you a former government employee?", {}) is None
+    assert ac.rule_answer("Are you a former Genesys employee, intern, or contractor?", acme) is None
