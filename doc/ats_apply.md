@@ -516,7 +516,18 @@ variant (see below).
   and `Postgres` ↔ `PostgreSQL` count as stated).
 - **Quality review** (`resume_tailor.review`, soft): fewer than 80 % of the
   supported keywords used, fewer bullets with a number than the original, or
-  duplicate bullets.
+  duplicate bullets — the same wording, the same two numbers on overlapping
+  work, or the same tools plus a shared number (one achievement borrowed from
+  two résumé versions).
+- **Employer boilerplate is cut from the posting first**
+  (`resume_tailor.strip_boilerplate`): "About us", pay, benefits, interview
+  process, locations and EEO sections, up to the next heading about the job.
+  They were up to two thirds of a real posting, pushed requirements past the
+  6,000-character cut, and filled the never-claim list with "Salary",
+  "Seattle" and the company's own name. The plan also leaves out the hiring
+  company, too-general words ("Services") and capitalised words the posting
+  uses as ordinary ones ("Product"). `accept()` reads the posting, not these
+  lists, so a shorter never-claim list loosens no fact check.
 - **One corrective retry**, spent on whichever problem the first answer has:
   fact check failed → retry with the reason and the whole never-claim list
   (a second failure uploads the file); safe but generic → retry with the
@@ -535,6 +546,14 @@ variant (see below).
   never applies): `uv run python scripts/resume_tailor_eval.py --resume
   ~/Desktop/job_cv_new --first … --last … --email … --jobs deliveroo/8243077,…`
   — prints keywords / metrics / duplicates base → tailored per job.
+  `--cases <dir>` reads postings from JSON files instead (no network), with
+  `--min-coverage`, `--allow-failures` and `--report` for CI.
+- **CI** (`.github/workflows/resume-tailor.yml`, on PRs touching the tailor,
+  weekly, and on demand): the offline tailor tests, then a live eval of the
+  checked-in postings (`tests/fixtures/resume_tailor/jobs`, golden plans in
+  `expected.json`) against the fictional library in
+  `tests/fixtures/resume_library`. The live job needs `GEMINI_API_KEY` or
+  `OPENAI_API_KEY` as a repository secret and skips green without one.
 - **Tests**: unit `tests/unit/test_resume_tailor.py` (guard incl. the borrowed
   terms and stuffed keywords seen in real runs, keyword plan, review, the
   retry orchestration with a fake LLM); integration

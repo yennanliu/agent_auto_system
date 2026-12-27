@@ -1,0 +1,27 @@
+{
+  "_comment": "Golden keyword plans for jobs/*.json against tests/fixtures/resume_library (a fictional candidate). 'supported' / 'unsupported' are exact; 'gone' are words of the posting's boilerplate that must not survive into the job description.",
+  "ai_platform": {
+    "variant": "ai_eng_template.txt",
+    "supported": ["LLM agents", "AWS", "CI", "LangGraph", "LLM evaluation", "Python", "RAG"],
+    "unsupported": ["MCP", "PyTorch", "vLLM"],
+    "gone": ["Initech", "Hooli", "equity", "salary", "401(k)", "E-Verify", "equal opportunity"]
+  },
+  "backend_payments": {
+    "variant": "swe_template.txt",
+    "supported": ["Java", "Python", "AWS", "Kafka", "Kubernetes", "Prometheus", "REST APIs", "Spark data", "Terraform"],
+    "unsupported": ["CI/CD", "Go", "PostgreSQL", "Redis"],
+    "gone": ["Redwood", "Globex", "salary", "Seattle", "Maternity", "Priority Pass", "Recruiter Screen", "veteran"]
+  },
+  "plain_short": {
+    "variant": "swe_template.txt",
+    "supported": ["AWS", "Java", "Kafka", "Python"],
+    "unsupported": ["Rust"],
+    "gone": []
+  },
+  "sre_cloud": {
+    "variant": "infra_eng_template.txt",
+    "supported": ["Kubernetes", "AWS", "detection time", "EKS", "Grafana", "incident detection", "Prometheus", "Terraform"],
+    "unsupported": ["Ansible", "Datadog", "Go", "gRPC", "Helm"],
+    "gone": ["Austin", "Toronto", "Lighthouse", "salary", "dental", "Stock Participation"]
+  }
+}

@@ -385,7 +385,8 @@ def build_llm_callbacks(state) -> tuple:
 
                 text = tailor_with_checks(ask, resume_text, jd, supplement, identity,
                                           log=lambda m: append_log(state.run_id, m),
-                                          title=title)
+                                          title=title,
+                                          company=job_data.get("company_name") or "")
                 if text:
                     copy = save_copy(text, job_data)
                     if copy:
