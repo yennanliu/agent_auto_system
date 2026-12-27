@@ -202,8 +202,37 @@ dry-run.
 Answers are planned **in Python before any browser opens**, using the same rules as
 Greenhouse (`ats_common.answer_question`): extra answers, profile defaults, sponsorship
 vs. authorization, languages, "decline" for EEO questions, and acknowledgements. A
-required question with no confident answer **skips the job**, never guessed. The LLM
-answerer only runs with `candidate_background`. Platform specifics:
+required question with no confident answer **skips the job**, never guessed.
+
+### LLM answers to required questions (optional)
+
+The screening answerer (`GreenhouseAnswerCrew`, shared by `greenhouse_apply`, `ats_apply`
+and `seek_apply`) is asked only about a **required** question the rules missed, and only
+when `candidate_background` is set or `answer_from_resume` is on. A job is skipped only when
+neither the rules nor the answerer can answer, and the question is then **reported**. The
+rules below are enforced in code rather than in the prompt:
+
+| Rule | Where |
+|---|---|
+| **Sensitive questions** (work authorization / visa / citizenship, criminal record, pay, notice or start dates, clearances / certificates / licences, identity numbers, legal undertakings) are answered like any other, from your facts with checked evidence, and flagged `sensitive: true`. `llm_sensitive=skip` keeps them from the LLM altogether | `core/planning.SENSITIVE_RE`, `is_sensitive` |
+| **Self-identification** (gender, ethnicity, veteran, disability…) is never put to the LLM: the only answer is the decline option | `call_answer_fn`, `DEMOGRAPHIC_RE` |
+| **Evidence**: each answer comes with a passage quoted from your own facts; the flow checks the quote is really there (case and whitespace folded) and drops the answer if not | `greenhouse_apply_flow._evidence_found` |
+| **Second reader**: a drafted answer that passes the quote check is re-read by `AnswerCheckCrew` against all your facts, on another model of the run's provider when there is one (the drafting model only as a last resort). It must say `supported`; a rejection, an unreadable verdict or a failed call drops the answer. The quote must be at least 3 words | `_check`, `_checker_llm`, `MIN_EVIDENCE_WORDS` |
+| **Facts** are your `candidate_background`, your saved `keyword: answer` lines, and with `answer_from_resume` the résumé text at `resume_path` (every variant in a folder), up to 24,000 characters | `_candidate_facts` |
+| **Scope**: `llm_answer_scope=select` lets it only pick among a question's options, never write text | `build_llm_callbacks` |
+
+The run result reports both sides:
+
+- `llm_answered[]`: every answer it wrote (`company`, `title`, `job_id`, `question`,
+  `answer`, `evidence`, `sensitive`), sensitive ones first; counts in `llm_answered_count`
+  and `llm_sensitive_count`. Read it on a dry run before submitting.
+- `llm_declined[]`: every question it was asked and did not answer, with the `reason` and,
+  when the model had an answer whose evidence failed the check, that `suggestion`. These are
+  the answers to add to `data/default_answers.txt`, where the rules use them without the LLM.
+
+One question is put to the LLM once per company and run.
+
+Platform specifics:
 
 - **Ashby and Workday date questions** ("When can you start?") are answered from the notice period
   (`2 weeks` → today + 14 days) or from an explicit `start date: 2027-01-15` extra answer.

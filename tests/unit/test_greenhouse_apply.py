@@ -1109,3 +1109,224 @@ def test_cleared_fields_are_refilled_before_submit():
     logs = []
     assert gh._refill_cleared(page, answers, logs.append) == ["First Name"]
     assert els["first_name"].value == "Ada" and any("re-filled" in m for m in logs)
+
+
+# ── LLM screening answers: what is never asked, evidence, audit ──────────────
+
+@pytest.mark.parametrize("label", [
+    "Are you legally authorized to work in Germany?", "Will you require visa sponsorship?",
+    "What is your nationality?", "Have you ever been convicted of a crime?",
+    "What are your salary expectations?", "Expected compensation (EUR)", "What is your notice period?",
+    "When can you start?", "Do you hold an active security clearance?", "List your certifications",
+    "Passport number", "Are you bound by a non-compete agreement?",
+])
+def test_sensitive_questions_are_recognised(label):
+    from src.jobapply.core.planning import is_sensitive
+    assert is_sensitive(label)
+
+
+@pytest.mark.parametrize("label", [
+    "Why do you want to join?", "Describe a project you are proud of", "Do you enjoy pair programming?",
+    "How did you hear about this payment platform role?", "Which of our products have you used?",
+])
+def test_ordinary_screening_questions_are_not_sensitive(label):
+    from src.jobapply.core.planning import is_sensitive
+    assert not is_sensitive(label)
+
+
+def test_llm_is_never_asked_to_self_identify_but_is_asked_sensitive_questions():
+    from src.jobapply.core.planning import Question, answer_question
+    asked = []
+
+    def fake(label, *_a):
+        asked.append(label)
+        return "Maybe"
+    for label in ("What is your gender?", "Describe your certifications in cloud platforms"):
+        for q in (Question("k", label, "text", True), Question("k", label, "select", True, ["Maybe", "Other"])):
+            answer_question(q, {"extra_answers": []}, fake)
+    assert asked == ["Describe your certifications in cloud platforms"] * 2
+
+
+def test_parse_grounded_and_evidence_check():
+    from src.jobapply.flows.greenhouse_apply_flow import _evidence_found, _parse_grounded
+    assert _parse_grounded('{"answer": "Yes", "confident": true, "evidence": "8 years of Go"}') == ("Yes", "8 years of Go")
+    assert _parse_grounded('{"answer": "Yes", "confident": false, "evidence": "x"}') == ("", "")
+    facts = "I spent 8 years\n  writing Go at Acme. Led the “payments” team."
+    assert _evidence_found("8 years writing go at acme", facts)          # case / whitespace folded
+    assert _evidence_found('Led the "payments" team.', facts)
+    assert not _evidence_found("10 years writing Go", facts)
+    assert not _evidence_found("", facts) and not _evidence_found("go", facts)
+    assert not _evidence_found("at Acme", facts)                         # too short to decide anything
+
+
+class _FakeAnswerCrew:
+    reply = ""
+
+    def __init__(self, llm=None):
+        pass
+
+    def crew(self):
+        return self
+
+    def kickoff(self, inputs):
+        _FakeAnswerCrew.inputs = inputs
+        return type("R", (), {"raw": _FakeAnswerCrew.reply})()
+
+
+class _FakeCheckCrew(_FakeAnswerCrew):
+    reply = '{"supported": true, "reason": "ok"}'
+    calls = 0
+
+    def kickoff(self, inputs):
+        _FakeCheckCrew.calls += 1
+        _FakeCheckCrew.inputs = inputs
+        return type("R", (), {"raw": _FakeCheckCrew.reply})()
+
+
+def _answerer(mocker, tmp_path, monkeypatch, saved_answers="", **state):
+    from types import SimpleNamespace
+
+    from src.jobapply.flows import greenhouse_apply_flow as flow
+    mocker.patch.object(flow, "GreenhouseAnswerCrew", _FakeAnswerCrew)
+    mocker.patch.object(flow, "AnswerCheckCrew", _FakeCheckCrew)
+    _FakeCheckCrew.reply, _FakeCheckCrew.calls = '{"supported": true, "reason": "ok"}', 0
+    mocker.patch.object(flow, "append_log")
+    mocker.patch("src.automation.harness.provider.resolve", return_value=(object(), "p", "m"))
+    (tmp_path / "saved.txt").write_text(saved_answers, encoding="utf-8")
+    monkeypatch.setenv("ATS_DEFAULT_ANSWERS_FILE", str(tmp_path / "saved.txt"))
+    st = SimpleNamespace(**{
+        "run_id": 1, "llm_provider": "", "llm_model": "", "task_filter": "", "tailor_resume": False,
+        "candidate_background": "", "first_name": "Ada", "last_name": "L", "current_location": "Taipei",
+        "years_experience": 8, "work_authorized": True, "needs_sponsorship": False,
+        "authorized_countries": "", "salary_expectation": "", "extra_answers": "", "resume_path": "", **state})
+    return flow, flow.build_llm_callbacks(st)[1]
+
+
+JOB = {"company": "Figma", "title": "Backend Engineer", "job_id": 7}
+
+
+def test_answer_needs_evidence_from_the_candidates_own_facts(mocker, tmp_path, monkeypatch):
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background="8 years of Go at Acme.")
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "8 years of Go at Acme"}'
+    assert answer_fn("Have you used Go in production?", "select", ["Yes", "No"], JOB) == "Yes"
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "5 years of Rust at Acme"}'
+    assert answer_fn("Have you used Rust in production?", "select", ["Yes", "No"], JOB) == ""
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true}'
+    assert answer_fn("Do you like pairing?", "select", ["Yes", "No"], JOB) == ""
+    # Only the grounded answer is in the audit list; the rest are reported with why.
+    out = flow.attach_llm_answers({"applied": []}, answer_fn)
+    assert out["llm_answered_count"] == 1 and out["llm_sensitive_count"] == 0
+    assert out["llm_answered"] == [{
+        "company": "Figma", "title": "Backend Engineer", "job_id": "7", "kind": "select", "sensitive": False,
+        "question": "Have you used Go in production?", "answer": "Yes", "evidence": "8 years of Go at Acme"}]
+    assert [(d["question"], d["suggestion"]) for d in out["llm_declined"]] == [
+        ("Have you used Rust in production?", "Yes"), ("Do you like pairing?", "Yes")]
+    assert all("evidence" in d["reason"] for d in out["llm_declined"])
+    assert flow.attach_llm_answers({"applied": []}, None) == {"applied": []}
+
+
+def test_sensitive_question_is_answered_flagged_or_reported(mocker, tmp_path, monkeypatch):
+    bg = "Notice period at my current job is one month. 8 years of Go."
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background=bg)
+    _FakeAnswerCrew.reply = '{"answer": "1 month", "confident": true, "evidence": "Notice period at my current job is one month"}'
+    assert answer_fn("What is your notice period?", "text", [], JOB) == "1 month"
+    _FakeAnswerCrew.reply = '{"answer": "", "confident": false}'
+    assert answer_fn("Do you hold a security clearance?", "select", ["Yes", "No"], JOB) == ""
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "8 years of Go"}'
+    answer_fn("Have you used Go?", "select", ["Yes", "No"], JOB)
+    out = flow.attach_llm_answers({}, answer_fn)
+    assert [(a["question"], a["sensitive"]) for a in out["llm_answered"]] == [
+        ("What is your notice period?", True), ("Have you used Go?", False)]      # sensitive first
+    assert out["llm_sensitive_count"] == 1
+    assert [(d["question"], d["sensitive"]) for d in out["llm_declined"]] == [("Do you hold a security clearance?", True)]
+    # llm_sensitive=skip: not asked at all, but still reported.
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background=bg, llm_sensitive="skip")
+    _FakeAnswerCrew.inputs = None
+    assert answer_fn("What is your notice period?", "text", [], JOB) == ""
+    assert _FakeAnswerCrew.inputs is None
+    assert "llm_sensitive=skip" in flow.attach_llm_answers({}, answer_fn)["llm_declined"][0]["reason"]
+
+
+def test_select_scope_never_writes_text(mocker, tmp_path, monkeypatch):
+    _flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background="8 years of Go at Acme.",
+                                 llm_answer_scope="select")
+    _FakeAnswerCrew.reply = '{"answer": "I love Go", "confident": true, "evidence": "8 years of Go at Acme"}'
+    assert answer_fn("Describe your Go experience", "text", [], JOB) == ""
+    assert answer_fn("Favourite language?", "select", ["I love Go", "Other"], JOB) == "I love Go"
+
+
+def test_resume_and_saved_answers_are_facts_and_resume_alone_turns_it_on(mocker, tmp_path, monkeypatch):
+    cv = tmp_path / "cv.txt"
+    cv.write_text("Senior Engineer at Acme: built Kafka pipelines.", encoding="utf-8")
+    _flow, off = _answerer(mocker, tmp_path, monkeypatch, resume_path=str(cv))
+    assert off is None                                   # nothing asked for it
+    _flow, off = _answerer(mocker, tmp_path, monkeypatch, answer_from_resume=True, resume_path=str(tmp_path / "no.pdf"))
+    assert off is None                                   # no résumé text, no background
+    _flow, off = _answerer(mocker, tmp_path, monkeypatch, saved_answers="favourite editor: Vim\n")
+    assert off is None                                   # saved answers alone already answer by keyword
+    _flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, saved_answers="favourite editor: Vim\n",
+                                 answer_from_resume=True, resume_path=str(cv))
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "built Kafka pipelines"}'
+    assert answer_fn("Have you worked with Kafka?", "select", ["Yes", "No"], JOB) == "Yes"
+    assert "built Kafka pipelines" in _FakeAnswerCrew.inputs["candidate_background"]
+    _FakeAnswerCrew.reply = '{"answer": "Vim", "confident": true, "evidence": "favourite editor: Vim"}'
+    assert answer_fn("Which editor do you use?", "text", [], JOB) == "Vim"
+
+
+def test_a_second_model_must_agree_or_the_answer_is_reported_not_sent(mocker, tmp_path, monkeypatch):
+    from src.automation.harness import provider
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, llm_provider="gemini", llm_model="gemini/gemini-2.5-flash",
+                                candidate_background="Programming: Python, Java, TypeScript, Scala.")
+    draft = '{"answer": "Neither", "confident": true, "evidence": "Programming: Python, Java, TypeScript, Scala"}'
+    _FakeAnswerCrew.reply = draft
+    _FakeCheckCrew.reply = '{"supported": false, "reason": "The facts list TypeScript."}'
+    assert answer_fn("Rate your Go and TypeScript proficiency", "select", ["Both", "One", "Neither"], JOB) == ""
+    assert _FakeCheckCrew.inputs["answer"] == "Neither" and "TypeScript" in _FakeCheckCrew.inputs["candidate_background"]
+    # No verdict is a no, too.
+    _FakeCheckCrew.reply = "looks fine to me"
+    assert answer_fn("Which languages do you use?", "select", ["Both", "One", "Neither"], JOB) == ""
+    _FakeCheckCrew.reply = '{"supported": true, "reason": "listed"}'
+    assert answer_fn("Do you use TypeScript?", "select", ["Yes", "Neither"], JOB) == "Neither"
+    out = flow.attach_llm_answers({}, answer_fn)
+    assert [d["suggestion"] for d in out["llm_declined"]] == ["Neither", "Neither"]
+    assert "The facts list TypeScript." in out["llm_declined"][0]["reason"]
+    assert out["llm_answered_count"] == 1
+    # The checker is another model of the provider, not the drafting one.
+    models = [c.args[1] for c in provider.resolve.call_args_list]
+    assert models[0] == "gemini/gemini-2.5-flash" and models[1] not in (None, "gemini/gemini-2.5-flash")
+
+
+def test_check_is_skipped_for_answers_already_dropped(mocker, tmp_path, monkeypatch):
+    _flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background="8 years of Go at Acme.")
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "ten years of Rust"}'
+    assert answer_fn("Rust?", "select", ["Yes", "No"], JOB) == "" and _FakeCheckCrew.calls == 0
+
+
+def test_usage_is_read_from_the_llm_totals_not_summed_per_call(mocker, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.jobapply.flows import greenhouse_apply_flow as flow
+
+    class _LLM:                                         # crewai reports a running total per LLM object
+        def __init__(self):
+            self.p = self.c = 0
+
+        def get_token_usage_summary(self):
+            return SimpleNamespace(prompt_tokens=self.p, completion_tokens=self.c)
+    drafter, checker = _LLM(), _LLM()
+    mocker.patch.object(flow, "GreenhouseAnswerCrew", _FakeAnswerCrew)
+    mocker.patch.object(flow, "AnswerCheckCrew", _FakeCheckCrew)
+    mocker.patch.object(flow, "append_log")
+    mocker.patch("src.automation.harness.provider.resolve", side_effect=[(drafter, "p", "m"), (checker, "p", "m2")])
+    monkeypatch.setenv("ATS_DEFAULT_ANSWERS_FILE", str(tmp_path / "none.txt"))
+    st = SimpleNamespace(run_id=1, llm_provider="", llm_model="", task_filter="", tailor_resume=False,
+                         candidate_background="8 years of Go at Acme.", first_name="A", last_name="B",
+                         current_location="", years_experience=8, work_authorized=True, needs_sponsorship=False,
+                         authorized_countries="", salary_expectation="", extra_answers="", resume_path="")
+    _rel, answer_fn, _tailor, usage = flow.build_llm_callbacks(st)
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "8 years of Go at Acme"}'
+    _FakeCheckCrew.reply = '{"supported": true, "reason": "ok"}'
+    for n, q in enumerate(("Go?", "Golang?", "Go in production?"), 1):
+        drafter.p, drafter.c, checker.p, checker.c = 100 * n, 10 * n, 50 * n, 5 * n
+        answer_fn(q, "select", ["Yes", "No"], JOB)
+    assert usage == {"prompt_tokens": 450, "completion_tokens": 45}      # not 100+200+300+…

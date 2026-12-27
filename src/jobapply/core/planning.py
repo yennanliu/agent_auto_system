@@ -74,7 +74,36 @@ def to_option(answer, options: list[str], label: str = "") -> str | None:
     return None
 
 
+# Questions whose answer is a legal statement, a binding number or a credential:
+# work authorization, criminal record, pay, dates, licences, identity numbers,
+# legal undertakings. An LLM answerer may answer one only from the candidate's
+# own stated facts, and must flag it for review (``is_sensitive``; the apply
+# flows record these as ``sensitive``). Self-identification (``DEMOGRAPHIC_RE``)
+# is different: a model is never asked, the only answer is the decline option.
+SENSITIVE_RE = re.compile(
+    r"authori[sz]\w* to work|(right|eligib\w+|entitled|permitted|allowed|able) to (legally )?work|legally\b|"
+    r"work (permit|visa|authori[sz]ation)|\bvisas?\b|sponsor|citizen|nationalit|immigration|"
+    r"permanent residen|residency status|"
+    r"criminal|convict|felony|misdemeanou?r|\barrest|background (check|screening)|"
+    r"salary|salaries|compensation|remuneration|\bpay\b|\bwages?\b|\bctc\b|"
+    r"(hourly|daily|day|expected|desired) rate|"
+    r"notice period|start date|when (can|could|would) you (start|join)|(available|able) to (start|join)|"
+    r"earliest\b.{0,30}\b(start|join)|date of birth|\bdob\b|"
+    r"clearance|certif|licen[cs]e|accredit|"
+    r"passport|social security|\bssn\b|national (id|insurance)|tax (id|number|file)|"
+    r"\bid(entification)? (number|no\b)|"
+    r"non-?compete|non-?solicit|conflict of interest|restrictive covenant|"
+    r"government official|politically exposed|under penalty", re.I)
+
+
+def is_sensitive(label: str) -> bool:
+    """Is this a question whose LLM answer must be flagged for the candidate's review?"""
+    return bool(SENSITIVE_RE.search(label or ""))
+
+
 def call_answer_fn(answer_fn: Callable, label: str, kind: str, options: list[str]) -> str:
+    if DEMOGRAPHIC_RE.search(label or ""):
+        return ""   # an identity is never guessed
     try:
         return (off_loop(answer_fn, label, kind, options) or "").strip()
     except Exception:  # noqa: BLE001 — an LLM failure just leaves it unanswered
@@ -163,7 +192,8 @@ def answer_question(q: Question, profile: dict,
     ``multiselect``. ``answer_fn(label, kind, options) -> str`` is consulted
     only for REQUIRED questions the rules miss; return "" to abstain. A
     question whose answer must not be guessed (work authorization for a job in
-    an unknown country) is never sent to ``answer_fn``."""
+    an unknown country), or that asks the candidate to self-identify
+    (``DEMOGRAPHIC_RE``), is never sent to ``answer_fn``."""
     label, kind, options, required = q.label, q.kind, q.options, q.required
 
     def ans_dict(value) -> dict:

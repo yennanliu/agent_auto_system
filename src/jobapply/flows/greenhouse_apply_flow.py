@@ -1,4 +1,6 @@
 import json
+import os
+import re
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -7,13 +9,17 @@ from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
-from src.jobapply.crews.greenhouse_answer_crew.crew import GreenhouseAnswerCrew
+from src.jobapply.core.planning import is_sensitive
+from src.jobapply.core.profile import default_answers, parse_extra_answers
+from src.jobapply.crews.greenhouse_answer_crew.crew import AnswerCheckCrew, GreenhouseAnswerCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
 from src.jobapply.crews.resume_tailor_crew.crew import ResumeTailorCrew
 from src.jobapply.tools.greenhouse_apply_tool import run_greenhouse_apply
+from src.jobapply.tools.resume_library import resume_files
 from src.jobapply.tools.resume_tailor import (
     Tailor,
     job_description,
+    load_resume_text,
     save_copy,
     tailor_with_checks,
 )
@@ -43,13 +49,115 @@ def _parse_verdict(text: str) -> dict | None:
     return obj
 
 
-def _parse_answer(text: str) -> str:
-    """The answer from {"answer": str, "confident": bool}, or "" when the model
-    abstained, wasn't confident, or the output is unparseable."""
+def _parse_grounded(text: str) -> tuple[str, str]:
+    """``(answer, evidence)`` from {"answer": str, "confident": bool, "evidence":
+    str}; ``("", "")`` when the model abstained, wasn't confident, or the output
+    is unparseable."""
     obj = _parse_json_obj(text, "answer")
     if obj is None or not _truthy(obj.get("confident", False)):
-        return ""
-    return str(obj.get("answer") or "").strip()
+        return "", ""
+    return str(obj.get("answer") or "").strip(), str(obj.get("evidence") or "").strip()
+
+
+def _parse_answer(text: str) -> str:
+    """Just the answer of ``_parse_grounded``."""
+    return _parse_grounded(text)[0]
+
+
+MIN_EVIDENCE_WORDS = 3          # a one-word quote ("Taiwan") decides nothing
+MAX_FACTS_CHARS = 24_000        # candidate facts sent with each question
+MAX_LLM_ANSWERED = 200          # audit rows kept in a run's result
+
+
+def _squash(text: str) -> str:
+    """Lower-case, quotes and whitespace folded: how evidence is compared."""
+    text = (text or "").lower().translate(str.maketrans("‘’“”", "''\"\""))
+    return re.sub(r"\s+", " ", text).strip(" .\"'")
+
+
+def _evidence_found(evidence: str, facts: str) -> bool:
+    """Is the model's evidence a passage of the candidate's own facts? Checked
+    in code: a model saying "confident" is not proof it read the answer there."""
+    ev = _squash(evidence)
+    return len(ev.split()) >= MIN_EVIDENCE_WORDS and ev in _squash(facts)
+
+
+def _parse_check(text: str) -> tuple[bool, str]:
+    """``(supported, reason)`` from the checker; anything unparseable is a no."""
+    obj = _parse_json_obj(text, "supported")
+    if obj is None:
+        return False, "the check gave no verdict"
+    return _truthy(obj["supported"]), str(obj.get("reason") or "").strip()
+
+
+def _llm_tokens(llm) -> tuple[int, int] | None:
+    """``(prompt, completion)`` tokens an LLM object has used so far; None when
+    it doesn't count them."""
+    try:
+        s = llm.get_token_usage_summary()
+        return int(s.prompt_tokens or 0), int(s.completion_tokens or 0)
+    except Exception:  # noqa: BLE001 — not a crewai LLM (a test double), or no counter
+        return None
+
+
+def _checker_llm(state, log):
+    """The LLM that re-reads a drafted answer: another model of the run's
+    provider when it has one (a model checking its own draft tends to agree with
+    it), else the run's own model as a last resort. None when none resolves."""
+    from src.automation.harness.provider import fallback_sequence
+    from src.automation.harness.provider import resolve as resolve_llm
+    provider, model = state.llm_provider or None, state.llm_model or None
+    own, *siblings = fallback_sequence(provider, model)
+    for candidate in (*siblings, own):
+        try:
+            llm, _p, used = resolve_llm(provider, candidate, temperature=0.0)
+        except Exception:  # noqa: BLE001 — try the next model
+            continue
+        log(f"Screening answers are checked by {used}"
+            + ("." if candidate != own else " (the drafting model: no other model available)."))
+        return llm
+    return None
+
+
+def _candidate_facts(state, background: str) -> str:
+    """Everything the answerer may draw on: the candidate's summary, their saved
+    ``keyword: answer`` lines, and (``answer_from_resume``) the résumé text."""
+    parts = [background] if background else []
+    saved = parse_extra_answers(getattr(state, "extra_answers", "") or "") + default_answers()
+    if saved:
+        parts.append("Answers the candidate saved (keyword: answer):\n"
+                     + "\n".join(f"{k}: {v}" for k, v in saved))
+    if getattr(state, "answer_from_resume", False):
+        path = (getattr(state, "resume_path", "") or os.getenv("ATS_RESUME_PATH", "")
+                or os.getenv("GREENHOUSE_RESUME_PATH", "")).strip()
+        texts = [t for t in (load_resume_text(f) for f in resume_files(path)) if t.strip()]
+        if texts:
+            parts.append("Résumé:\n" + "\n\n".join(texts))
+        else:
+            append_log(state.run_id, "answer_from_resume is on but no résumé text could be read "
+                                     f"('{path or 'unset'}').")
+    return "\n\n".join(parts)[:MAX_FACTS_CHARS]
+
+
+def attach_llm_answers(result: dict, answer_fn) -> dict:
+    """Report the screening answerer's work in the run result: ``llm_answered``
+    (every answer it wrote, with evidence; ``sensitive`` ones first) so a dry run
+    can be read before a submit, and ``llm_declined`` (questions it was asked but
+    couldn't answer from the candidate's facts, with its unverified suggestion)
+    so the candidate knows which answers to save."""
+    if not isinstance(result, dict):
+        return result
+    answered = getattr(answer_fn, "answered", None)
+    if answered:
+        answered = sorted(answered, key=lambda a: not a["sensitive"])
+        result["llm_answered"] = answered[:MAX_LLM_ANSWERED]
+        result["llm_answered_count"] = len(answered)
+        result["llm_sensitive_count"] = sum(a["sensitive"] for a in answered)
+    declined = getattr(answer_fn, "declined", None)
+    if declined:
+        result["llm_declined"] = declined[:MAX_LLM_ANSWERED]
+        result["llm_declined_count"] = len(declined)
+    return result
 
 
 def _names_unmentioned_employer(question: str, job: dict, background: str) -> bool:
@@ -66,8 +174,8 @@ def build_llm_callbacks(state) -> tuple:
     """The optional LLM steps of an apply flow, built from its state:
     ``(relevance_fn, answer_fn, tailor_fn, usage_acc)``. ``relevance_fn`` is
     None unless ``task_filter`` is set; ``answer_fn`` is None unless
-    ``candidate_background`` is; ``tailor_fn`` is None unless ``tailor_resume``
-    is. Shared by the Greenhouse and multi-ATS apply flows; the LLM is resolved
+    ``candidate_background`` is set or ``answer_from_resume`` found résumé text;
+    ``tailor_fn`` is None unless ``tailor_resume`` is. Shared by the Greenhouse and multi-ATS apply flows; the LLM is resolved
     lazily, so a run using neither makes no LLM call."""
     usage_acc = {"prompt_tokens": 0, "completion_tokens": 0}
 
@@ -88,9 +196,19 @@ def build_llm_callbacks(state) -> tuple:
             except Exception as exc:  # noqa: BLE001
                 append_log(state.run_id, f"No LLM available ({exc}).")
             llm_box["llm"] = llm
+            used_llms.append(llm)
         return llm_box["llm"]
 
+    used_llms: list = []    # every LLM these callbacks call
+
     def _acc_usage(result) -> None:
+        # crewai counts tokens per LLM object, cumulatively, and a kickoff result
+        # reports that running total: read the totals, never add up results.
+        totals = [t for t in (_llm_tokens(m) for m in used_llms) if t]
+        if totals:
+            usage_acc["prompt_tokens"] = sum(t[0] for t in totals)
+            usage_acc["completion_tokens"] = sum(t[1] for t in totals)
+            return
         u = extract_usage(result)
         usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
         usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
@@ -133,13 +251,38 @@ def build_llm_callbacks(state) -> tuple:
     # Without background text the model could only invent facts, so the
     # answerer stays off and unanswerable required questions skip the job.
     background = (state.candidate_background or "").strip()
+    select_only = (getattr(state, "llm_answer_scope", "") or "all").strip().lower() == "select"
+    skip_sensitive = (getattr(state, "llm_sensitive", "") or "answer").strip().lower() == "skip"
     answer_fn = None
-    if background:
+    # Saved answers alone don't switch it on: they already answer by keyword.
+    facts = _candidate_facts(state, background) \
+        if background or getattr(state, "answer_from_resume", False) else ""
+    if facts and (background or "Résumé:\n" in facts):
         llm = _get_llm()
         if llm is not None:
             append_log(state.run_id,
-                       "Screening answerer active: required questions the rules "
-                       "miss are answered from candidate_background.")
+                       "Screening answerer active: required questions the rules miss are "
+                       "answered from the candidate's own facts"
+                       + (" (choice questions only)." if select_only else "."))
+            answered: list[dict] = []
+            declined: list[dict] = []
+            checker_box: dict = {}
+
+            def _check(inputs: dict, answer: str, evidence: str) -> tuple[bool, str]:
+                """Fail closed: no checker, or no clear yes, drops the answer."""
+                if "llm" not in checker_box:
+                    checker_box["llm"] = _checker_llm(state, lambda m: append_log(state.run_id, m))
+                    used_llms.append(checker_box["llm"])
+                if checker_box["llm"] is None:
+                    return False, "no model available to check the answer"
+                try:
+                    result = AnswerCheckCrew(llm=checker_box["llm"]).crew().kickoff(
+                        inputs={**inputs, "answer": answer, "evidence": evidence})
+                    _acc_usage(result)
+                    return _parse_check((result.raw if hasattr(result, "raw") else str(result)) or "")
+                except Exception as exc:  # noqa: BLE001
+                    return False, f"the check failed ({exc})"
+            asked: dict[tuple, str] = {}    # one LLM call per (company, question, options)
             profile_txt = "\n".join(f"{k}: {v}" for k, v in {
                 "name": f"{state.first_name} {state.last_name}".strip(),
                 "based in": state.current_location,
@@ -147,14 +290,31 @@ def build_llm_callbacks(state) -> tuple:
                 "authorized to work": state.work_authorized,
                 "needs visa sponsorship": state.needs_sponsorship,
                 "authorized to work only in": state.authorized_countries,
+                "citizen of": getattr(state, "citizen_countries", ""),
                 "salary expectation": state.salary_expectation,
             }.items() if v not in ("", None))
 
             def answer_fn(label: str, kind: str, options: list[str], job: dict) -> str:  # noqa: F811
-                if _names_unmentioned_employer(label, job, background):
+                sensitive = is_sensitive(label)
+                row = {"company": job.get("company", ""), "title": job.get("title", ""),
+                       "job_id": str(job.get("job_id", "")), "question": label, "kind": kind,
+                       "sensitive": sensitive}
+
+                def decline(reason: str, suggestion: str = "") -> str:
+                    declined.append({**row, "reason": reason, "suggestion": suggestion})
                     return ""
+                if select_only and kind != "select":
+                    return decline("free-text answers are off (llm_answer_scope=select)")
+                if sensitive and skip_sensitive:
+                    return decline("sensitive question, and llm_sensitive=skip")
+                if _names_unmentioned_employer(label, job, facts):
+                    return decline("asks about this employer, which your background never mentions")
+                key = (row["company"], label, tuple(options))
+                if key in asked:
+                    return asked[key]
+                asked[key] = ""
                 try:
-                    result = GreenhouseAnswerCrew(llm=llm).crew().kickoff(inputs={
+                    inputs = {
                         "job_title": job.get("title", ""),
                         "company": job.get("company", ""),
                         "job_location": job.get("location", "") or "unspecified",
@@ -162,15 +322,37 @@ def build_llm_callbacks(state) -> tuple:
                         "field_kind": "select" if kind == "select" else "free text",
                         "options": "\n".join(f"- {o}" for o in options) or "(free text)",
                         "candidate_profile": profile_txt,
-                        "candidate_background": background,
-                    })
+                        "candidate_background": facts,
+                    }
+                    result = GreenhouseAnswerCrew(llm=llm).crew().kickoff(inputs=inputs)
                     _acc_usage(result)
-                    return _parse_answer(
+                    answer, evidence = _parse_grounded(
                         (result.raw if hasattr(result, "raw") else str(result)) or "")
+                    if not answer:
+                        return decline("your facts don't answer this")
+                    if not _evidence_found(evidence, f"{profile_txt}\n{facts}"):
+                        append_log(state.run_id,
+                                   f"Screening answer dropped (its evidence isn't in the "
+                                   f"candidate's facts): {label[:80]}")
+                        return decline("the model's evidence isn't in your facts", answer)
+                    supported, why = _check(inputs, answer, evidence)
+                    if not supported:
+                        append_log(state.run_id, f"Screening answer rejected by the check "
+                                                 f"({why[:100]}): {label[:80]}")
+                        return decline(f"the check rejected it: {why}", answer)
+                    if sensitive:
+                        append_log(state.run_id, f"⚠ Sensitive question answered by the LLM — "
+                                                 f"review: {label[:80]} → {answer[:60]}")
+                    answered.append({**row, "answer": answer, "evidence": evidence})
+                    asked[key] = answer
+                    return answer
                 except Exception as exc:  # noqa: BLE001
                     append_log(state.run_id,
                                f"Screening answerer failed ({exc}); leaving unanswered.")
-                    return ""
+                    return decline(f"the answerer failed ({exc})")
+
+            answer_fn.answered = answered
+            answer_fn.declined = declined
 
     # ── Tailored résumé (forms with a paste-résumé option) ──
     tailor_fn = None
@@ -258,6 +440,9 @@ class GreenhouseApplyState(BaseModel):
     reason_for_leaving: str = "Looking for more challenging opportunities."
     has_criminal_record: bool = False
     candidate_background: str = ""  # enables LLM answers to required screening questions
+    answer_from_resume: bool = False  # the answerer also reads the résumé text (on even without a background)
+    llm_answer_scope: str = "all"   # "all", or "select" = the LLM only picks among a question's options
+    llm_sensitive: str = "answer"   # authorization / pay / dates / licences…: "answer" (flagged) or "skip"
     tailor_resume: bool = False     # paste a JD-tailored résumé where the form allows plain text
     task_filter: str = ""           # optional 2nd gate: LLM relevance filter (nat-lang)
     max_applications: int = 5
@@ -332,6 +517,7 @@ class GreenhouseApplyFlow(FlowMixin, Flow[GreenhouseApplyState]):
             log=lambda m: append_log(self.state.run_id, m),
         )
 
+        attach_llm_answers(result, answer_fn)
         self.state.usage = usage_acc
         append_log(self.state.run_id, "Greenhouse apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

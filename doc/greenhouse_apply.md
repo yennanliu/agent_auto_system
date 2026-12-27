@@ -51,7 +51,11 @@ Rules, in order, applied to each custom question's label:
 5. Required EEOC/demographic selects → the "decline to self-identify" option, never a
    guessed identity.
 6. If `candidate_background` is set, `GreenhouseAnswerCrew` answers the remaining
-   **required** questions from that text only. It returns `confident: false` to abstain.
+   **required** questions from that text only (plus the résumé with `answer_from_resume`).
+   It returns `confident: false` to abstain and must quote evidence that the flow finds in
+   your text. What it wrote is listed in `llm_answered[]` (authorization, pay, date and
+   licence answers flagged `sensitive`), what it couldn't answer in `llm_declined[]`. See
+   [ats_apply.md](ats_apply.md#llm-answers-to-required-questions-optional).
 
 Any required question still unanswered → the job is **skipped** with those questions
 listed in `reason` / `unanswered`, so the user can add them to `extra_answers`. Optional

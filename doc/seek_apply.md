@@ -34,7 +34,7 @@ job-platform plan.
      else "Don't include a cover letter".
    * *Employer questions* — read from the page (select / radio / checkbox group / text), planned
      with `ats_common` (the same answer rules as Greenhouse / ATS Apply, `extra_answers`, the saved
-     `data/default_answers.txt`, and the LLM only with `candidate_background`), with Seek's own
+     `data/default_answers.txt`, and the LLM only with `candidate_background`, under the rules in [ats_apply.md](ats_apply.md#llm-answers-to-required-questions-optional)), with Seek's own
      rules first:
      * **Right to work** ("Which statement best describes your right to work in Australia?") is
        answered only from your Extra Answers, or — when the market's country is not in
