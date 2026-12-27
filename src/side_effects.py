@@ -7,7 +7,9 @@ every ``safe_overrides`` value must be **explicitly present** in the payload (e.
 External types without a safe mode (``email_sender``, ``google_form_fill``) are
 refused outright. ``pipeline`` is checked step by step.
 
-Browser-session requests are not affected: a real submit stays a UI action.
+Browser-session requests are not affected. A token the owner created with the
+``run:external`` scope is not checked here either (``api_tokens.may_submit``,
+applied by the routers): that scope is the explicit grant of real submits.
 """
 
 from __future__ import annotations
@@ -67,7 +69,7 @@ def decide(job_type: str, payload: Any, *, _depth: int = 0) -> Decision:
     return Decision(
         False, SAFE_MODE_REQUIRED,
         f"API runs of '{job_type}' must be dry runs: set {wanted} explicitly. "
-        "Submit for real from the web UI.",
+        "Submit for real from the web UI, or with a token that has the run:external scope.",
     )
 
 

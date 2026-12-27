@@ -31,12 +31,13 @@ def test_generate_shape_and_hash():
     ("read", ["read"]),
     ("run,read", ["read", "run"]),
     (["read", "read", " run "], ["read", "run"]),
+    ("run:external,run,read", ["read", "run", "run:external"]),
 ])
 def test_parse_scopes(raw, expected):
     assert api_tokens.parse_scopes(raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["", "admin", "read,write", "run:external"])
+@pytest.mark.parametrize("raw", ["", "admin", "read,write", "run:external", "read,run:external"])
 def test_parse_scopes_rejects(raw):
     with pytest.raises(ValueError):
         api_tokens.parse_scopes(raw)
@@ -48,7 +49,9 @@ def test_create_stores_only_the_hash(db_session, user):
     assert row.token_hash == api_tokens.hash_token(plain)
     assert plain not in json.dumps(api_tokens.public_view(row), default=str)
     assert api_tokens.token_scopes(row) == ["read", "run"]
-    assert api_tokens.has_scope(row, "run") and not api_tokens.has_scope(row, "run:external")
+    assert api_tokens.has_scope(row, "run") and not api_tokens.may_submit(row)
+    granted, _ = api_tokens.create(db_session, user, "submit", "read,run,run:external")
+    assert api_tokens.may_submit(granted)
 
 
 def test_create_validates(db_session, user):

@@ -36,6 +36,7 @@ from src.jobapply.tools.ats_common import (
     ListingFilter,
     build_profile,
     captcha_challenge,
+    close_quietly,
     first_visible,
     interleave,
     job_countries,
@@ -44,6 +45,7 @@ from src.jobapply.tools.ats_common import (
     match_title,
     noop,
     off_loop,
+    page_alive,
     parse_employment_types,
     record_applied,
     save_evidence,
@@ -810,6 +812,12 @@ def run_ats_apply(
 
                         def _page():
                             nonlocal browser, page
+                            if browser is not None and not page_alive(browser, page):
+                                # The window was closed (or Chrome crashed) during an
+                                # earlier job: without a new one every later job fails.
+                                log("Browser window was closed — opening a new one.")
+                                close_quietly(browser)
+                                browser = None
                             if browser is None:
                                 browser = launch_browser(pw, headless)
                                 page = browser.new_context(
@@ -858,14 +866,15 @@ def run_ats_apply(
                             manual.append(entry)
                         else:
                             skipped.append(entry)
-                        page.wait_for_timeout(2000)  # human-like pause between jobs
+                        if page_alive(browser, page):
+                            page.wait_for_timeout(2000)  # human-like pause between jobs
                     except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
                         job.update(status="failed", reason=f"{type(exc).__name__}: {exc}")
                         log(f"✗ {jid}: {type(exc).__name__}: {exc}")
                         skipped.append(job)
             finally:
                 if browser is not None:
-                    browser.close()
+                    close_quietly(browser)
 
         submitted_n = sum(1 for e in applied if e.get("submitted"))
         verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"

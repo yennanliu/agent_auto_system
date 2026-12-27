@@ -598,6 +598,8 @@ def runner(tmp_path, mocker):
     page = mocker.MagicMock()
     browser = mocker.MagicMock()
     browser.new_context.return_value.new_page.return_value = page
+    browser.is_connected.return_value = True
+    page.is_closed.return_value = False
     launch = mocker.patch.object(ats, "launch_browser", return_value=browser)
     mocker.patch("playwright.sync_api.sync_playwright")
 
@@ -606,7 +608,7 @@ def runner(tmp_path, mocker):
                     ledger_path=str(tmp_path / "ledger.json"), client=_Client({}),
                     adapters=adapters, max_applications=10)
         return ats.run_ats_apply(**{**args, **kw})
-    run.launch = launch
+    run.launch, run.page = launch, page
     return run
 
 
@@ -621,6 +623,27 @@ def test_runner_routes_boards_filters_and_lists_manual(runner):
     assert sr.applied == []
     assert any("not a recognised ATS board" in w for w in out["warnings"])
     assert "listed for manual apply" in out["summary"]
+
+
+def test_runner_opens_a_new_browser_after_the_window_was_closed(runner):
+    """A headed run's window can be closed by the person at the screen. Seen
+    live: every later job then failed with TargetClosedError, 0 of 73 applied."""
+    lever = _FakeAdapter("lever", [("1", "Backend Engineer", "Taipei"),
+                                   ("2", "Backend Engineer", "Taipei"),
+                                   ("3", "Backend Engineer", "Taipei")])
+    runner.page.is_closed.side_effect = [False, True, False, False, False, False]
+    logs = []
+    out = runner({"lever": lever}, boards="lever:acme", log=logs.append)
+    assert lever.applied == ["1", "2", "3"] and out["applied_count"] == 3
+    assert runner.launch.call_count == 2
+    assert any("opening a new one" in m for m in logs)
+
+
+def test_runner_one_browser_serves_every_job_while_it_lives(runner):
+    lever = _FakeAdapter("lever", [("1", "Backend Engineer", "Taipei"),
+                                   ("2", "Backend Engineer", "Taipei")])
+    runner({"lever": lever}, boards="lever:acme")
+    assert runner.launch.call_count == 1
 
 
 def test_runner_job_url_bypasses_filters(runner):

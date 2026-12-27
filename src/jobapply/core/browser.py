@@ -56,6 +56,22 @@ def launch_browser(pw, headless: bool):
         return pw.chromium.launch(headless=headless, args=STEALTH_ARGS)
 
 
+def page_alive(browser, page) -> bool:
+    """False once the browser crashed or the page / its window was closed —
+    in a headed run the person at the screen can close the window."""
+    try:
+        return browser.is_connected() is True and page.is_closed() is False
+    except Exception:  # noqa: BLE001 — a dead driver can raise here too
+        return False
+
+
+def close_quietly(browser) -> None:
+    try:
+        browser.close()
+    except Exception:  # noqa: BLE001 — already gone
+        pass
+
+
 # ── human-in-the-loop CAPTCHA ────────────────────────────────────────────────
 # Some boards (OpenAI's Ashby: reCAPTCHA Enterprise) answer the Submit click of
 # an automated browser with an image challenge. A CAPTCHA is NEVER solved or

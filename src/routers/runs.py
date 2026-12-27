@@ -43,9 +43,11 @@ async def trigger_run(
         # The job may have been created in the UI with real-submit settings: the
         # token path re-checks here, at the point of no return.
         from src import rate_limit
-        from src.side_effects import decide
+        from src.api_tokens import may_submit
+        from src.side_effects import ALLOW, decide
 
-        decision = decide(job.job_type, payload)
+        # run:external is the owner's explicit grant of real submits to this token.
+        decision = ALLOW if may_submit(token) else decide(job.job_type, payload)
         if not decision.allowed:
             raise HTTPException(
                 status_code=403, detail={"code": decision.code, "message": decision.reason}
