@@ -646,6 +646,26 @@ def test_runner_one_browser_serves_every_job_while_it_lives(runner):
     assert runner.launch.call_count == 1
 
 
+def test_runner_exclude_keywords_leaves_titles_out(runner):
+    """Seen live: "Platform Engineer" matched "Engineering Manager, Platform"
+    and 7 manager roles were applied to."""
+    lever = _FakeAdapter("lever", [("1", "Platform Engineer", "Taipei"),
+                                   ("2", "Engineering Manager, Platform", "Taipei"),
+                                   ("3", "Manager, Software Engineering - AI Platform", "Taipei"),
+                                   ("4", "Engineer, Management Platform", "Taipei")])
+    out = runner({"lever": lever}, boards="lever:acme", keywords="platform engineer",
+                 exclude_keywords="manager, director")
+    assert lever.applied == ["1", "4"]            # whole words: "management" is not "manager"
+    assert out["excluded_by_title"] == 2
+
+
+def test_runner_job_url_is_never_excluded(runner):
+    lever = _FakeAdapter("lever", [("11111111-1111-1111-1111-111111111111", "Engineering Manager", "Paris")])
+    runner({"lever": lever}, boards="https://jobs.lever.co/acme/11111111-1111-1111-1111-111111111111",
+           exclude_keywords="manager")
+    assert lever.applied == ["11111111-1111-1111-1111-111111111111"]
+
+
 def test_runner_job_url_bypasses_filters(runner):
     lever = _FakeAdapter("lever", [("11111111-1111-1111-1111-111111111111", "Designer", "Paris")])
     runner({"lever": lever}, boards="https://jobs.lever.co/acme/11111111-1111-1111-1111-111111111111",
@@ -771,7 +791,7 @@ def test_ats_apply_registered_with_shared_fields():
     from src.automation.spec import REGISTRY
     spec, gh = REGISTRY["ats_apply"], REGISTRY["greenhouse_apply"]
     names = [f.name for f in spec.fields]
-    after_boards = ("boards", "sources", "employment_types", "remote_scope", "include_unknown_type",
+    after_boards = ("boards", "sources", "exclude_keywords", "employment_types", "remote_scope", "include_unknown_type",
                     "resolve_employers", "expand_career_pages")
     assert names == [n for f in gh.fields for n in (after_boards if f.name == "boards" else (f.name,))]
     assert not next(f for f in spec.fields if f.name == "boards").required   # boards or sources

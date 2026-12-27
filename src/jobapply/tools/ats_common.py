@@ -81,6 +81,7 @@ from src.jobapply.core.matching import (  # noqa: F401
     phrase_in,
     scope_matches,
     split_list,
+    title_excluded,
 )
 from src.jobapply.core.options import (  # noqa: F401
     _AGREE_RE,

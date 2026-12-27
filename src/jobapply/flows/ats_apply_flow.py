@@ -23,6 +23,7 @@ class ATSApplyState(GreenhouseApplyState):
     workingnomads``…). At least
     one of the two is required."""
     sources: str = ""
+    exclude_keywords: str = ""      # titles to leave out, e.g. "manager, director" (whole words)
     employment_types: str = ""      # e.g. "contract, part_time"; blank = any (source listings only)
     remote_scope: str = ""          # e.g. "worldwide, asia, taiwan"; blank = don't check
     include_unknown_type: bool = True
@@ -55,6 +56,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
         st = self.state
         result = run_ats_apply(
             boards=st.boards, sources=st.sources, keywords=st.keywords, location=st.location,
+            exclude_keywords=st.exclude_keywords,
             employment_types=st.employment_types, remote_scope=st.remote_scope,
             include_unknown_type=st.include_unknown_type, resolve_employers=st.resolve_employers,
             expand_career_pages=st.expand_career_pages,
