@@ -307,8 +307,13 @@ def _years_required(lbl: str) -> int | None:
 _OR_ENGAGED = r"(?:,? or (?:otherwise |previously )?(?:engaged|contracted|retained),?)?"
 
 
+# "worked at or consulted for GitLab" (GitLab, live): the second verb is skipped.
 _PRIOR_AT = re.compile(r"\b(?:worked|employed|employee|contractor|contracted|intern)" + _OR_ENGAGED
-                       + r"\s+(?:for|at|by|with|of)\s+(.{1,60})")
+                       + r"\s+(?:for|at|by|with|of)\s+"
+                       r"(?:or\s+(?:consulted|contracted|worked|interned)\s+(?:for|at|by|with)\s+)?(.{1,60})")
+# "Are you a former Genesys employee, intern, or contractor?" (Genesys, live):
+# the name sits between the two words, so it is compared like any other target.
+_FORMER_X = re.compile(r"\b(?:former|previous|past)\s+(.{1,40}?)\s+(?:employee|intern|contractor)\b")
 
 
 _US_TARGET = re.compile(r"(us|our|this|the company|the organi[sz]ation|here)\b")
@@ -325,6 +330,12 @@ def _prior_employment(lbl: str, profile: dict):
     "…by a State government") it is a fact about the person: never guessed."""
     names = company_names(profile)
     m = _PRIOR_AT.search(lbl)
+    if m is None:
+        former = _FORMER_X.search(lbl)
+        if former is not None:
+            if not names:
+                return None  # "a former government employee": about the person
+            m = former
     if not names or m is None:
         return "No"
     target = m.group(1).strip()
@@ -341,7 +352,11 @@ def _prior_employment(lbl: str, profile: dict):
         parts = re.findall(r"[a-z0-9]+", name.lower())
         if len(parts) > 1 and words and words[0] == "".join(w[0] for w in parts):
             return "No"
-        if any("".join(words[:n]) == _norm(name) for n in (1, 2, 3)):
+        # The target lost its "the" above, and people drop "Company"/"Inc": "…employed
+        # by Clorox Company?" at The Clorox Company, "…at The Trade Desk?" (both live).
+        bare = re.sub(r"^the\s+", "", name, flags=re.I)
+        spelled = {_norm(n) for n in (name, bare, clean_company_name(bare)) if n}
+        if any("".join(words[:n]) in spelled for n in (1, 2, 3)):
             return "No"
     return None
 
@@ -471,7 +486,8 @@ def rule_answer(label: str, profile: dict):
         # exchange visitor visa?" (Intel, live) is a fact about the person.
         return None
     if re.search(rf"(worked|employed){_OR_ENGAGED} (for|at|by)\b.*\b(before|previously|in the past)|"
-                 r"previously,? (worked|been (directly )?employed)|(former|previous|past) employee|"
+                 r"previously,? (worked|employed|been (directly )?employed)|"
+                 r"(former|previous|past) (\S+ ){0,4}employee|"
                  r"ever (worked|been employed)", lbl):
         return _prior_employment(lbl, profile)
     # "…are you an existing HP employee?" (HP, Workday): asked about the hiring
