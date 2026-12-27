@@ -25,6 +25,7 @@ from src.jobapply.tools.ats_common import off_loop
 
 MAX_JD_CHARS = 6000
 MAX_RESUME_CHARS = 12000
+MIN_JD_CHARS = 200      # less than this left after strip_boilerplate → keep the posting whole
 
 
 def _normalize(text: str) -> str:
@@ -71,7 +72,66 @@ def job_description(job_data: dict) -> str:
     raw = html.unescape(job_data.get("content") or "")
     raw = re.sub(r"<\s*(br|/p|/ul|/ol|/h\d|/div)[^>]*>", "\n", raw, flags=re.I)
     raw = re.sub(r"<\s*li[^>]*>", "\n- ", raw, flags=re.I)
-    return _normalize(html.unescape(re.sub(r"<[^>]+>", " ", raw)))[:MAX_JD_CHARS]
+    return strip_boilerplate(_normalize(html.unescape(re.sub(r"<[^>]+>", " ", raw))))[:MAX_JD_CHARS]
+
+
+# Sections of a posting that describe the employer, not the job: every word in
+# them is noise for keyword planning ("Salary", "Seattle", "Maternity") and they
+# push the real requirements past MAX_JD_CHARS.
+_BOILER_HEADING = re.compile(
+    r"^(?:about (?:us|the company|(?!you\b|the\b|this\b|your\b)\S+)|who we are|"
+    r"our (?:story|mission|values|commitment|benefits|culture|investors)|"
+    r"(?:benefits|perks|compensation|pay|salary|equity)\b.*|what we offer.*|"
+    r"why (?:join|work)\b.*|equal (?:employment )?opportunit.*|"
+    r"(?:pay|salary|compensation) (?:range|transparency).*|annual base salary.*|"
+    r"(?:office |available |preferred )?locations?\b.*|hours (?:&|and) location|how to apply|"
+    r"(?:our )?(?:hiring|interview) process|(?:applicant |candidate )?privacy.*|"
+    r"diversity\b.*|accommodations?|learn more about us|what makes .* special\??)\s*:?$",
+    re.I)
+# A heading that starts (or resumes) the part about the job itself.
+_ROLE_HEADING = re.compile(
+    r"\b(?:role|job|position|responsibilit\w*|requirements?|qualifications?|you|you'll|"
+    r"your|skills?|experience|nice[- ]to[- ]haves?|must[- ]haves?|bonus|duties|"
+    r"day[- ]to[- ]day|the (?:team|department|opportunity)|looking for)\b", re.I)
+_BOILER_LINE = re.compile(
+    r"equal[- ](?:employment[- ])?opportunit|regardless of (?:race|gender|age)|"
+    r"reasonable accommodation|accommodations?@|protected (?:by law|veteran|characteristic)|"
+    r"\bveteran status|criminal (?:histor|record|background)|background check|e-verify|"
+    r"(?:salary|pay|compensation|wage) range|base (?:salary|pay)|pay transparency|"
+    r"(?:yearly|annual|estimated) salary|[$€£]\s?\d{2,3}[,.]?\d{3}|\b401\s?\(?k\b|"
+    r"(?:medical|dental|vision|health) (?:insurance|coverage|plan|benefits|, )|"
+    r"parental leave|paid time off|\bpto\b|stock options|equity (?:grant|package|awards?|plan)|"
+    r"(?:sign-on|annual|performance) bonus|privacy (?:policy|notice)|"
+    r"recruit(?:ing|ment) (?:fraud|scam)|right to work|export control|"
+    r"employment (?:eligibility|verification)|^#LI-", re.I)
+
+
+def _is_section_heading(line: str) -> bool:
+    s = line.strip()
+    return bool(s) and s[:2] not in ("- ", "• ", "* ") and len(s.split()) <= 8 \
+        and s[-1] not in ".,;!"
+
+
+def strip_boilerplate(jd: str) -> str:
+    """The posting without its employer boilerplate: sections headed "About
+    Us" / "Benefits" / "Equal Opportunity" / "Interview process" (up to the next
+    heading about the job: "Requirements", "What you'll do", "About the role")
+    and single lines about pay, benefits or EEO law. Returns ``jd`` unchanged when fewer than ``MIN_JD_CHARS``
+    would be left — a posting written in an unusual shape is better read
+    whole. (No relative floor: boilerplate is two thirds of some postings.)"""
+    kept, dropping = [], False
+    for line in (jd or "").splitlines():
+        s = line.strip().replace("\u2019", "'")
+        if _is_section_heading(s):
+            if _BOILER_HEADING.match(s):
+                dropping = True
+            elif _ROLE_HEADING.search(s):
+                dropping = False         # only a heading about the job resumes it:
+        if dropping or _BOILER_LINE.search(s):   # "Financial Benefits" stays dropped
+            continue
+        kept.append(line)
+    out = _normalize("\n".join(kept))
+    return out if len(out) >= MIN_JD_CHARS else (jd or "")
 
 
 _FENCE = re.compile(r"^```[a-z]*\n|\n?```$", re.I)
@@ -120,6 +180,13 @@ _GENERIC_CAPS = frozenset(
 # Words the sources contain only as part of a name or as shorthand ("Knowledge
 # Assistant", "Multi-Agent", "SW testing platform"): alone, none is a skill.
 _NOT_A_SKILL = frozenset("knowledge multi sw hw infra".split())
+# Words too general to be a keyword on their own ("Systems", "Services") and
+# the places / languages a posting names: an ATS filters on none of them, and
+# telling the model "never write Services" only costs it a normal sentence.
+_GENERIC_WORDS = frozenset("""systems services solutions code tools products teams workflows
+    organizations partners customers processes policies groups united states america american
+    europe european canada english fortune global remote hybrid""".split())
+_LEAD_IN = re.compile(r"^([^:.]{3,70}):\s+\S")
 _CAP_RUN = re.compile(r"[A-Z][a-z]+(?:[ -][A-Z][a-z]+)+")
 _SENTENCE = re.compile(r"[.!?:;•|()]+")
 
@@ -158,6 +225,32 @@ def _jd_names(jd: str) -> tuple[set[str], set[str]]:
                         and w.lower() not in _STOP:
                     proper.add(w)
     return proper, acronyms
+
+
+def _body_names(jd: str) -> set[str]:
+    """Proper nouns the JD writes in running text — not only in a bullet's
+    Title Case lead-in ("Advanced Communication: …", "Financial Acumen: …"),
+    whose capitals are typography like a heading's."""
+    lines = []
+    for line in (jd or "").splitlines():
+        line = re.sub(r"^\s*[-•*]\s*", "", line).strip()
+        m = _LEAD_IN.match(line)
+        if m and _is_heading(_TOKEN.findall(m.group(1))):
+            line = line[m.end(1) + 1:]
+        lines.append(line)
+    return _jd_names("\n".join(lines))[0]
+
+
+def _only_opens_lines(jd: str, word: str) -> bool:
+    """Every use of ``word`` opens a line and runs straight into the next word
+    — "Improve CI/CD and observability": a verb. "Redis, Kafka and Go" opens a
+    line with a name, and the comma tells them apart."""
+    uses = list(re.finditer(rf"(?<![\w+#]){re.escape(word)}(?![\w+#])", jd))
+
+    def opens(m: re.Match) -> bool:
+        before = jd[jd.rfind("\n", 0, m.start()) + 1:m.start()]
+        return not before.strip(" \t-•*") and re.match(r"[ \t]+[\w(]", jd[m.end():]) is not None
+    return bool(uses) and all(opens(m) for m in uses)
 
 
 def _expansions(text: str) -> dict[str, set[str]]:
@@ -321,10 +414,16 @@ def _named(names: set[str], word: str) -> bool:
     return w in names or (w.endswith("s") and w[:-1] in names) or f"{w}s" in names
 
 
-def keyword_plan(jd: str, known: str, limit: int = 25) -> KeywordPlan:
+def keyword_plan(jd: str, known: str, limit: int = 25, company: str = "") -> KeywordPlan:
     """Deterministic, before any LLM call: the JD's skill terms, proper nouns,
     acronyms and two-word phrases ("distributed systems"), most frequent first,
-    split by whether ``known`` (the résumé + its other variants) states them."""
+    split by whether ``known`` (the résumé + its other variants) states them.
+
+    Neither list carries a word that names no skill: the hiring ``company``,
+    a too-general word ("Services"), and — for ``unsupported`` — a capitalised
+    word the JD also writes in lower case ("Product" / "product") or only in a
+    bullet's Title Case lead-in. ``accept()`` does not use these lists, so a
+    shorter "never write" list loosens no fact check."""
     proper, acronyms = _jd_names(jd)
     terms = {w for w in _TOKEN.findall(jd or "") if _is_term(w)} | proper | acronyms
     # A name that opens a JD sentence ("Kubernetes, Go and MLOps") is still a
@@ -340,8 +439,21 @@ def keyword_plan(jd: str, known: str, limit: int = 25) -> KeywordPlan:
         counts[pair] = len(re.findall(re.escape(pair), jd))
         for part in pair.split("/"):
             counts.pop(part, None)
-    for t in [t for t in counts if t.lower() in _TITLE_WORDS or t.lower() in _NOT_A_SKILL]:
+    own = {w.lower() for w in _TOKEN.findall(company or "")}
+    own |= {f"{w}s" for w in own}                        # "Datadogs"
+    for t in [t for t in counts if t.lower() in _TITLE_WORDS or t.lower() in _NOT_A_SKILL
+              or t.lower() in _GENERIC_WORDS or t.lower() in own]:
         del counts[t]
+    body = _body_names(jd)
+
+    def is_name(t: str) -> bool:
+        """A plain capitalised word is a name only when the JD writes it so in
+        running text and never as an ordinary lower-case word."""
+        if not (t[0].isupper() and t[1:].islower()):
+            return True                  # MLOps, GCP, C++, CI/CD: not typography
+        if len(t) >= 4 and re.search(rf"(?<![\w+#-]){t.lower()}(?![\w+#-])", jd):
+            return False
+        return t in body and not _only_opens_lines(jd, t)
     vocab, names = _skill_vocab(known)
     phrases = [t.lower() for t in counts if " " in t and _has_word(vocab, t)]
     supported, unsupported = [], []
@@ -356,7 +468,7 @@ def keyword_plan(jd: str, known: str, limit: int = 25) -> KeywordPlan:
         elif ((_is_term(t) or "/" in t) and _stated(vocab, t)) or _named(names, t) or \
                 (t in acronyms and t in _expansions(vocab)):
             supported.append(t)
-        elif not _stated(known, t):
+        elif not _stated(known, t) and is_name(t):
             unsupported.append(t)        # stated only in a header / degree: neither
     def as_written(t: str) -> str:      # an ATS matches the JD's own spelling
         m = re.search(rf"(?<![\w+#]){re.escape(t)}(?![\w+#])", jd, re.I) if " " in t else None
@@ -382,15 +494,49 @@ def metric_share(text: str) -> float:
     return sum(bool(_NUMBER.search(b)) for b in bullets) / len(bullets) if bullets else 0.0
 
 
+_SKILL_LINE = re.compile(r"[^:.]{2,40}:\s+[^,]+(?:,[^,]+){2,}$")   # "Cloud: AWS, GCP, Azure"
+
+
+def _tech_names(bullet: str) -> set[str]:
+    """The tools a bullet names: terms (EKS… K8s, DynamoDB), acronyms and
+    capitalised names written mid-sentence."""
+    proper, acronyms = _jd_names(bullet)
+    return {w.lower() for w in proper | acronyms} | \
+        {w.lower() for w in _TOKEN.findall(bullet) if _is_term(w)}
+
+
 def duplicate_bullets(text: str) -> list[str]:
-    """Bullets that repeat an earlier one (≥ 85 % similar)."""
-    seen: list[str] = []
+    """Bullets that repeat an earlier one — a résumé library tells one
+    achievement once per version, and a rewrite that borrows from two of them
+    tells it twice:
+
+    - ≥ 85 % similar wording;
+    - the same result: the same two (or more) numbers on overlapping work
+      ("…improving response quality by 40% and reducing effort by 30%", twice);
+    - the same build: three or more tools in common — (nearly) every tool the
+      shorter list names — plus a shared number, or four tools without one
+      ("EKS clusters using AWS CDK for 20+ microservices" / "AWS CDK to
+      provision Amazon EKS … hosting 20+ production microservices"). Two
+      bullets that only share a language stack (Java, Scala, Hadoop) are
+      different work, and a "Cloud: AWS, GCP, …" skills line repeats nothing."""
+    seen: list[tuple[str, set[str], set[str], set[str]]] = []
     dupes = []
     for b in _bullets(text):
         norm = re.sub(r"\W+", " ", b.lower()).strip()
-        if any(SequenceMatcher(None, norm, s).ratio() >= 0.85 for s in seen):
-            dupes.append(b)
-        seen.append(norm)
+        if _SKILL_LINE.match(b):
+            continue
+        nums, words, names = _numbers(b), _content(b), _tech_names(b)
+        for s_norm, s_nums, s_words, s_names in seen:
+            same_result = len(nums & s_nums) >= 2 and words and s_words and \
+                len(words & s_words) / len(words | s_words) >= 0.25
+            shared = names & s_names
+            same_build = len(shared) >= (3 if nums & s_nums else 4) and \
+                len(shared) >= 0.75 * min(len(names), len(s_names))
+            if same_result or same_build or \
+                    SequenceMatcher(None, norm, s_norm).ratio() >= 0.85:
+                dupes.append(b)
+                break
+        seen.append((norm, nums, words, names))
     return dupes
 
 
@@ -571,7 +717,7 @@ def improve_feedback(notes: list[str]) -> str:
 def tailor_with_checks(ask: Callable[[KeywordPlan, str], str], resume_text: str, jd: str,
                        supplement: str = "", identity: dict | None = None,
                        log: Callable[[str], None] = lambda _m: None,
-                       title: str = "") -> str:
+                       title: str = "", company: str = "") -> str:
     """Rewrite → fact check → quality review, with ONE corrective retry spent
     on whichever problem the first answer has. Returns the résumé to paste, or
     "" (upload the file). ``ask(plan, feedback)`` is the LLM call: it returns
@@ -583,7 +729,7 @@ def tailor_with_checks(ask: Callable[[KeywordPlan, str], str], resume_text: str,
       duplicate bullets) → retry with those notes and keep the better of the
       two safe answers (``quality``)."""
     known = f"{resume_text}\n{supplement}" if supplement else resume_text
-    plan = keyword_plan(jd, known)
+    plan = keyword_plan(jd, known, company=company)
     label = f"'{title[:60]}'"
 
     def attempt(feedback: str) -> tuple[str, str]:

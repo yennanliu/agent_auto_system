@@ -51,7 +51,9 @@ tailor_resume_task:
        grouped by area, this job's keywords first; it lists tools,
        languages and technologies only — never phrases like "best practices"
        or "operational efficiency", nor half of a term ("Multi" for
-       "Multi-Agent"); a keyword that isn't a technology goes in a bullet.
+       "Multi-Agent"); a keyword that isn't a technology goes in a bullet,
+       and so does a broad word ("AI", "API", "Cloud", "Automation") — in
+       SKILLS name the actual tools instead.
     2. Interviewer: every line must survive "tell me more". Per role, lead with
        the 3–5 bullets most relevant to this job; merge bullets that describe
        the same work (keep the one with the metric); drop vague or unrelated
