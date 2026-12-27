@@ -58,6 +58,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel
 
 from src.automation.browser_session import session_state_path
+from src.jobapply.core.funnel import Tally, clamp
 from src.jobapply.tools import linkedin_pacing as pacing
 from src.jobapply.tools.ats_common import launch_browser
 from src.jobapply.tools.ats_common import noop as _noop
@@ -194,8 +195,8 @@ def run_linkedin_apply(
     include_external = include_external or external_only
     relevance_fn = relevance_fn or (lambda _t, _m: (True, ""))
     state_path = state_path or session_state_path("linkedin")
-    max_applications = max(1, min(int(max_applications), 1000))
-    max_pages = max(1, min(int(max_pages), 500))
+    max_applications = clamp(max_applications, 1000)
+    max_pages = clamp(max_pages, 500)
     try:
         years = int(years_experience)  # preserve an explicit 0 (entry-level)
     except (TypeError, ValueError):
@@ -301,12 +302,10 @@ def run_linkedin_apply(
             log("✓ Authenticated with LinkedIn")
             _note_dropped_filters(page, jt_codes, remote, log, warnings)
 
-            applied: list[dict] = []
-            skipped: list[dict] = []
+            tally = Tally(log, dry_run=dry_run)
+            applied, skipped = tally.applied, tally.skipped
             external: list[dict] = []
             seen: set[str] = set()
-            scanned = 0
-            filtered = 0
             limit_hit = False
             stopped = ""          # why the run gave up on LinkedIn early
             unopened = 0          # Easy Apply forms in a row that didn't open
@@ -323,30 +322,16 @@ def run_linkedin_apply(
             unit = "ATS-supported external" if external_only else "applied"
 
             def judge(job: dict) -> bool:
-                """LLM relevance gate; records a rejected job. Fails open — a
-                raising judge must never silently drop a good job."""
-                nonlocal filtered
-                jid = job["job_id"]
+                """LLM relevance gate; records a rejected job (fails open)."""
                 meta = f"Company: {job['company']}" if job["company"] else ""
-                try:
-                    keep, why = relevance_fn(job["title"], meta)
-                except Exception as exc:  # noqa: BLE001
-                    keep, why = True, ""
-                    log(f"⚠ {jid}: relevance filter errored ({exc}); keeping (fail-open)")
-                if not keep:
-                    reason = f"filtered out: {why}" if why else "filtered out by task_filter"
-                    job.update(status="skipped", reason=reason, filtered=True)
-                    log(f"↷ {jid}: {reason} — next")
-                    skipped.append(job)
-                    filtered += 1
-                return keep
+                return tally.relevant(relevance_fn, job, job["job_id"], job["title"], meta)
 
             for t_idx, term in enumerate(terms, 1):
                 if progress() >= max_applications or limit_hit or stopped:
                     break
                 if len(terms) > 1:
                     log(f"🔎 Search term {t_idx}/{len(terms)}: '{term}'")
-                scanned_before = scanned
+                scanned_before = tally.scanned
                 page_num = 1
                 prev_ids: set[str] = set()
 
@@ -383,15 +368,13 @@ def run_linkedin_apply(
                     for job in new_jobs:
                         if progress() >= max_applications:
                             break
-                        scanned += 1
+                        tally.scanned += 1
                         jid = job["job_id"]
-                        log(f"[{progress()}/{max_applications} {unit} | scan #{scanned}] "
+                        log(f"[{progress()}/{max_applications} {unit} | scan #{tally.scanned}] "
                             f"{jid} — {job['title'][:60]}")
                         try:
                             if job["applied"]:
-                                job.update(status="skipped", reason="already applied")
-                                log(f"↷ {jid}: already applied — next")
-                                skipped.append(job)
+                                tally.skip(job, jid, "already applied")
                                 continue
 
                             # Judged on the card's title first: that costs no
@@ -425,9 +408,7 @@ def run_linkedin_apply(
                             why_type = job_type_skip_reason(posting or {}, wanted_types,
                                                             wanted_label)
                             if why_type:
-                                job.update(status="skipped", reason=why_type)
-                                log(f"↷ {jid}: {why_type} — next")
-                                skipped.append(job)
+                                tally.skip(job, jid, why_type)
                                 continue
 
                             if external_only and not (posting and posting.get("easy_apply") is False):
@@ -437,9 +418,7 @@ def run_linkedin_apply(
                                 why = ("Easy Apply job (external_only)"
                                        if posting and posting.get("easy_apply") is True
                                        else "apply method unknown (external_only)")
-                                job.update(status="skipped", reason=why)
-                                log(f"↷ {jid}: {why} — next")
-                                skipped.append(job)
+                                tally.skip(job, jid, why)
                                 continue
 
                             if external_only and not judge(job):
@@ -449,14 +428,10 @@ def run_linkedin_apply(
                                 # Applies on the employer's site: never opened or
                                 # submitted here — listed for ats_apply / by hand.
                                 if posting.get("closed"):
-                                    job.update(status="skipped", reason="job closed")
-                                    log(f"↷ {jid}: job closed — next")
-                                    skipped.append(job)
+                                    tally.skip(job, jid, "job closed")
                                 elif not posting.get("apply_url"):
-                                    job.update(status="skipped",
-                                               reason="external apply without an apply URL")
-                                    log(f"↷ {jid}: external apply, no apply URL — next")
-                                    skipped.append(job)
+                                    tally.skip(job, jid, "external apply without an apply URL",
+                                               note="external apply, no apply URL")
                                 else:
                                     ext = external_entry(job, posting)
                                     external.append(ext)
@@ -472,10 +447,7 @@ def run_linkedin_apply(
                                 warnings.append(msg)
                                 log(f"⛔ {msg}")
                                 break
-                            if entry.get("status") in ("prepared", "submitted"):
-                                applied.append(entry)
-                            else:
-                                skipped.append(entry)
+                            tally.record(entry)
                             unopened = unopened + 1 if entry.get("reason") == _MODAL_NOT_OPEN else 0
                             if unopened >= MAX_UNOPENED_FORMS:
                                 stopped = (f"{unopened} Easy Apply forms in a row did not open; "
@@ -489,20 +461,18 @@ def run_linkedin_apply(
                             break
                         except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
                             unopened = 0  # not a refusal to open the form
-                            job.update(status="failed",
-                                       reason=f"{type(exc).__name__}: {exc}")
-                            log(f"✗ {jid}: {type(exc).__name__}: {exc}")
-                            skipped.append(job)
+                            tally.failed(job, jid, exc)
 
                     if limit_hit or stopped:
                         break
                     page_num += 1
-                per_term[term] = scanned - scanned_before
+                per_term[term] = tally.scanned - scanned_before
 
             if stopped:
                 warnings.insert(0, f"Stopped early: {stopped}")
                 log(f"⛔ Stopped early: {stopped}")
             warnings_out = warnings[:50]
+            scanned = tally.scanned
             if stopped and scanned == 0:
                 return {**base, "warnings": warnings_out, "error": stopped}
             if scanned == 0:
@@ -514,14 +484,11 @@ def run_linkedin_apply(
                 ext_out = {"external": external, "external_count": len(external),
                            "ats_boards": ats_boards_string(external)}
 
-            submitted_n = sum(1 for e in applied if e.get("submitted"))
-            verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
             summary = (f"'{keywords_label}': {scanned} job(s) scanned across "
                        f"{pages_scanned} page(s), ")
             if not external_only:
-                summary += f"{len(applied)} {verb}, "
-            summary += f"{len(skipped)} skipped"
-            summary += f" ({filtered} filtered by task_filter)." if filtered else "."
+                summary += f"{len(applied)} {tally.verb}, "
+            summary += f"{len(skipped)} skipped" + tally.filtered_note()
             if include_external:
                 n_ats = sum(1 for e in external if e["ats_supported"])
                 summary += (f" {len(external)} external-apply job(s) listed "
@@ -538,10 +505,7 @@ def run_linkedin_apply(
                 "jobs_by_term": per_term,
                 "applied": applied,
                 "skipped": skipped,
-                "applied_count": len(applied),
-                "submitted_count": submitted_n,
-                "skipped_count": len(skipped),
-                "filtered_count": filtered,
+                **tally.counts(),
                 "warnings": warnings_out,
                 "limit_reached": limit_hit,
                 "stopped_reason": stopped,

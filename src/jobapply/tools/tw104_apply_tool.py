@@ -47,6 +47,7 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel
 
 from src.automation.browser_session import session_state_path
+from src.jobapply.core.funnel import Tally, clamp
 from src.jobapply.tools import tw104_pacing as pacing
 from src.jobapply.tools.ats_common import first_visible as _first_visible
 from src.jobapply.tools.ats_common import ledger_claim, ledger_entry_blocks, load_ledger
@@ -338,8 +339,8 @@ def run_tw104_apply(
     relevance_fn = relevance_fn or (lambda _t, _m: (True, ""))
     state_path = state_path or session_state_path("tw104")
     ledger_path = ledger_path or os.getenv("TW104_LEDGER", DEFAULT_LEDGER_PATH)
-    max_applications = max(1, min(int(max_applications), 1000))
-    max_pages = max(1, min(int(max_pages), 500))
+    max_applications = clamp(max_applications, 1000)
+    max_pages = clamp(max_pages, 500)
 
     base = {"keyword": keyword, "area": area, "dry_run": dry_run,
             "applied": [], "skipped": [], "warnings": []}
@@ -380,11 +381,9 @@ def run_tw104_apply(
             # Snapshot for the cheap pre-check; ledger_claim re-reads the file
             # under the lock right before applying, so concurrent runs are seen.
             ledger = load_ledger(ledger_path)
-            applied: list[dict] = []
-            skipped: list[dict] = []
+            tally = Tally(log, dry_run=dry_run)
+            applied, skipped = tally.applied, tally.skipped
             seen: set[str] = set()
-            scanned = 0
-            filtered = 0
             pages_scanned = 0
             page_num = 1
             incomplete = ""
@@ -428,15 +427,13 @@ def run_tw104_apply(
                 for job in new_jobs:
                     if len(applied) >= max_applications:
                         break
-                    scanned += 1
+                    tally.scanned += 1
                     jid = job["job_id"]
-                    log(f"[{len(applied)}/{max_applications} applied | scan #{scanned}] "
+                    log(f"[{len(applied)}/{max_applications} applied | scan #{tally.scanned}] "
                         f"{jid} — {job['title'][:60]}")
                     try:
                         if job["applied"]:
-                            job.update(status="skipped", reason="already applied (已應徵)")
-                            log(f"↷ {jid}: already applied — next")
-                            skipped.append(job)
+                            tally.skip(job, jid, "already applied (已應徵)", note="already applied")
                             continue
                         prior = ledger.get(jid)
                         claimed = isinstance(prior, dict) and prior.get("status") == "claimed"
@@ -444,28 +441,16 @@ def run_tw104_apply(
                         # stale → re-take); applied / pending are skipped here.
                         if prior is not None and not claimed and ledger_entry_blocks(prior):
                             pending = isinstance(prior, dict) and prior.get("status") == "pending"
-                            job.update(status="skipped", reason=(
+                            tally.skip(job, jid, (
                                 "submitted on an earlier run but never confirmed (ledger) — check "
                                 "104 → 應徵紀錄; remove it from the ledger to retry") if pending
-                                else "already applied (ledger)")
-                            log(f"↷ {jid}: {'earlier submission unconfirmed' if pending else 'already applied'} — next")
-                            skipped.append(job)
+                                else "already applied (ledger)",
+                                note="earlier submission unconfirmed" if pending else "already applied")
                             continue
 
-                        # Second gate: LLM relevance. Fail open — a raising judge
-                        # must never silently drop a good job.
+                        # Second gate: LLM relevance (fails open).
                         meta = f"公司：{job['company']}" if job["company"] else ""
-                        try:
-                            keep, why = relevance_fn(job["title"], meta)
-                        except Exception as exc:  # noqa: BLE001
-                            keep, why = True, ""
-                            log(f"⚠ {jid}: relevance filter errored ({exc}); keeping (fail-open)")
-                        if not keep:
-                            reason = f"filtered out: {why}" if why else "filtered out by task_filter"
-                            job.update(status="skipped", reason=reason, filtered=True)
-                            log(f"↷ {jid}: {reason} — next")
-                            skipped.append(job)
-                            filtered += 1
+                        if not tally.relevant(relevance_fn, job, jid, job["title"], meta):
                             continue
 
                         # Reserve the job in the ledger file so a concurrent
@@ -474,32 +459,25 @@ def run_tw104_apply(
                         # or a crash after the click is never resent.
                         with ledger_claim(ledger_path, jid, job, dry_run=dry_run) as claim:
                             if not claim:
-                                job.update(status="skipped",
-                                           reason="already applied (ledger, another run)")
-                                log(f"↷ {jid}: applied / being applied by another run — next")
-                                skipped.append(job)
+                                tally.skip(job, jid, "already applied (ledger, another run)",
+                                           note="applied / being applied by another run")
                                 continue
                             entry = _apply_to_job(ctx, page, job, cover_letter, dry_run, log,
                                                   warnings, None if dry_run else claim.submitting)
-                            if entry.get("status") in ("prepared", "submitted"):
-                                applied.append(entry)
+                            if tally.record(entry):
                                 if entry.get("submitted"):
                                     claim.confirmed()
                                     ledger[jid] = {"status": "applied"}
-                            else:
-                                if not dry_run and entry.get("status") == "unconfirmed":
-                                    claim.submitting()  # 確認送出 was clicked
-                                    ledger[jid] = {"status": "pending"}
-                                skipped.append(entry)
+                            elif not dry_run and entry.get("status") == "unconfirmed":
+                                claim.submitting()  # 確認送出 was clicked
+                                ledger[jid] = {"status": "pending"}
                     except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
-                        job.update(status="failed",
-                                   reason=f"{type(exc).__name__}: {exc}")
-                        log(f"✗ {jid}: {type(exc).__name__}: {exc}")
-                        skipped.append(job)
+                        tally.failed(job, jid, exc)
 
                 page_num += 1
 
             warnings_out = warnings[:50]
+            scanned = tally.scanned
             if scanned == 0:
                 return {**base, "jobs_found": 0, "warnings": warnings_out,
                         "incomplete": bool(incomplete),
@@ -508,14 +486,11 @@ def run_tw104_apply(
                                     if incomplete else
                                     f"No open jobs found for keyword '{keyword}'.")}
 
-            submitted_n = sum(1 for e in applied if e.get("submitted"))
-            verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
             summary = (
                 f"Keyword '{keyword}': {scanned} job(s) scanned across "
-                f"{pages_scanned} page(s), {len(applied)} {verb}, "
+                f"{pages_scanned} page(s), {len(applied)} {tally.verb}, "
                 f"{len(skipped)} skipped"
-            )
-            summary += f" ({filtered} filtered by task_filter)." if filtered else "."
+            ) + tally.filtered_note()
             if incomplete:
                 summary += (f" Listing incomplete: stopped at page {page_num}, where 104 "
                             f"answered with its bot check — re-run later.")
@@ -525,10 +500,7 @@ def run_tw104_apply(
                 "pages_scanned": pages_scanned,
                 "applied": applied,
                 "skipped": skipped,
-                "applied_count": len(applied),
-                "submitted_count": submitted_n,
-                "skipped_count": len(skipped),
-                "filtered_count": filtered,
+                **tally.counts(),
                 "warnings": warnings_out,
                 "incomplete": bool(incomplete),
                 "summary": summary,

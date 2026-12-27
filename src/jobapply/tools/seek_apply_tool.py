@@ -59,6 +59,7 @@ from urllib.parse import urlparse
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
+from src.jobapply.core.funnel import Tally
 from src.jobapply.tools.ats_common import (
     expand_keywords,
     first_visible,
@@ -491,12 +492,11 @@ def run_seek_apply(
             + (f" in '{location}'" if location else ""))
         candidates = _search(client, info, kw_list, location, max_pages, log, warnings)
         ledger = load_ledger(ledger_path)
-        applied: list[dict] = []
-        skipped: list[dict] = []
+        tally = Tally(log, dry_run=dry_run, call=off_loop)
+        applied, skipped = tally.applied, tally.skipped
         manual: list[dict] = []
         pending: list[dict] = []
         routed: list[dict] = []
-        scanned = filtered = 0
         stop = ""
 
         for job in candidates:
@@ -504,32 +504,23 @@ def run_seek_apply(
                 break
             jid = job["job_id"]
             key = ledger_key(jid)
-            scanned += 1
-            log(f"[{len(applied)}/{max_applications} applied | scan #{scanned}] {jid} — {job['title'][:60]}")
+            tally.scanned += 1
+            log(f"[{len(applied)}/{max_applications} applied | scan #{tally.scanned}] {jid} — {job['title'][:60]}")
             try:
                 prior = ledger.get(key)
                 claimed = isinstance(prior, dict) and prior.get("status") == "claimed"
                 if prior is not None and not claimed and ledger_entry_blocks(prior):
                     is_pending = isinstance(prior, dict) and prior.get("status") == "pending"
-                    skipped.append({**job, "status": "skipped", "reason": (
+                    tally.skip({**job}, jid, (
                         "submitted on an earlier run but never confirmed (ledger) — check Seek → "
                         "Applied jobs; remove it from the ledger to retry") if is_pending
-                        else "already applied (ledger)"})
-                    log(f"↷ {jid}: {'earlier submission unconfirmed' if is_pending else 'already applied'} — next")
+                        else "already applied (ledger)",
+                        note="earlier submission unconfirmed" if is_pending else "already applied")
                     continue
 
                 meta = f"Company: {job['company']}\nLocation: {job['location']}" \
                        + (f"\nSummary: {job['teaser']}" if job.get("teaser") else "")
-                try:
-                    keep, why = off_loop(relevance_fn, job["title"], meta)
-                except Exception as exc:  # noqa: BLE001
-                    keep, why = True, ""
-                    log(f"⚠ {jid}: relevance filter errored ({exc}); keeping (fail-open)")
-                if not keep:
-                    reason = f"filtered out: {why}" if why else "filtered out by task_filter"
-                    skipped.append({**job, "status": "skipped", "reason": reason, "filtered": True})
-                    filtered += 1
-                    log(f"↷ {jid}: {reason} — next")
+                if not tally.relevant(relevance_fn, {**job}, jid, job["title"], meta):
                     continue
 
                 try:
@@ -541,8 +532,7 @@ def run_seek_apply(
                     job["company"] = job["company"] or details["company"]
                     job["employer_questions"] = details["questions"]
                     if details["expired"]:
-                        skipped.append({**job, "status": "skipped", "reason": "job expired"})
-                        log(f"↷ {jid}: expired — next")
+                        tally.skip({**job}, jid, "job expired", note="expired")
                         continue
                     if details["link_out"]:
                         target = offsite_ats_url(details["content"])
@@ -557,9 +547,9 @@ def run_seek_apply(
                 job_profile = with_job_location(profile, job["location"], job["company"])
                 refused = prescreen((details or {}).get("questions") or [], job_profile)
                 if refused:
-                    skipped.append({**job, "status": "skipped", "unanswered": refused,
-                                    "reason": "employer question we won't guess: " + "; ".join(r[:70] for r in refused[:3])})
-                    log(f"↷ {jid}: {len(refused)} question(s) we won't guess — next")
+                    tally.skip({**job}, jid, "employer question we won't guess: "
+                               + "; ".join(r[:70] for r in refused[:3]),
+                               note=f"{len(refused)} question(s) we won't guess", unanswered=refused)
                     continue
 
                 def _plan(questions, _job=job, _profile=job_profile):
@@ -568,8 +558,8 @@ def run_seek_apply(
 
                 with ledger_claim(ledger_path, key, job, dry_run=dry_run) as claim:
                     if not claim:
-                        skipped.append({**job, "status": "skipped", "reason": "already applied (ledger, another run)"})
-                        log(f"↷ {jid}: applied / being applied by another run — next")
+                        tally.skip({**job}, jid, "already applied (ledger, another run)",
+                                   note="applied / being applied by another run")
                         continue
                     submitted_clicked = {"v": False}
 
@@ -606,8 +596,7 @@ def run_seek_apply(
                 stop = str(exc)
                 skipped.append({**job, "status": "failed", "reason": f"browser session unavailable: {exc}"})
             except Exception as exc:  # noqa: BLE001 — one bad job never stops the run
-                skipped.append({**job, "status": "failed", "reason": f"{type(exc).__name__}: {exc}"})
-                log(f"✗ {jid}: {type(exc).__name__}: {exc}")
+                tally.failed({**job}, jid, exc)
 
         if stop:
             warnings.append(f"run stopped early: {stop}")
@@ -636,25 +625,21 @@ def run_seek_apply(
                    else "ATS routing is off")
             manual.extend(_manual_from_routed(routed, why))
 
-        submitted_n = sum(1 for e in applied if e.get("submitted"))
-        verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
+        scanned = tally.scanned
         summary = (f"{info['label']} '{keywords}': {len(candidates)} matching job(s), {scanned} scanned, "
-                   f"{len(applied)} {verb}, {len(skipped)} skipped")
+                   f"{len(applied)} {tally.verb}, {len(skipped)} skipped")
         if pending:
             summary += f", {len(pending)} submitted but unconfirmed (check Seek → Applied jobs)"
         if manual:
             summary += f", {len(manual)} listed for manual apply"
-        summary += f" ({filtered} filtered by task_filter)." if filtered else "."
+        summary += tally.filtered_note()
         if stop:
             summary += f" Stopped early: {stop}."
         return {
             "summary": summary,
             "jobs_found": len(candidates),
             "scanned": scanned,
-            "applied_count": len(applied),
-            "submitted_count": submitted_n,
-            "skipped_count": len(skipped),
-            "filtered_count": filtered,
+            **tally.counts(),
             "manual_count": len(manual),
             "unconfirmed_count": len(pending),
             "routed_to_ats": len(routed),
