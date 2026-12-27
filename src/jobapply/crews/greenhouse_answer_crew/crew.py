@@ -44,3 +44,22 @@ class GreenhouseAnswerCrew:
             process=Process.sequential,
             verbose=False,
         )
+
+
+class AnswerCheckCrew:
+    """Second reader for ``GreenhouseAnswerCrew``: given the question, the
+    drafted answer, its quoted evidence and the candidate's facts, says whether
+    the facts really support that answer. Returns ``{"supported": bool,
+    "reason": str}``. The flow runs it on a different model from the drafter
+    when the provider has one, and drops the answer unless it says supported.
+
+    No `@CrewBase` (see CLAUDE.md).
+    """
+
+    def __init__(self, llm=None):
+        self._llm = llm
+
+    def crew(self) -> Crew:
+        agent = Agent(config=_AGENTS["answer_checker"], verbose=False, llm=self._llm)
+        task = Task(config={**_TASKS["check_answer_task"], "agent": agent})
+        return Crew(agents=[agent], tasks=[task], process=Process.sequential, verbose=False)

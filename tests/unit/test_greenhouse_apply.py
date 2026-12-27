@@ -1156,6 +1156,7 @@ def test_parse_grounded_and_evidence_check():
     assert _evidence_found('Led the "payments" team.', facts)
     assert not _evidence_found("10 years writing Go", facts)
     assert not _evidence_found("", facts) and not _evidence_found("go", facts)
+    assert not _evidence_found("at Acme", facts)                         # too short to decide anything
 
 
 class _FakeAnswerCrew:
@@ -1172,11 +1173,23 @@ class _FakeAnswerCrew:
         return type("R", (), {"raw": _FakeAnswerCrew.reply})()
 
 
+class _FakeCheckCrew(_FakeAnswerCrew):
+    reply = '{"supported": true, "reason": "ok"}'
+    calls = 0
+
+    def kickoff(self, inputs):
+        _FakeCheckCrew.calls += 1
+        _FakeCheckCrew.inputs = inputs
+        return type("R", (), {"raw": _FakeCheckCrew.reply})()
+
+
 def _answerer(mocker, tmp_path, monkeypatch, saved_answers="", **state):
     from types import SimpleNamespace
 
     from src.jobapply.flows import greenhouse_apply_flow as flow
     mocker.patch.object(flow, "GreenhouseAnswerCrew", _FakeAnswerCrew)
+    mocker.patch.object(flow, "AnswerCheckCrew", _FakeCheckCrew)
+    _FakeCheckCrew.reply, _FakeCheckCrew.calls = '{"supported": true, "reason": "ok"}', 0
     mocker.patch.object(flow, "append_log")
     mocker.patch("src.automation.harness.provider.resolve", return_value=(object(), "p", "m"))
     (tmp_path / "saved.txt").write_text(saved_answers, encoding="utf-8")
@@ -1258,3 +1271,40 @@ def test_resume_and_saved_answers_are_facts_and_resume_alone_turns_it_on(mocker,
     assert "built Kafka pipelines" in _FakeAnswerCrew.inputs["candidate_background"]
     _FakeAnswerCrew.reply = '{"answer": "Vim", "confident": true, "evidence": "favourite editor: Vim"}'
     assert answer_fn("Which editor do you use?", "text", [], JOB) == "Vim"
+
+
+def test_a_second_model_must_agree_or_the_answer_is_reported_not_sent(mocker, tmp_path, monkeypatch):
+    from src.automation.harness import provider
+    flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, llm_provider="gemini", llm_model="gemini/gemini-2.5-flash",
+                                candidate_background="Programming: Python, Java, TypeScript, Scala.")
+    draft = '{"answer": "Neither", "confident": true, "evidence": "Programming: Python, Java, TypeScript, Scala"}'
+    _FakeAnswerCrew.reply = draft
+    _FakeCheckCrew.reply = '{"supported": false, "reason": "The facts list TypeScript."}'
+    assert answer_fn("Rate your Go and TypeScript proficiency", "select", ["Both", "One", "Neither"], JOB) == ""
+    assert _FakeCheckCrew.inputs["answer"] == "Neither" and "TypeScript" in _FakeCheckCrew.inputs["candidate_background"]
+    # No verdict is a no, too.
+    _FakeCheckCrew.reply = "looks fine to me"
+    assert answer_fn("Which languages do you use?", "select", ["Both", "One", "Neither"], JOB) == ""
+    _FakeCheckCrew.reply = '{"supported": true, "reason": "listed"}'
+    assert answer_fn("Do you use TypeScript?", "select", ["Yes", "Neither"], JOB) == "Neither"
+    out = flow.attach_llm_answers({}, answer_fn)
+    assert [d["suggestion"] for d in out["llm_declined"]] == ["Neither", "Neither"]
+    assert "The facts list TypeScript." in out["llm_declined"][0]["reason"]
+    assert out["llm_answered_count"] == 1
+    # The checker is another model of the provider, not the drafting one.
+    models = [c.args[1] for c in provider.resolve.call_args_list]
+    assert models[0] == "gemini/gemini-2.5-flash" and models[1] not in (None, "gemini/gemini-2.5-flash")
+
+
+def test_check_is_skipped_for_answers_already_dropped(mocker, tmp_path, monkeypatch):
+    _flow, answer_fn = _answerer(mocker, tmp_path, monkeypatch, candidate_background="8 years of Go at Acme.")
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "ten years of Rust"}'
+    assert answer_fn("Rust?", "select", ["Yes", "No"], JOB) == "" and _FakeCheckCrew.calls == 0
+
+
+def test_extract_usage_reads_a_kickoff_result():
+    from types import SimpleNamespace
+
+    from src.automation.flows.utils import extract_usage
+    out = SimpleNamespace(token_usage=SimpleNamespace(prompt_tokens=7, completion_tokens=3))
+    assert extract_usage(out) == {"prompt_tokens": 7, "completion_tokens": 3}

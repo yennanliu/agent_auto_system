@@ -2,7 +2,8 @@ import json
 
 
 def extract_usage(result) -> dict:
-    m = getattr(result, "usage_metrics", None)
+    # A Crew has usage_metrics; what kickoff() returns (CrewOutput) has token_usage.
+    m = getattr(result, "usage_metrics", None) or getattr(result, "token_usage", None)
     if not m:
         return {}
     return {

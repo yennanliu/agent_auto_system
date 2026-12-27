@@ -11,7 +11,7 @@ from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
 from src.jobapply.core.planning import is_sensitive
 from src.jobapply.core.profile import default_answers, parse_extra_answers
-from src.jobapply.crews.greenhouse_answer_crew.crew import GreenhouseAnswerCrew
+from src.jobapply.crews.greenhouse_answer_crew.crew import AnswerCheckCrew, GreenhouseAnswerCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
 from src.jobapply.crews.resume_tailor_crew.crew import ResumeTailorCrew
 from src.jobapply.tools.greenhouse_apply_tool import run_greenhouse_apply
@@ -64,6 +64,7 @@ def _parse_answer(text: str) -> str:
     return _parse_grounded(text)[0]
 
 
+MIN_EVIDENCE_WORDS = 3          # a one-word quote ("Taiwan") decides nothing
 MAX_FACTS_CHARS = 24_000        # candidate facts sent with each question
 MAX_LLM_ANSWERED = 200          # audit rows kept in a run's result
 
@@ -78,7 +79,34 @@ def _evidence_found(evidence: str, facts: str) -> bool:
     """Is the model's evidence a passage of the candidate's own facts? Checked
     in code: a model saying "confident" is not proof it read the answer there."""
     ev = _squash(evidence)
-    return len(ev) >= 3 and ev in _squash(facts)
+    return len(ev.split()) >= MIN_EVIDENCE_WORDS and ev in _squash(facts)
+
+
+def _parse_check(text: str) -> tuple[bool, str]:
+    """``(supported, reason)`` from the checker; anything unparseable is a no."""
+    obj = _parse_json_obj(text, "supported")
+    if obj is None:
+        return False, "the check gave no verdict"
+    return _truthy(obj["supported"]), str(obj.get("reason") or "").strip()
+
+
+def _checker_llm(state, log):
+    """The LLM that re-reads a drafted answer: another model of the run's
+    provider when it has one (a model checking its own draft tends to agree with
+    it), else the run's own model as a last resort. None when none resolves."""
+    from src.automation.harness.provider import fallback_sequence
+    from src.automation.harness.provider import resolve as resolve_llm
+    provider, model = state.llm_provider or None, state.llm_model or None
+    own, *siblings = fallback_sequence(provider, model)
+    for candidate in (*siblings, own):
+        try:
+            llm, _p, used = resolve_llm(provider, candidate, temperature=0.0)
+        except Exception:  # noqa: BLE001 — try the next model
+            continue
+        log(f"Screening answers are checked by {used}"
+            + ("." if candidate != own else " (the drafting model: no other model available)."))
+        return llm
+    return None
 
 
 def _candidate_facts(state, background: str) -> str:
@@ -218,6 +246,21 @@ def build_llm_callbacks(state) -> tuple:
                        + (" (choice questions only)." if select_only else "."))
             answered: list[dict] = []
             declined: list[dict] = []
+            checker_box: dict = {}
+
+            def _check(inputs: dict, answer: str, evidence: str) -> tuple[bool, str]:
+                """Fail closed: no checker, or no clear yes, drops the answer."""
+                if "llm" not in checker_box:
+                    checker_box["llm"] = _checker_llm(state, lambda m: append_log(state.run_id, m))
+                if checker_box["llm"] is None:
+                    return False, "no model available to check the answer"
+                try:
+                    result = AnswerCheckCrew(llm=checker_box["llm"]).crew().kickoff(
+                        inputs={**inputs, "answer": answer, "evidence": evidence})
+                    _acc_usage(result)
+                    return _parse_check((result.raw if hasattr(result, "raw") else str(result)) or "")
+                except Exception as exc:  # noqa: BLE001
+                    return False, f"the check failed ({exc})"
             asked: dict[tuple, str] = {}    # one LLM call per (company, question, options)
             profile_txt = "\n".join(f"{k}: {v}" for k, v in {
                 "name": f"{state.first_name} {state.last_name}".strip(),
@@ -226,6 +269,7 @@ def build_llm_callbacks(state) -> tuple:
                 "authorized to work": state.work_authorized,
                 "needs visa sponsorship": state.needs_sponsorship,
                 "authorized to work only in": state.authorized_countries,
+                "citizen of": getattr(state, "citizen_countries", ""),
                 "salary expectation": state.salary_expectation,
             }.items() if v not in ("", None))
 
@@ -249,7 +293,7 @@ def build_llm_callbacks(state) -> tuple:
                     return asked[key]
                 asked[key] = ""
                 try:
-                    result = GreenhouseAnswerCrew(llm=llm).crew().kickoff(inputs={
+                    inputs = {
                         "job_title": job.get("title", ""),
                         "company": job.get("company", ""),
                         "job_location": job.get("location", "") or "unspecified",
@@ -258,7 +302,8 @@ def build_llm_callbacks(state) -> tuple:
                         "options": "\n".join(f"- {o}" for o in options) or "(free text)",
                         "candidate_profile": profile_txt,
                         "candidate_background": facts,
-                    })
+                    }
+                    result = GreenhouseAnswerCrew(llm=llm).crew().kickoff(inputs=inputs)
                     _acc_usage(result)
                     answer, evidence = _parse_grounded(
                         (result.raw if hasattr(result, "raw") else str(result)) or "")
@@ -269,6 +314,11 @@ def build_llm_callbacks(state) -> tuple:
                                    f"Screening answer dropped (its evidence isn't in the "
                                    f"candidate's facts): {label[:80]}")
                         return decline("the model's evidence isn't in your facts", answer)
+                    supported, why = _check(inputs, answer, evidence)
+                    if not supported:
+                        append_log(state.run_id, f"Screening answer rejected by the check "
+                                                 f"({why[:100]}): {label[:80]}")
+                        return decline(f"the check rejected it: {why}", answer)
                     if sensitive:
                         append_log(state.run_id, f"⚠ Sensitive question answered by the LLM — "
                                                  f"review: {label[:80]} → {answer[:60]}")

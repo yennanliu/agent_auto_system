@@ -41,3 +41,43 @@ answer_question_task:
     A strict JSON object, e.g.
     {{"answer": "Yes", "confident": true, "evidence": "8 years of Go at Acme"}}.
   agent: screening_answerer
+
+check_answer_task:
+  description: >
+    Another assistant drafted an answer to a REQUIRED question on a job
+    application. Check it against the candidate's facts before it is sent.
+
+    Job: {job_title} at {company} (location: {job_location})
+
+    Question: {question}
+    Allowed options (for a select, the answer must be one of these):
+    {options}
+
+    Drafted answer: {answer}
+    Evidence the drafter quoted: {evidence}
+
+    Candidate profile:
+    {candidate_profile}
+
+    Candidate facts:
+    ---
+    {candidate_background}
+    ---
+
+    Set supported=false if ANY of these holds:
+    - the quoted evidence does not actually lead to the drafted answer (it is
+      about something else, or is too thin to decide the question);
+    - anything in the candidate profile or facts contradicts the drafted answer
+      (e.g. the answer denies a skill the facts list, or says "not willing"
+      where the candidate saved "willing");
+    - for a select, another allowed option fits the facts better;
+    - the answer states an employer, date, number, degree, skill or level the
+      facts do not state;
+    - you are unsure.
+    Otherwise set supported=true.
+
+    Output exactly one JSON object: {{"supported": true or false, "reason": "<one short sentence>"}}.
+    Do not output any other text, heading, or Markdown.
+  expected_output: >
+    A strict JSON object, e.g. {{"supported": false, "reason": "The facts list TypeScript."}}.
+  agent: answer_checker
