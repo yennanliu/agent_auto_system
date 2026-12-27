@@ -132,6 +132,8 @@ class MyCrew:
 
 **MCP / API tokens: safety lives in REST.** The MCP server never imports flows, crews, tools, the DB or models. A token request for a `side_effects="external"` type must carry every `safe_overrides` value explicitly (`side_effects.decide`, checked on job create *and* run trigger); a real submit stays a UI action. A new automation with a `dry_run`/`submit_*` switch must be declared `external` — `test_spec_registry.py` fails otherwise.
 
+**Run reflections go to a private repo only.** `src/automation/reflection.py` (called by the executor after a run is stored; off unless `REFLECT_REPO` is set) writes one comment per run to a daily GitHub issue. Keep it program-written (counts, cost, errors, unanswered questions; no LLM prose, no answers or personal data), keep the private-repo and secret checks in `post`, and keep `record_run` from ever raising. See [doc/run-reflections.md](doc/run-reflections.md).
+
 **Tracing/eval never break a run** — `evaluator.evaluate()` and `langfuse_tracer.record_run()` must degrade gracefully (heuristic score / no-op) and never raise into the executor.
 
 ## Adding a New Job Type

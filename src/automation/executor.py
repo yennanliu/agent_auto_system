@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from sqlmodel import Session
 
-from src.automation import checkpoint, spec
+from src.automation import checkpoint, reflection, spec
 from src.automation.harness import langfuse_tracer
 from src.automation.harness.costs import estimate_cost
 from src.automation.harness.evaluator import evaluate
@@ -275,6 +275,7 @@ async def _execute_run(run_id: int, job_type: str, payload: dict):
                         provider=effective_provider, tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
             _update_run(run_id, status, result, **metrics)
             await asyncio.to_thread(spec.run_result_hook, job_type, run_id, result)
+            await asyncio.to_thread(reflection.record_run, run_id, job_type, status, result, metrics)
             await _trace_run(status, result)
             return
 
@@ -301,5 +302,6 @@ async def _execute_run(run_id: int, job_type: str, payload: dict):
             _record_run(job_type=job_type, status="failed", duration_secs=time.monotonic() - _t0,
                         provider=effective_provider, tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
             _update_run(run_id, "failed", {"error": str(exc)}, **metrics)
+            await asyncio.to_thread(reflection.record_run, run_id, job_type, "failed", {"error": str(exc)}, metrics)
             await _trace_run("failed", {"error": str(exc)})
             return  # terminal (also for a non-retryable error before the last attempt)
