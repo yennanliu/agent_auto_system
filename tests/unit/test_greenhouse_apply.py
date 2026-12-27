@@ -1302,9 +1302,31 @@ def test_check_is_skipped_for_answers_already_dropped(mocker, tmp_path, monkeypa
     assert answer_fn("Rust?", "select", ["Yes", "No"], JOB) == "" and _FakeCheckCrew.calls == 0
 
 
-def test_extract_usage_reads_a_kickoff_result():
+def test_usage_is_read_from_the_llm_totals_not_summed_per_call(mocker, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from src.automation.flows.utils import extract_usage
-    out = SimpleNamespace(token_usage=SimpleNamespace(prompt_tokens=7, completion_tokens=3))
-    assert extract_usage(out) == {"prompt_tokens": 7, "completion_tokens": 3}
+    from src.jobapply.flows import greenhouse_apply_flow as flow
+
+    class _LLM:                                         # crewai reports a running total per LLM object
+        def __init__(self):
+            self.p = self.c = 0
+
+        def get_token_usage_summary(self):
+            return SimpleNamespace(prompt_tokens=self.p, completion_tokens=self.c)
+    drafter, checker = _LLM(), _LLM()
+    mocker.patch.object(flow, "GreenhouseAnswerCrew", _FakeAnswerCrew)
+    mocker.patch.object(flow, "AnswerCheckCrew", _FakeCheckCrew)
+    mocker.patch.object(flow, "append_log")
+    mocker.patch("src.automation.harness.provider.resolve", side_effect=[(drafter, "p", "m"), (checker, "p", "m2")])
+    monkeypatch.setenv("ATS_DEFAULT_ANSWERS_FILE", str(tmp_path / "none.txt"))
+    st = SimpleNamespace(run_id=1, llm_provider="", llm_model="", task_filter="", tailor_resume=False,
+                         candidate_background="8 years of Go at Acme.", first_name="A", last_name="B",
+                         current_location="", years_experience=8, work_authorized=True, needs_sponsorship=False,
+                         authorized_countries="", salary_expectation="", extra_answers="", resume_path="")
+    _rel, answer_fn, _tailor, usage = flow.build_llm_callbacks(st)
+    _FakeAnswerCrew.reply = '{"answer": "Yes", "confident": true, "evidence": "8 years of Go at Acme"}'
+    _FakeCheckCrew.reply = '{"supported": true, "reason": "ok"}'
+    for n, q in enumerate(("Go?", "Golang?", "Go in production?"), 1):
+        drafter.p, drafter.c, checker.p, checker.c = 100 * n, 10 * n, 50 * n, 5 * n
+        answer_fn(q, "select", ["Yes", "No"], JOB)
+    assert usage == {"prompt_tokens": 450, "completion_tokens": 45}      # not 100+200+300+…

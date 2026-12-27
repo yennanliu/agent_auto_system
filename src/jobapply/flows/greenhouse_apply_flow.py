@@ -90,6 +90,16 @@ def _parse_check(text: str) -> tuple[bool, str]:
     return _truthy(obj["supported"]), str(obj.get("reason") or "").strip()
 
 
+def _llm_tokens(llm) -> tuple[int, int] | None:
+    """``(prompt, completion)`` tokens an LLM object has used so far; None when
+    it doesn't count them."""
+    try:
+        s = llm.get_token_usage_summary()
+        return int(s.prompt_tokens or 0), int(s.completion_tokens or 0)
+    except Exception:  # noqa: BLE001 — not a crewai LLM (a test double), or no counter
+        return None
+
+
 def _checker_llm(state, log):
     """The LLM that re-reads a drafted answer: another model of the run's
     provider when it has one (a model checking its own draft tends to agree with
@@ -186,9 +196,19 @@ def build_llm_callbacks(state) -> tuple:
             except Exception as exc:  # noqa: BLE001
                 append_log(state.run_id, f"No LLM available ({exc}).")
             llm_box["llm"] = llm
+            used_llms.append(llm)
         return llm_box["llm"]
 
+    used_llms: list = []    # every LLM these callbacks call
+
     def _acc_usage(result) -> None:
+        # crewai counts tokens per LLM object, cumulatively, and a kickoff result
+        # reports that running total: read the totals, never add up results.
+        totals = [t for t in (_llm_tokens(m) for m in used_llms) if t]
+        if totals:
+            usage_acc["prompt_tokens"] = sum(t[0] for t in totals)
+            usage_acc["completion_tokens"] = sum(t[1] for t in totals)
+            return
         u = extract_usage(result)
         usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
         usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
@@ -252,6 +272,7 @@ def build_llm_callbacks(state) -> tuple:
                 """Fail closed: no checker, or no clear yes, drops the answer."""
                 if "llm" not in checker_box:
                     checker_box["llm"] = _checker_llm(state, lambda m: append_log(state.run_id, m))
+                    used_llms.append(checker_box["llm"])
                 if checker_box["llm"] is None:
                     return False, "no model available to check the answer"
                 try:
