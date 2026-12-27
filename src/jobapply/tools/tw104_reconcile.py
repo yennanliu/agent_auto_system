@@ -125,4 +125,28 @@ def reconcile(*, write: bool = False, release: bool = False, limit: int = 0,
         out["counts"][state] = out["counts"].get(state, 0) + 1
     if write:
         out.update(settle(ledger_path, states, release=release))
+        if release:
+            out["rows_settled"] = mark_not_received(
+                [job_id for job_id, state in states.items() if state == "not_applied"], log)
     return out
+
+
+def mark_not_received(job_ids: list[str], log: Callable[[str], None] = noop) -> int:
+    """Tell the applications read model what the check found, so the released
+    jobs stop showing as "unconfirmed". Never raises: the ledger is the truth."""
+    try:
+        from datetime import date
+
+        from sqlmodel import Session
+
+        from src.jobapply import tracker
+        with Session(tracker._engine()) as session:
+            changed = tracker.settle(
+                session, "tw104_apply", job_ids,
+                f"104 has no application for this job (checked {date.today().isoformat()}); "
+                "released, a later run may apply again")
+            session.commit()
+        return changed
+    except Exception as exc:  # noqa: BLE001
+        log(f"⚠ applications table not updated ({type(exc).__name__}: {exc})")
+        return 0

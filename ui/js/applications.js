@@ -11,7 +11,7 @@ const PAGE_SIZE = 50;
 const TABS = [
   ['', 'All'], ['attention', 'Needs you'], ['applied', 'Applied'], ['pending', 'Unconfirmed'],
   ['manual', 'Apply manually'], ['needs_answer', 'Needs an answer'], ['failed', 'Failed'],
-  ['drafted', 'Drafted'], ['dry_run', 'Dry run'],
+  ['drafted', 'Drafted'], ['dry_run', 'Dry run'], ['not_received', 'Not received'],
 ];
 const STATUS_LABEL = Object.fromEntries(TABS);
 const STATUS_BADGE = {
