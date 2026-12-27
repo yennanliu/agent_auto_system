@@ -140,3 +140,31 @@ def test_apply_skips_the_job_before_the_send_click(mocker):
     assert "公司提問" in entry["reason"]
     assert "send" not in clicked            # 確認送出 was never even looked for
     submitting.assert_not_called()          # so the ledger never says "pending"
+
+
+def test_the_answerer_is_asked_only_for_required_questions_the_saved_answers_miss():
+    asked = []
+
+    def ask(label, kind, options):
+        asked.append((label, kind, options))
+        return {"是否有資料庫開發經驗": "有，使用 PostgreSQL"}.get(label, "")
+    answers, unanswered = tq.plan([TRUE_Q, TEXT_Q, OPTIONAL_Q, MULTI_Q], [("資料均為屬實", "是")], ask)
+    assert asked == [(TEXT_Q["label"], "text", [])]       # not the saved one, the optional one or the multi
+    assert [(a["index"], a["value"]) for a in answers] == [(0, "是"), (1, "有，使用 PostgreSQL")]
+    assert unanswered == [MULTI_Q["label"]]
+
+
+def test_an_answerer_that_declines_raises_or_picks_no_option_leaves_the_question_unanswered():
+    def boom(*_a):
+        raise RuntimeError("LLM down")
+    assert tq.plan([TEXT_Q], [], lambda *_a: "")[1] == [TEXT_Q["label"]]
+    assert tq.plan([TEXT_Q], [], boom)[1] == [TEXT_Q["label"]]
+    # A choice gets kind "select"; an answer that is not one of the options is dropped.
+    kinds = []
+    assert tq.plan([TRUE_Q], [], lambda _l, kind, _o: kinds.append(kind) or "Yes")[1] == [TRUE_Q["label"]]
+    assert kinds == ["select"]
+
+
+def test_flow_builds_no_answerer_without_candidate_facts():
+    from src.jobapply.flows.tw104_apply_flow import TW104ApplyState, _company_question_answerer
+    assert _company_question_answerer(TW104ApplyState(keyword="後端")) == (None, {})
