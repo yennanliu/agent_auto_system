@@ -53,6 +53,7 @@ from collections.abc import Callable
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
+from src.jobapply.core.board import board_response
 from src.jobapply.tools.ats_apply_tool import Adapter, entry_for, tick
 from src.jobapply.tools.ats_common import (
     clean_company_name,
@@ -138,13 +139,11 @@ class WorkdayAdapter(Adapter):
             # Workday throttles with 429 only. 404 (unknown site), 422 (unknown
             # tenant), 410 (closed board) and 403 (a disabled / locked site)
             # are this board's answer, not a rate limit — never wait on them.
-            if resp.status_code in (403, 404, 410, 422):
-                raise RuntimeError(f"no such Workday site (HTTP {resp.status_code})")
             if resp.status_code == 429 and wait is not None:
                 self._sleep(wait)
                 continue
-            resp.raise_for_status()
-            return resp.json()
+            return board_response(resp, f"Workday site (HTTP {resp.status_code})",
+                                  missing=(403, 404, 410, 422)).json()
         raise AssertionError("unreachable")
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:

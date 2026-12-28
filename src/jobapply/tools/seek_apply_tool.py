@@ -157,7 +157,6 @@ from src.jobapply.tools.seek_answers import (  # noqa: E402, F401, I001 — move
     _YES_NO,
     _amount_k,
     _authorized_country,
-    _extra_answer,
     fetch_job_details,
     offsite_ats_url,
     parse_job_details,

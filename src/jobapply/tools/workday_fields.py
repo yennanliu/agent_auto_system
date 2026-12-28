@@ -9,6 +9,7 @@ from src.jobapply.tools.ats_common import (
     answer_question,
     degree_option,
     match_option,
+    saved_answers,
     split_list,
     standard_for_label,
     standard_value,
@@ -55,8 +56,7 @@ def source_search_terms(label: str, profile: dict) -> list[str]:
     """What to type into a long "How did you hear?" prompt whose first page
     has no fitting item: the user's own answer for it (extra answers / saved
     defaults), then the usual source order (company site, job board, other)."""
-    lbl = label.lower()
-    own = [a for kw, a in profile.get("extra_answers") or [] if kw.lower() in lbl]
+    own = saved_answers(label, profile.get("extra_answers"))
     terms = own + ["Website", "Career", "LinkedIn", "Job Board", "Other"]
     return list(dict.fromkeys(t.strip() for t in terms if t and t.strip()))
 

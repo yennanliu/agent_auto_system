@@ -27,6 +27,7 @@ hosted form; that job fails with "form did not load", nothing is guessed.
 import html
 import re
 
+from src.jobapply.core.board import board_response
 from src.jobapply.tools.ats_apply_tool import (
     Adapter,
     entry_for,
@@ -81,9 +82,7 @@ class RecruiteeAdapter(Adapter):
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{api_base(ref.company)}/")
-        if resp.status_code == 404:
-            raise RuntimeError("no such Recruitee company")
-        resp.raise_for_status()
+        board_response(resp, "Recruitee company")
         jobs = []
         for o in resp.json().get("offers") or []:
             slug = str(o.get("slug") or "")

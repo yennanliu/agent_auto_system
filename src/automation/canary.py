@@ -51,6 +51,7 @@ from src.automation import browser_session as bs
 from src.automation import spec as spec_mod
 from src.automation.cron_utils import is_valid_cron, next_fire
 from src.automation.spec import Canary
+from src.http_status import TRANSIENT_STATUSES
 from src.models import CanaryResult
 
 logger = logging.getLogger(__name__)
@@ -67,11 +68,9 @@ _CONCLUSIVE = frozenset({OK, FAILED, ERROR})
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# HTTP statuses that mean "throttled / bot-walled / try later", not "the page
-# changed": classified ``error`` (never an immediate ``failing`` page) so a rate
-# limit can't masquerade as drift. Sustained blocking still surfaces through the
-# ``failure_rate`` alert. 999 is LinkedIn's bot wall.
-TRANSIENT_STATUSES = frozenset({403, 408, 425, 429, 999})
+# TRANSIENT_STATUSES are classified ``error`` (never an immediate ``failing`` page)
+# so a rate limit can't masquerade as drift. Sustained blocking still surfaces
+# through the ``failure_rate`` alert.
 
 WINDOW = 7          # probes considered for the failure rate (a week of nightlies)
 THRESHOLD = 0.5     # share of failed/error probes in the window that raises an alert

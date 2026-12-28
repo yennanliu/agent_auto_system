@@ -43,6 +43,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from src.http_status import TRANSIENT_STATUSES
+from src.jobapply.core.board import BoardMissing
 from src.jobapply.tools.ats_common import job_countries, noop
 from src.jobapply.tools.ats_router import BoardRef, detect_ats
 from src.jobapply.tools.ats_sources import _links, _route
@@ -69,7 +71,6 @@ MAX_PROBE_REQUESTS = 120    # live discover() calls per run (≈ 2 min worst cas
 PROBE_GAP_S = 0.3
 HIT_TTL_DAYS = 7
 MISS_TTL_DAYS = 30
-_THROTTLE = {403, 408, 425, 429, 999}
 
 
 def enabled() -> bool:
@@ -189,6 +190,7 @@ class _Run:
         self.platforms = [p for p in RESOLVER_PLATFORMS if p in adapters]
         self.requests = self.companies = 0
         self.blocked: set[str] = set()          # platforms that throttled us this run
+        self.failed: set[tuple[str, str]] = set()   # (platform, token) that gave no answer
         self.writes: dict[str, dict] = {}
         self.warnings: list[str] = []
 
@@ -196,19 +198,24 @@ class _Run:
         return self.requests >= MAX_PROBE_REQUESTS or self.blocked >= set(self.platforms)
 
     def _list(self, platform: str, token: str) -> list[dict] | None:
-        """The board's jobs, or None when there is no such board (or it can't
-        be listed). Counts against the request budget."""
+        """The board's jobs, or None when there is no such board or it can't be
+        listed (then it is in ``failed``). Counts against the request budget."""
         if self.requests:
             self.sleep(PROBE_GAP_S)
         self.requests += 1
         try:
             return self.discover(self.adapters[platform], self.client, BoardRef(platform, token))
-        except Exception as exc:  # noqa: BLE001 — a miss, unless it's a throttle
-            if _status(exc) in _THROTTLE:
+        except BoardMissing:
+            return None
+        except Exception as exc:  # noqa: BLE001 — not an answer: never remembered as a miss
+            self.failed.add((platform, token))
+            if _status(exc) in TRANSIENT_STATUSES:
                 self.blocked.add(platform)
                 self.warnings.append(f"resolver: {platform} throttled us (HTTP {_status(exc)}); "
                                      f"skipped {platform} for the rest of this run")
                 self.log(f"⚠ resolver: {platform} answered HTTP {_status(exc)} — skipping it")
+            else:
+                self.log(f"⚠ resolver: could not ask {platform} for {token} ({exc})")
             return None
 
     def _remember(self, token: str, platform: str | None, unasked=()) -> None:
@@ -261,10 +268,10 @@ class _Run:
             if jobs is not None:
                 self._remember(token, platform)
                 return platform, token, jobs
-            if platform not in self.blocked:
+            if (platform, token) not in self.failed:
                 asked.add((platform, token))
-        # A miss is cached with the platforms it couldn't ask (throttled, out of
-        # budget), so a later run asks only those; nothing asked = nothing known.
+        # A miss is cached with the platforms it got no answer from (throttled,
+        # failed, out of budget), so a later run asks only those; nothing asked = nothing known.
         for token in dict.fromkeys(t for _p, t in plan):
             mine = [p for p, t in plan if t == token]
             unasked = [p for p in mine if (p, token) not in asked]

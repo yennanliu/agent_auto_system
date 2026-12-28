@@ -12,6 +12,7 @@ reported in ``unanswered`` so it can be answered once.
 """
 from collections.abc import Callable
 
+from src.jobapply.core.asked import saved_answer
 from src.jobapply.core.profile import default_answers
 
 MAX_TEXT = 250  # 104's limit on a short-answer question
@@ -45,11 +46,6 @@ def read_questions(popup) -> list[dict]:
     return [q for q in found if isinstance(q, dict)] if isinstance(found, list) else []
 
 
-def _saved(label: str, saved: list[tuple[str, str]]) -> str | None:
-    low = label.lower()
-    return next((ans for kw, ans in saved if kw and kw.lower() in low), None)
-
-
 def _option(options: list[str], answer: str) -> str | None:
     want = answer.strip().casefold()
     return next((o for o in options if o.strip().casefold() == want), None)
@@ -64,7 +60,7 @@ def plan(questions: list[dict], saved: list[tuple[str, str]],
     answers: list[dict] = []
     unanswered: list[str] = []
     for q in questions:
-        ans = _saved(q["label"], saved)
+        ans = saved_answer(q["label"], saved)
         if ans is None and ask is not None and q["required"] and q["kind"] in ("text", "choice"):
             try:
                 ans = ask(q["label"], "select" if q["kind"] == "choice" else "text",

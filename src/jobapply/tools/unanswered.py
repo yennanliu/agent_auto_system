@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from src.jobapply.tools.ats_common import parse_extra_answers
+from src.jobapply.tools.ats_common import asked_text, parse_extra_answers, saved_answer
 
 # A saved answer applies to every question CONTAINING its keyword, so a short
 # label ("Address?", "Degree") would also answer "Email address?" or "first-degree
@@ -30,7 +30,7 @@ def keyword_for(question: str) -> str:
     """The part of a question to save as its ``keyword: answer`` keyword — no
     colon or line break, which that format can't hold — or "" when too short to
     mean only this question."""
-    best = max(re.split(r"[:\n\r]", question or ""), key=len).strip().lstrip("#").strip()
+    best = max(re.split(r"[:\n\r]", asked_text(question)), key=len).strip().lstrip("#").strip()
     return best if len(_key(best).split()) >= MIN_KEYWORD_WORDS else ""
 
 
@@ -61,13 +61,13 @@ def rank(results: Iterable[dict], saved: Iterable[tuple[str, str]] = ()) -> list
 
     for result in results:
         visit(result)
-    keywords = [kw.lower() for kw, _ in saved]
+    saved = list(saved)
     out: dict[str, dict] = {}
     for key, (company, questions) in latest.items():
         if key in done:
             continue
         missing = {_key(q): q for q in questions
-                   if _key(q) and not any(kw in q.lower() for kw in keywords)}
+                   if _key(q) and saved_answer(q, saved) is None}
         for k, q in missing.items():
             row = out.setdefault(k, {"question": " ".join(q.split()), "keyword": keyword_for(q),
                                      "jobs": 0, "unlocks": 0, "companies": []})

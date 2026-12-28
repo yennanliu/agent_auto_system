@@ -39,7 +39,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from src.automation.canary import TRANSIENT_STATUSES
+from src.http_status import TRANSIENT_STATUSES
 from src.jobapply.tools import ats_apply_tool as ats
 
 DEFAULT_BOARDS = ("greenhouse:figma", "lever:palantir", "ashby:openai", "workable:huggingface")

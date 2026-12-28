@@ -10,6 +10,7 @@
     the resume input is ``input[type=file][data-ui=resume]``. The page sits
     behind a Cloudflare check and shows a cookie banner, declined first.
 """
+from src.jobapply.core.board import board_response
 from src.jobapply.tools.ats_apply_tool import (
     Adapter,
     entry_for,
@@ -58,9 +59,7 @@ class WorkableAdapter(Adapter):
         body: dict = {}
         for _ in range(20):  # 20 pages is far beyond any real board
             resp = client.post(f"{_BASE}/api/v3/accounts/{ref.company}/jobs", json=body)
-            if resp.status_code == 404:
-                raise RuntimeError("no such Workable account")
-            resp.raise_for_status()
+            board_response(resp, "Workable account")
             data = resp.json()
             for j in data.get("results") or []:
                 code = str(j.get("shortcode") or "")

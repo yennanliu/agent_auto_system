@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from src.jobapply.core.asked import asked_text, saved_answer
 from src.jobapply.core.browser import off_loop
 from src.jobapply.core.geo import countries_in
 from src.jobapply.core.options import (
@@ -129,17 +130,6 @@ class Question:
     options: list[str] = field(default_factory=list)
 
 
-def _from_extra_answers(label: str, profile: dict, ans) -> bool:
-    """Did ``ans`` come from the user's Extra Answers (not a rule)? The same
-    keyword match ``rule_answer`` uses first: the first Extra Answer whose
-    keyword is in the label, and its value is ``ans``."""
-    lbl = label.lower()
-    for kw, value in profile.get("extra_answers") or []:
-        if kw.lower() in lbl:
-            return value == ans
-    return False
-
-
 _LOCATED_OR_RELOCATE_Q = re.compile(
     r"\b(located|based|living|live|reside|residing) in,? (and/)?or (be )?(willing|open|able) to relocate")
 
@@ -163,7 +153,7 @@ def _located_or_relocate_option(label: str, profile: dict, options: list[str]) -
     """The option for "located in or willing to relocate to <country>?": live
     there → the "yes, I live there" one; else the "willing / not willing to
     relocate" one, by the profile's own relocation answer. None if unsure."""
-    named, here = countries_in(label.lower()), _home_countries(profile)
+    named, here = countries_in(asked_text(label).lower()), _home_countries(profile)
     if not named or not here:
         return None
     if named <= here:
@@ -195,11 +185,12 @@ def answer_question(q: Question, profile: dict,
     an unknown country), or that asks the candidate to self-identify
     (``DEMOGRAPHIC_RE``), is never sent to ``answer_fn``."""
     label, kind, options, required = q.label, q.kind, q.options, q.required
+    asked = asked_text(label).lower()
 
     def ans_dict(value) -> dict:
         return {"field": q.key, "kind": kind, "value": value, "label": label}
 
-    if kind == "select" and _LOCATED_OR_RELOCATE_Q.search(label.lower()):
+    if kind == "select" and _LOCATED_OR_RELOCATE_Q.search(asked):
         # "Are you located in or willing to relocate to the United States?"
         # with "Yes, I live in the US." / "No, but I am willing to relocate."
         # options: a plain "Yes" (from "relocate: Yes") picked the first — a
@@ -210,14 +201,13 @@ def answer_question(q: Question, profile: dict,
             # applying"), so the rule can't tell. A saved answer that IS one of
             # the options, word for word, is the candidate's own pick — unlike
             # a plain "Yes", it can't land on the wrong statement.
-            saved = next((v for kw, v in profile.get("extra_answers") or []
-                          if kw.lower() in label.lower()), None)
+            saved = saved_answer(label, profile.get("extra_answers"))
             pick = saved if saved in options else None
         return ans_dict(pick) if pick else None
     ans = rule_answer(label, profile)
     if ans == "__skip__":
         return None  # must not be guessed — neither by rules nor the LLM
-    if kind == "select" and ans in ("Yes", "No") and _AUTH_BASIS_Q.search(label.lower()) \
+    if kind == "select" and ans in ("Yes", "No") and _AUTH_BASIS_Q.search(asked) \
             and not any(_PLAIN_YES_NO.match(o) for o in options):
         # "Please confirm the basis of your right to work" with statements for
         # options: "No" fuzzy-matched "…work permit NOT requiring sponsorship"
@@ -276,7 +266,7 @@ def answer_question(q: Question, profile: dict,
         elif ans == "__agree__":
             ans = None
         elif ans in ("Yes", "No") and not _YES_NO_Q.match(label) \
-                and not _from_extra_answers(label, profile, ans):
+                and saved_answer(label, profile.get("extra_answers")) != ans:
             # An INFERRED Yes/No only answers a yes/no question: "If you
             # selected a valid work permit, please specify which type" is not
             # one. The user's own Extra Answers are always kept (PR review).

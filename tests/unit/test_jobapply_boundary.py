@@ -19,6 +19,7 @@ ALLOWED_OUTBOUND = {
     "src.automation.flows.utils",       # LLM-output parsing helpers
     "src.automation.browser_session",   # storage-state / profile paths
     "src.automation.harness.provider",  # LLM resolution
+    "src.http_status",                  # statuses that mean "refused for now"
     "src.settings_store",               # encrypted Workday password
     # tracker.py — the applications read model
     "src.models",

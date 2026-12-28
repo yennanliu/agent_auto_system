@@ -42,6 +42,8 @@ from pathlib import Path
 
 import httpx
 
+from src.http_status import TRANSIENT_STATUSES
+from src.jobapply.core.board import BoardMissing
 from src.jobapply.tools.ats_apply_tool import _adapters, discover_with_hint
 from src.jobapply.tools.ats_router import BoardRef, detect_ats
 from src.jobapply.tools.ats_workday import split_token
@@ -165,15 +167,15 @@ def check_board(client, platform: str, token: str, gate: Gate, tries: int = 6):
             jobs = discover_with_hint(ADAPTERS[platform], client, BoardRef(platform, token), search)
             return "live", [{"title": j["title"], "location": j["location"], "url": j["url"]}
                             for j in jobs]
-        except RuntimeError as exc:
-            if str(exc).startswith("no such"):        # the adapters' 404 → not on this ATS
-                return "dead", None
+        except BoardMissing:                           # not on this ATS
+            return "dead", None
+        except RuntimeError:
             time.sleep(2)                              # malformed answer: retry
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
             if code == 404:
                 return "dead", None
-            if code in (403, 429) or code >= 500:
+            if code in TRANSIENT_STATUSES or code >= 500:
                 gate.block(f"{platform} HTTP {code}")
             else:
                 time.sleep(2)

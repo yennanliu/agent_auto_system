@@ -7,6 +7,7 @@ both, so switching between the two job types never re-applies.
 """
 import os
 
+from src.jobapply.core.board import board_response
 from src.jobapply.tools import greenhouse_apply_tool as gh
 from src.jobapply.tools.ats_apply_tool import Adapter
 from src.jobapply.tools.ats_common import ledger_entry_blocks, load_ledger
@@ -21,9 +22,7 @@ class GreenhouseAdapter(Adapter):
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{_API}/{ref.company}/jobs")
-        if resp.status_code == 404:
-            raise RuntimeError("no such Greenhouse board")
-        resp.raise_for_status()
+        board_response(resp, "Greenhouse board")
         out = []
         for j in resp.json().get("jobs") or []:
             jid = str(j.get("id") or "")
