@@ -6,6 +6,7 @@ to test_spec_registry.py. The rest pin the machinery so a broken gate can't
 pass silently. See doc/evals.md.
 """
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -251,6 +252,50 @@ def test_run_case_runs_the_real_flow_on_fixture_tools(mocker, stub_llm):
     # The judge is asked about the run's own provider/model so it can stay independent of it.
     assert judge.call_args.args[0] == "hacker_news_digest"
     assert judge.call_args.args[2:] == ("openai", "gpt-4o-mini")
+
+
+def _judge_prompt(mocker, case, output) -> str:
+    """Run ``case`` with ``output`` as the automation's answer; return the real judge prompt."""
+    judge = mocker.Mock()
+    judge.call.return_value = '{"score": 90, "confidence": 0.9, "notes": "ok"}'
+    mocker.patch("src.automation.harness.provider.has_api_key", return_value=True)
+    mocker.patch("src.automation.harness.provider.resolve", return_value=(judge, "openai", "gpt-4o"))
+    adapter = replace(evalset._adapter(case.job_type), run=lambda *_: output)
+    mocker.patch.object(evalset, "_adapter", return_value=adapter)
+    evalset.run_case(case, "openai", "gpt-4o-mini", {"scores": {}})
+    return judge.call.call_args.args[0]
+
+
+def test_judge_can_check_the_digest_against_its_source_stories(mocker):
+    """It scored a faithful digest 20-60 because it "lacks verification of real HN stories"."""
+    case = next(c for c in CASES if c.key == "hacker_news_digest/top5-ai-tooling")
+    output = json.loads(json.dumps(case.reference_output))
+    output["stories"][1].update(title="An invented story", url="https://example.com/invented")
+    prompt = _judge_prompt(mocker, case, output)
+    assert prompt.count("<source_material>\n") == 1
+    source = prompt.split("<source_material>\n")[1].split("\n</source_material>")[0]
+    assert json.loads(source) == case.fixtures["tools"]["hn_top_stories"]
+    assert "invented" not in source and "An invented story" in prompt
+    assert "is invented or wrong: score the result low for it" in prompt
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.key)
+def test_only_tool_replay_cases_give_the_judge_a_source(mocker, case):
+    prompt = _judge_prompt(mocker, case, case.reference_output)
+    replays_a_tool = case.job_type in {"hacker_news_digest", "web_scraper", "google_sheet_reader"}
+    assert ("source_material" in prompt) == replays_a_tool
+    assert "cut the source for length" not in prompt  # every fixture fits in full
+
+
+def test_baseline_from_another_judge_prompt_is_not_compared():
+    r = _result(40.0)
+    old = {**_baseline(95.0), "version": 1}
+    evalset.compare_to_baseline(r, old, "openai/gpt-4o-mini", 10)
+    assert r.status == "pass" and r.comparison.startswith("skipped: baseline version 1")
+    report = {"generated_at": "now", "run_model": "openai/gpt-4o-mini", "results": []}
+    assert evalset.baseline_from(report, old)["scores"] == {}
+    current = evalset.baseline_from(report, {**old, "version": evalset.BASELINE_VERSION})
+    assert set(current["scores"]) == {"jt/c"}
 
 
 def test_run_case_fails_below_min_judge_score(mocker, stub_llm):
