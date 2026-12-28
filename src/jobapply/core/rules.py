@@ -3,6 +3,7 @@ authorization vs sponsorship, residence, languages, years, prior employment, sou
 """
 import re
 
+from src.jobapply.core.asked import asked_text, saved_answer
 from src.jobapply.core.geo import _CITIES, _US_STATE, countries_in
 from src.jobapply.core.matching import split_list
 from src.jobapply.core.options import _SOURCE_PREFS, yes_no
@@ -391,29 +392,27 @@ _LOCATED_IN_JOB_Q = re.compile(
     r"(job|role|position|opening)")
 
 
-_NOTE_RE = re.compile(r"\bnote\s*:|for (the )?purposes? of this question|\bplease note\b")
-
-
 def rule_answer(label: str, profile: dict):
     """Heuristic answer for a custom question label, or None when unsure. The
     caller maps the answer onto a select's options when the field is a select.
     A list means several values (spoken / programming languages)."""
+    # The rules see only what is asked, never the label's fine print.
+    return _answer_asked(asked_text(label), profile)
+
+
+def _answer_asked(label: str, profile: dict):
     lbl = label.lower()
-    # A keyword answers the question, not its fine print: "…NOTE: …permanent
-    # resident…" (Intel) or "For purposes of this question … I-140 …"
-    # (Broadcom) once caught keys written for other questions.
-    asked = _NOTE_RE.split(lbl, maxsplit=1)[0]
     # "Have you applied … with Micron before?" — asked of the hiring company,
     # the ledger knows the answer; it overrides a saved "No" written before
     # the first application there (Micron, live 2026-11-24).
-    if re.search(r"\bapplied\b.*\b(previous|before|in the past|prior)\b|previously applied", asked):
+    if re.search(r"\bapplied\b.*\b(previous|before|in the past|prior)\b|previously applied", lbl):
         mine = {_norm(c) for c in profile.get("applied_companies") or ()}
         if mine and any(_norm(n) in mine for n in company_names(profile)):
             return "Yes"
     # "Are you located in and willing to work in the location where the job is
     # posted?" is a fact about where you live: no keyword answer ("willing to
     # work: Yes") may override it (CircleCI, live 2026-12-22 answered "Yes").
-    if _LOCATED_IN_JOB_Q.search(asked):
+    if _LOCATED_IN_JOB_Q.search(lbl):
         jc = profile.get("job_countries")
         here = _home_countries(profile)
         if jc is None or not here:
@@ -421,9 +420,9 @@ def rule_answer(label: str, profile: dict):
         if "*" in jc:
             return "Yes"
         return yes_no(bool(jc) and here <= jc) if jc else "__skip__"
-    for kw, ans in profile.get("extra_answers") or []:
-        if kw.lower() in asked:
-            return ans
+    own = saved_answer(label, profile.get("extra_answers"))
+    if own is not None:
+        return own
     prof = _profile_answer(label, profile)
     if prof:
         return prof

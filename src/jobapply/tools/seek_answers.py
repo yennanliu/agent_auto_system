@@ -10,10 +10,12 @@ from collections.abc import Callable
 from src.jobapply.tools.ats_common import (
     Question,
     answer_question,
+    asked_text,
     countries_in,
     match_option,
     parse_amount,
     rule_answer,
+    saved_answer,
 )
 from src.jobapply.tools.ats_router import detect_ats
 from src.jobapply.tools.ats_sources import _APPLY_SIGNAL, _links
@@ -88,12 +90,6 @@ _SALARY_Q = re.compile(r"salary|remuneration|compensation|pay expectation|expect
 _YES_NO = {"yes", "no"}
 
 
-def _extra_answer(label: str, profile: dict) -> str | None:
-    """The user's own "keyword: answer" line for this label, if any."""
-    lbl = label.lower()
-    return next((v for kw, v in profile.get("extra_answers") or [] if kw.lower() in lbl), None)
-
-
 def _authorized_country(label: str, profile: dict, site_country: str) -> bool | None:
     """Is the candidate authorized to work in the country the question (or the
     market) is about? None when no authorized_countries list was given."""
@@ -130,7 +126,8 @@ def seek_rule(q: Question, profile: dict, site_country: str):
     """Seek-specific rules, consulted BEFORE the shared planner. Returns an
     answer value, ``"__skip__"`` (leave unanswered — the job is skipped if the
     question is required) or None (no Seek rule: use the shared planner)."""
-    label, options = q.label, q.options
+    label, options = asked_text(q.label), q.options
+    own = saved_answer(label, profile.get("extra_answers"))
     statements = q.kind in ("select", "multiselect") and options \
         and not {o.strip().lower() for o in options} <= _YES_NO
     if _RIGHT_TO_WORK.search(label) and statements:
@@ -139,20 +136,19 @@ def seek_rule(q: Question, profile: dict, site_country: str):
         # planner would read an inferred "No" into "…visa with NO restrictions",
         # so this question is ONLY answered from the user's own extra answer
         # or, when they are not authorized there, the sponsorship statement.
-        own = _extra_answer(label, profile)
         if own:
             return match_option(options, own) or "__skip__"
         if _authorized_country(label, profile, site_country) is False:
             return next((o for o in options if _SPONSOR_OPT.search(o)), None) or "__skip__"
         return "__skip__"  # citizen vs PR vs which visa: not ours to guess
-    if _NOTICE_Q.search(label) and profile.get("notice_period") and not _extra_answer(label, profile):
+    if _NOTICE_Q.search(label) and profile.get("notice_period") and not own:
         if q.kind == "text":
             return profile["notice_period"]
         hit = match_option(options, profile["notice_period"])
         if hit:
             return hit
     if _SALARY_Q.search(label) and q.kind in ("select", "multiselect") and profile.get("salary") \
-            and not _extra_answer(label, profile):
+            and not own:
         hit = salary_option(options, profile["salary"])
         if hit:
             return hit

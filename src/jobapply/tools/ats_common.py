@@ -19,10 +19,11 @@ parsing and the stealth browser helpers.
 
 The answer-planning half is pure (no I/O) and unit-tested.
 
-The code lives in ``src/jobapply/core/`` (``matching``, ``options``, ``geo``, ``rules``,
+The code lives in ``src/jobapply/core/`` (``asked``, ``matching``, ``options``, ``geo``, ``rules``,
 ``planning``, ``profile``, ``ledger``, ``browser``); this module re-exports all of it so
 existing imports keep working. New code should import from ``core`` directly.
 """
+from src.jobapply.core.asked import asked_text, saved_answer, saved_answers  # noqa: F401
 from src.jobapply.core.browser import (  # noqa: F401
     STEALTH_ARGS,
     STEALTH_IGNORE,
@@ -117,7 +118,6 @@ from src.jobapply.core.planning import (  # noqa: F401
     DEMOGRAPHIC_RE,
     Question,
     QuestionKind,
-    _from_extra_answers,
     _located_or_relocate_option,
     answer_question,
     call_answer_fn,
@@ -150,7 +150,6 @@ from src.jobapply.core.rules import (  # noqa: F401
     _LEGAL_SUFFIX,
     _LEVEL_RE,
     _LOCATED_IN_JOB_Q,
-    _NOTE_RE,
     _NUM_WORDS,
     _OR_ENGAGED,
     _PRIOR_AT,
