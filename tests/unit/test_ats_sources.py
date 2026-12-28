@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from src.jobapply.core.board import BoardMissing
 from src.jobapply.tools import ats_apply_tool as ats
 from src.jobapply.tools import ats_sources as src
 from src.jobapply.tools.ats_router import BoardRef
@@ -519,7 +520,7 @@ def test_case_sensitive_board_tokens_are_listed_separately(run, mocker):
     def discover(client, ref):
         calls.append(ref.company)
         if ref.company == "beta":
-            raise RuntimeError("no such board")
+            raise BoardMissing("no such board")
         return [{"platform": "ashby", "token": ref.company, "job_id": "a", "title": "Backend Engineer",
                  "company": ref.company, "location": "Remote", "url": "u", "apply_url": "a"}]
     mocker.patch.object(run.adapters["ashby"], "discover", side_effect=discover)

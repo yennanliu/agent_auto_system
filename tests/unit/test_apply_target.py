@@ -1,6 +1,7 @@
 """LinkedIn external jobs → where they are really applied to. No network."""
 import pytest
 
+from src.jobapply.core.board import BoardMissing
 from src.jobapply.tools import apply_target as at
 from src.jobapply.tools import ats_resolver as res
 from src.jobapply.tools.ats_paste import page_job
@@ -81,7 +82,7 @@ def lookups(monkeypatch, tmp_path):
         boards = {("ashby", "beta"): [_job(UUID, "AI Engineer", "Taipei")],
                   ("lever", "gamma"): [_job(UUID, "AI Engineer", "Taiwan")]}
         if (ref.platform, ref.company) not in boards:
-            raise RuntimeError("no such board")
+            raise BoardMissing("no such board")
         return boards[(ref.platform, ref.company)]
 
     monkeypatch.setattr(at, "resolve_pasted_link", resolve)

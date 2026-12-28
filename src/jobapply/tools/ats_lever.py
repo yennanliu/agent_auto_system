@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
+from src.jobapply.core.board import board_response
 from src.jobapply.tools.ats_apply_tool import (
     Adapter,
     entry_for,
@@ -119,9 +120,7 @@ class LeverAdapter(Adapter):
         if resp.status_code == 404 and ref.site and ref.site != ref.company:
             # Site names are case-sensitive ("Gogolook"); the ref is lower-cased.
             resp = client.get(f"{_API[ref.region]}/{ref.site}", params={"mode": "json"})
-        if resp.status_code == 404:
-            raise RuntimeError("no such Lever site")
-        resp.raise_for_status()
+        board_response(resp, "Lever site")
         data = resp.json()
         if not isinstance(data, list):
             raise RuntimeError(f"unexpected Postings API response ({str(data)[:80]})")

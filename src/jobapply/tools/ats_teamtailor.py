@@ -31,6 +31,7 @@ live; its markers are below.
 import json
 import re
 
+from src.jobapply.core.board import board_response
 from src.jobapply.tools.ats_apply_tool import (
     Adapter,
     entry_for,
@@ -80,9 +81,7 @@ class TeamtailorAdapter(Adapter):
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"https://{ref.company}.teamtailor.com/jobs.json")
-        if resp.status_code == 404:
-            raise RuntimeError("no such Teamtailor company")
-        resp.raise_for_status()
+        board_response(resp, "Teamtailor company")
         data = resp.json() or {}
         jobs = []
         for it in data.get("items") or []:

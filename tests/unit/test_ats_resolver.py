@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from src.jobapply.core.board import BoardMissing
 from src.jobapply.tools import ats_apply_tool as ats
 from src.jobapply.tools import ats_resolver as res
 from src.jobapply.tools import ats_sources as src
@@ -29,7 +30,7 @@ class _Boards:
         if (ref.platform, ref.company) in self.throttle:
             raise _Throttled()
         if (ref.platform, ref.company) not in self.boards:
-            raise RuntimeError(f"no such {ref.platform} board")
+            raise BoardMissing(f"no such {ref.platform} board")
         return [{"platform": ref.platform, "token": ref.company, "job_id": f"{ref.company}-{i}",
                  "title": t, "url": f"https://{ref.platform}.example/{ref.company}/{i}",
                  **({"region": "eu"} if ref.company.endswith("-eu") else {})}
@@ -226,7 +227,7 @@ def test_a_real_http_429_counts_as_a_throttle(tmp_path):
     def boards(adapter, client, ref):
         if ref.platform == "lever":
             raise err
-        raise RuntimeError("no such board")
+        raise BoardMissing("no such board")
     out = _resolve(tmp_path, [_lead("Acme", "Engineer")], boards)
     assert out["resolved"] == [] and any("lever" in w for w in out["warnings"])
     # Not a plain miss: Lever is remembered as unasked, so a later run asks it again.
@@ -250,7 +251,7 @@ class _Adapter(ats.Adapter):
 
     def discover(self, client, ref):
         if ref.company not in self.boards:
-            raise RuntimeError("no such board")
+            raise BoardMissing("no such board")
         return [{"platform": self.platform, "token": ref.company, "job_id": f"{ref.company}-{i}", "title": t,
                  "company": ref.company, "location": self.location, "url": "u", "apply_url": "a"}
                 for i, t in enumerate(self.boards[ref.company])]

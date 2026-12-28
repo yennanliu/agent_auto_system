@@ -470,12 +470,12 @@ def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
             continue
         explicit = ref not in sourced
         picked = []
-        job_id = ref.job_id.lower()
+        job_id, lookup_error = ref.job_id.lower(), ""
         if job_id and all(j["job_id"].lower() != job_id for j in jobs):
             try:
                 listed = adapter.listed_job_id(client, ref, jobs)
-            except Exception as exc:  # noqa: BLE001 — then it is "not found" as before
-                listed = ""
+            except Exception as exc:  # noqa: BLE001 — unknown, not closed: said so below
+                listed, lookup_error = "", f"could not look the job up ({exc})"
                 log(f"⚠ {where}/{ref.job_id}: could not look the job up ({exc})")
             if listed:
                 log(f"{where}/{ref.job_id}: listed as {listed}")
@@ -506,7 +506,8 @@ def _discover(client, refs: list[BoardRef], adapters: dict, keywords: list[str],
                 j["linked_job_id"] = ref.job_id
             picked.append(j)
         if ref.job_id and explicit and not picked:
-            warnings.append(f"{where}/{ref.job_id}: job not found on the board (closed?)")
+            warnings.append(f"{where}/{ref.job_id}: "
+                            + (lookup_error or "job not found on the board (closed?)"))
         log(f"{where}{'/' + ref.job_id if ref.job_id else ''}: {len(picked)} matching of "
             f"{len(jobs)} open job(s)")
         by_board.setdefault(board_key, []).extend(picked)

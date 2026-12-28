@@ -15,6 +15,7 @@ matching jobs are listed under ``manual`` with their apply link.
 """
 import xml.etree.ElementTree as ET
 
+from src.jobapply.core.board import BoardMissing, board_response
 from src.jobapply.tools.ats_apply_tool import Adapter
 from src.jobapply.tools.ats_router import BoardRef
 
@@ -37,16 +38,15 @@ class PersonioAdapter(Adapter):
         for tld in TLDS:
             base = f"https://{ref.company}.jobs.personio.{tld}"
             try:
-                resp = client.get(f"{base}/xml")
-                if resp.status_code == 404:
-                    continue
-                resp.raise_for_status()
+                resp = board_response(client.get(f"{base}/xml"), "Personio company")
                 return parse_feed(resp.content, ref.company, base)
+            except BoardMissing:
+                continue
             except Exception as exc:  # noqa: BLE001 — try the next domain
                 errors.append(f".{tld}: {exc}")
         if errors:
             raise RuntimeError("Personio feed failed (" + "; ".join(errors) + ")")
-        raise RuntimeError("no such Personio company")
+        raise BoardMissing("no such Personio company")
 
 
 def parse_feed(xml: bytes, company: str, base: str) -> list[dict]:

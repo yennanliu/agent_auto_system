@@ -14,6 +14,7 @@
 """
 import re
 
+from src.jobapply.core.board import board_response
 from src.jobapply.tools.ats_apply_tool import (
     Adapter,
     entry_for,
@@ -63,9 +64,7 @@ class AshbyAdapter(Adapter):
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{_BOARD_API}/{ref.company}", params={"includeCompensation": "false"})
-        if resp.status_code == 404:
-            raise RuntimeError("no such Ashby job board")
-        resp.raise_for_status()
+        board_response(resp, "Ashby job board")
         jobs = []
         for j in resp.json().get("jobs") or []:
             jid = str(j.get("id") or "")

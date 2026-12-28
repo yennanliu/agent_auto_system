@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from urllib.parse import parse_qs, urlparse
 
+from src.jobapply.core.board import BoardMissing, board_response
 from src.jobapply.tools.ats_common import (
     countries_in,  # noqa: F401 — re-exported for callers / tests
     expand_keywords,  # noqa: F401 — re-exported for callers / tests
@@ -84,13 +85,12 @@ def discover_jobs(client, boards: list[str], keywords: list[str],
             continue
         token, only_id = parsed
         try:
-            resp = client.get(f"{_API}/{token}/jobs")
-            if resp.status_code == 404:
-                warnings.append(f"{token}: no such Greenhouse board")
-                log(f"⚠ {token}: no such Greenhouse board")
-                continue
-            resp.raise_for_status()
+            resp = board_response(client.get(f"{_API}/{token}/jobs"), "Greenhouse board")
             jobs = resp.json().get("jobs") or []
+        except BoardMissing as exc:
+            warnings.append(f"{token}: {exc}")
+            log(f"⚠ {token}: {exc}")
+            continue
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"{token}: could not list jobs ({exc})")
             log(f"⚠ {token}: could not list jobs ({exc})")

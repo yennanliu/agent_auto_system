@@ -11,6 +11,7 @@ Applying is NOT automated: the form at ``/careers/<id>`` is described by
 2026-11-21), and a CAPTCHA is never solved or bypassed. Matching jobs are
 listed under ``manual`` with their link.
 """
+from src.jobapply.core.board import BoardMissing, board_response
 from src.jobapply.tools.ats_apply_tool import Adapter
 from src.jobapply.tools.ats_router import BoardRef
 
@@ -29,12 +30,10 @@ class BambooHRAdapter(Adapter):
         # that page as HTML). Any OTHER failure (5xx, throttling, a Cloudflare
         # error page) is raised as itself: an existing board must never be
         # reported missing because of a transient error (PR #123 review).
-        if resp.status_code in (301, 302, 404):
-            raise RuntimeError("no such BambooHR company")
-        resp.raise_for_status()
+        board_response(resp, "BambooHR company", missing=(301, 302, 404))
         ctype = (resp.headers.get("content-type") or "") if hasattr(resp, "headers") else "application/json"
         if "json" not in ctype:
-            raise RuntimeError("no such BambooHR company")
+            raise BoardMissing("no such BambooHR company")
         jobs = []
         for j in (resp.json() or {}).get("result") or []:
             jid = str(j.get("id") or "")
