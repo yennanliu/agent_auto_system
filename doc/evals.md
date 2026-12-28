@@ -54,7 +54,7 @@ Fixtures per covered automation (the *adapter* in `evalset._ADAPTERS` defines th
 | Job type | Fixture | What runs for real |
 |---|---|---|
 | `hacker_news_digest`, `web_scraper`, `google_sheet_reader` | `tools.<tool_name>` — the tool's return value | the flow + crew; the tool's `_run` is stubbed |
-| `profit_health_check` | `upload` — `sales.csv`/`cost.csv`(/`ads.csv`/`returns.csv`) as text | the flow, the 4-agent crew and the real `profit_calc` (PDF render stubbed). The report's numbers and flags must equal `profit_calc`'s for the fixture, offline and live |
+| `profit_health_check` | `upload` — `sales.csv`/`cost.csv`(/`ads.csv`/`returns.csv`) as text | the flow, the 4-agent crew and the real `profit_calc` (PDF render stubbed). The report's numbers and flags must equal `profit_calc`'s, and its `validation` must equal `validate_upload`'s, for the fixture, offline and live |
 | `email_collect` | `businesses` — discovered rows, each with its `emails` | the funnel and the qualify crew; discovery, site extraction and email verification are stubbed |
 | `custom:<slug>` | `custom` — `{name, instructions, output_hint, temperature}` | the same no-tools `DynamicCrew` the executor uses (the definition comes from the case, not the DB) |
 

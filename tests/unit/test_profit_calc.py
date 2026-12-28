@@ -13,7 +13,7 @@ from src.automation.profit_health_schema import (
     FLAG_HIGH_RETURN,
     FLAG_MOST_PROFITABLE,
 )
-from src.automation.tools.profit_calc_tool import ProfitCalcTool, compute_profit
+from src.automation.tools.profit_calc_tool import ProfitCalcTool, compute_profit, validate_upload
 
 _SD = Path(__file__).resolve().parents[2] / "shopee" / "sample_data"
 
@@ -177,3 +177,47 @@ def test_tool_run_reads_upload(tmp_path, monkeypatch):
     assert isinstance(out, dict)
     assert "skus" in out and "flags" in out
     assert len(out["skus"]) == 10
+
+
+# ── validate_upload ──────────────────────────────────────────────────────────
+
+_SALES = "訂單狀態,商品SKU,數量,賣家實際入帳(NTD)\n已完成,A,2,100\n"
+_COST = "商品SKU,單位總成本(NTD)\nA,30\n"
+_ADS = "## 廣告資料\n區塊,商品SKU,廣告花費(NTD),ROAS\n廣告,A,50,2\n"
+_RETURNS = "商品SKU,退款金額(NTD),退貨/退款狀態\nA,50,已退款\n"
+
+
+def _sample(folder: Path, *names: str) -> str:
+    path = next((folder / n for n in names if (folder / n).is_file()), None)
+    return path.read_text(encoding="utf-8-sig") if path else ""
+
+
+@pytest.mark.parametrize("folder", [_SD, *sorted(_SD.glob("scenario_*"))], ids=lambda p: p.name)
+def test_validate_upload_accepts_every_sample_data_set(folder):
+    v = validate_upload(
+        _sample(folder, "shopee_sales_report.csv", "sales_report.csv"),
+        _sample(folder, "product_cost.csv"),
+        _sample(folder, "ads_discount.csv"),
+        _sample(folder, "order_return_refund.csv"),
+    )
+    assert v.ok and v.issues == []
+
+
+@pytest.mark.parametrize("files, expected", [
+    ((_SALES, _COST, _ADS, _RETURNS), None),
+    # A cancelled order never reaches the numbers, so its cells are not checked.
+    ((_SALES + "不成立,B,,\n", _COST), None),
+    ((_SALES + "已完成,B,1,50\n", _COST), "銷售報表有 1 個 SKU 在商品成本表中找不到：B"),
+    ((_SALES + "已完成,A,1,abc\n", _COST), "銷售報表的「賣家實際入帳(NTD)」有 1 筆"),
+    ((_SALES, "商品SKU,單位總成本(NTD)\nA,\n"), "商品成本表的「單位總成本(NTD)」有 1 筆"),
+    ((_SALES, "商品SKU,成本\nA,30\n"), "商品成本表缺少必要欄位：單位總成本(NTD)"),
+    (("訂單狀態,商品SKU,數量,賣家實際入帳(NTD)\n不成立,A,1,0\n", _COST), "沒有任何已完成訂單"),
+    ((_SALES, _COST, _ADS.replace("廣告花費(NTD)", "花費")), "廣告資料缺少必要欄位：廣告花費(NTD)"),
+    ((_SALES, _COST, "", _RETURNS.replace("\nA,", "\nZ,")), "退貨資料有 1 個 SKU 在商品成本表中找不到：Z"),
+])
+def test_validate_upload_reports_what_would_skew_the_numbers(files, expected):
+    v = validate_upload(*files)
+    if expected is None:
+        assert v.ok and v.issues == []
+    else:
+        assert not v.ok and len(v.issues) == 1 and expected in v.issues[0]

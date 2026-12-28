@@ -402,11 +402,11 @@ def _profit_run(case: Case, provider: str, model: str) -> object:
 def _profit_consistency(case: Case, output: dict) -> list[str]:
     """The report's numbers must be profit_calc's numbers for the fixture CSVs —
     the automation's core contract ("all arithmetic is deterministic")."""
-    from src.automation.tools.profit_calc_tool import compute_profit
+    from src.automation.tools.profit_calc_tool import compute_profit, validate_upload
 
     upload = case.fixtures.get("upload") or {}
-    truth = compute_profit(upload.get("sales.csv", ""), upload.get("cost.csv", ""),
-                           upload.get("ads.csv", ""), upload.get("returns.csv", ""))
+    csvs = [upload.get(n, "") for n in ("sales.csv", "cost.csv", "ads.csv", "returns.csv")]
+    truth = compute_profit(*csvs)
     rows = output.get("skus")
     by_sku = {r.get("sku"): r for r in rows if isinstance(r, dict)} if isinstance(rows, list) else {}
     out: list[str] = []
@@ -425,6 +425,9 @@ def _profit_consistency(case: Case, output: dict) -> list[str]:
         got_list = flags.get(group)
         if not isinstance(got_list, list) or set(got_list) != want_set:
             out.append(f"profit_calc: flags.{group} is {got_list!r}, tool computed {sorted(want_set)}")
+    checked = validate_upload(*csvs).model_dump()
+    if output.get("validation") != checked:
+        out.append(f"validate_upload: validation is {output.get('validation')!r}, computed {checked}")
     return out
 
 

@@ -579,7 +579,7 @@ _CATALOG: dict = {
             "tasks": [
                 {
                     "name": "validate_task",
-                    "description": "驗證四份 CSV 的欄位與內容，列出資料問題。",
+                    "description": "回報程式對 CSV 欄位、數字與 SKU 對應的檢查結果。",
                     "expected_output": '{"ok": bool, "issues": [...]}',
                     "config_file": "src/automation/crews/profit_health_crew/config/tasks.yaml",
                 },
@@ -833,10 +833,7 @@ _CATALOG: dict = {
             "crew": "ProfitHealthCrew",
             "state_fields": [
                 {"name": "upload_id", "type": "str", "default": ""},
-                {"name": "sales_csv", "type": "str", "default": ""},
-                {"name": "cost_csv", "type": "str", "default": ""},
-                {"name": "ads_csv", "type": "str", "default": ""},
-                {"name": "returns_csv", "type": "str", "default": ""},
+                {"name": "validation", "type": "str", "default": ""},
                 {"name": "run_id", "type": "int", "default": 0},
             ],
             "steps": [
