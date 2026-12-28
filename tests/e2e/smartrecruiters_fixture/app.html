@@ -61,9 +61,12 @@ spl-radio, spl-checkbox, spl-select-option { display: block; cursor: pointer; }<
     connectedCallback() {
       if (this.shadowRoot) return;
       this.attachShadow({ mode: 'open' }).innerHTML =
-        '<slot></slot><spl-input type="number" id="' + this.id + '" required></spl-input><p>' + this.getAttribute('units') + '</p>';
+        '<slot></slot><spl-input type="number" id="' + this.id + '"></spl-input><p>' + this.getAttribute('units') + '</p>';
       this.box = this.shadowRoot.querySelector('spl-input');
       this.box.value = '0';
+      // ?currency=capped: a box that changes what was typed.
+      const max = this.getAttribute('max'), input = this.box.input;
+      if (max) input.addEventListener('change', () => { if (Number(input.value) > Number(max)) input.value = max; });
     }
     get value() { return this.box ? this.box.value : ''; }
   }
@@ -214,7 +217,8 @@ spl-radio, spl-checkbox, spl-select-option { display: block; cursor: pointer; }<
       '<sr-question-field-text>If you have chosen to self describe, please specify below<spl-input id="question_selfdesc"></spl-input></sr-question-field-text>' +
       '<sr-question-field-select>What race/ethnicity do you most closely identify with (mark all that apply): *<spl-multiselect-autocomplete id="question_race" required></spl-multiselect-autocomplete></sr-question-field-select>' +
       '<sr-question-field-radio>Does the advertised salary band meet your expectations?<spl-radio-group><spl-radio></spl-radio><spl-radio></spl-radio></spl-radio-group></sr-question-field-radio>' +
-      (qs.get('currency') ? '<sr-question-field-currency><spl-number-field id="question_pay" units="GBP" required>' +
+      (qs.get('currency') ? '<sr-question-field-currency><spl-number-field id="question_pay" units="GBP" ' +
+        (qs.get('currency') === 'capped' ? 'max="1000"' : 'required') + '>' +
         '<span>What is your current annual salary?</span></spl-number-field></sr-question-field-currency>' : '') +
       '<spl-checkbox required>You declare that you have read and agree to the privacy notice of Acme.</spl-checkbox>' +
       '<spl-checkbox>Send me job alerts</spl-checkbox>' +

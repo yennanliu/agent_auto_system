@@ -38,6 +38,7 @@ from src.jobapply.tools.ats_common import (
     DEMOGRAPHIC_RE,
     Question,
     answer_question,
+    asked_text,
     decline_option,
     location_parts,
     noop,
@@ -201,7 +202,7 @@ def currency_amount(answer: str, units: str, label: str) -> str | None:
     would be a false statement."""
     text = answer or ""
     stated = set(re.findall(r"\b[A-Z]{3}\b", text)) | {c for s, c in _CURRENCY_SIGNS.items() if s in text}
-    if not units or stated != {units.upper()} or _periods(text) != _periods(label):
+    if not units or stated != {units.upper()} or _periods(text) != _periods(asked_text(label)):
         return None
     if len(re.findall(r"\d(?:[\d.,\u00a0 ]*\d)?", text)) != 1 or re.search(r"\d\s*[km]\b", text, re.I):
         return None
@@ -459,7 +460,11 @@ class OneClick:
                     box.fill(plan["value"])
                     box.press("Tab")
                     if box.input_value() != plan["value"]:
-                        plan = None  # the box changed the figure: don't send it
+                        # The box changed the figure: don't send it, not even
+                        # from an optional question, which doesn't skip the job.
+                        box.fill("")
+                        box.press("Tab")
+                        plan = None
             if plan:
                 value = plan["value"]
                 answers.append({"label": q["label"][:80],

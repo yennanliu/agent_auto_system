@@ -184,7 +184,17 @@ def test_currency_box_takes_only_a_saved_amount_in_its_currency_and_period(saved
 
 def test_currency_box_is_never_put_to_the_llm():
     q = {**_q("What is your current annual salary?", "CURRENCY"), "units": "GBP"}
+    asked = []  # recorded, not raised: call_answer_fn swallows exceptions
 
-    def llm(*_a):
-        raise AssertionError("asked the LLM for a pay figure")
+    def llm(*a):
+        asked.append(a)
+        return "9,393 GBP per year"
     assert sr.plan_question(q, PROFILE, llm) is None
+    assert asked == []
+
+
+def test_currency_box_period_ignores_the_employers_note():
+    label = "What is your current annual salary? Note: we pay salaries every month"
+    q = {**_q(label, "CURRENCY"), "units": "GBP"}
+    plan = sr.plan_question(q, {"extra_answers": [("current annual salary", "9,393 GBP per year")]})
+    assert plan == {"value": "9393"}

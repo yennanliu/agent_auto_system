@@ -153,6 +153,16 @@ def test_a_money_box_takes_a_saved_amount_in_its_own_currency(site, page, resume
     assert submissions[-1]["answers"]["pay"] == "9393"
 
 
+def test_a_figure_the_money_box_changed_is_cleared_not_sent(site, page, resume):
+    # Optional question, so the job still goes out: without the changed figure.
+    base, submissions = site
+    pay = "\ncurrent annual salary: 9,393 GBP per year"
+    entry = _apply(page, f"{base}/Acme/1?oga=true&currency=capped", _profile(resume, FACTS + pay), dry_run=False)
+    assert entry["status"] == "submitted", entry
+    assert submissions[-1]["answers"]["pay"] == ""
+    assert "What is your current annual salary?" not in {a["label"] for a in entry["answers"]}
+
+
 def test_a_money_box_in_another_currency_skips_the_job(site, page, resume):
     # Untouched, the box reads "0": that must count as unanswered, not as a value.
     base, submissions = site
