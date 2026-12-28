@@ -21,23 +21,6 @@ def test_read_csv_missing_returns_empty(tmp_path, monkeypatch):
     assert flow._read_csv("u2", "ads.csv") == ""
 
 
-def test_truncate_csv_under_limit_unchanged():
-    content = "a,b\n1,2\n3,4\n"
-    assert flow._truncate_csv(content, max_lines=10) == content
-
-
-def test_truncate_csv_over_limit():
-    content = "\n".join(f"row{i}" for i in range(250))
-    out = flow._truncate_csv(content, max_lines=100)
-    lines = out.splitlines()
-    assert lines[:100] == [f"row{i}" for i in range(100)]
-    assert "truncated, 150 more lines" in out
-
-
-def test_truncate_empty():
-    assert flow._truncate_csv("") == ""
-
-
 def test_parse_report_handles_plain_and_fenced_json():
     assert _parse_report('{"skus": []}') == {"skus": []}
     assert _parse_report('```json\n{"a": 1}\n```') == {"a": 1}

@@ -326,6 +326,23 @@ def test_profit_fixture_upload_feeds_the_real_profit_calc():
     assert computed["flags"] == case.reference_output["flags"]
 
 
+@pytest.mark.parametrize("key", ["four-signals", "minimal-two-files"])
+def test_profit_report_validation_is_computed_not_the_llms_opinion(mocker, stub_llm, key):
+    """The nightly live tier failed on every run because the LLM called valid files broken."""
+    case = next(c for c in CASES if c.key == f"profit_health_check/{key}")
+    invented = {"ok": False, "issues": ["銷售報表中的訂單建立日期格式不正確，日期應在2023年之前。"]}
+    raw = json.dumps({**case.reference_output, "validation": invented}, ensure_ascii=False)
+    crew = mocker.patch("src.automation.flows.profit_health_flow.ProfitHealthCrew")
+    kickoff = crew.return_value.crew.return_value.kickoff
+    kickoff.return_value = SimpleNamespace(raw=raw)
+    _judge(mocker)
+    res = evalset.run_case(case, "openai", "gpt-4o-mini", {"scores": {}})
+    assert res.failures == [] and res.status == "pass"
+    assert res.output["validation"] == {"ok": True, "issues": []}
+    # The agents are told the same verdict, so the summary cannot contradict it.
+    assert json.loads(kickoff.call_args.kwargs["inputs"]["validation"]) == {"ok": True, "issues": []}
+
+
 def test_custom_case_runs_the_no_tools_dynamic_crew(mocker, stub_llm):
     case = next(c for c in CASES if c.key == "custom:review-triage/review-triage")
     built = {}
