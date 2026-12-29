@@ -124,4 +124,5 @@ country's boards from the scan cache, and applies in batches of `--batch-size`, 
 security codes in a row and stops the chain — wait a few hours, then `retry`. It talks to the
 running server (`AUTO_API_URL`, `AUTO_API_USER` / `AUTO_API_PASSWORD`) and must run from the
 checkout whose `data/` holds the ledger and cache. `release` only drops entries that are still
-`pending` and were never confirmed in any run since `--since`.
+`pending`, were never confirmed in any run since `--since`, and were not submitted again after the
+run that hit the security code (that later Submit may have reached the employer).

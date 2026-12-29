@@ -46,7 +46,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
 import greenhouse_country_boards as boards_mod  # noqa: E402
 
-from src.automation.tools.ats_common import _locked, _write_ledger, load_ledger  # noqa: E402
+from src.jobapply.tools.ats_common import _locked, _write_ledger, load_ledger  # noqa: E402
 
 JOB_TYPE = "greenhouse_apply"
 TERMINAL = {"success", "failed", "cancelled"}
@@ -93,13 +93,27 @@ def verify_streak(events: list[tuple[str, str]]) -> int:
     return n
 
 
-def releasable(ledger: dict, verified: set[str], confirmed: set[str]) -> list[str]:
+def _utc(value) -> datetime.datetime | None:
+    """An ISO time as aware UTC (the API's are naive UTC, the ledger's carry an offset)."""
+    try:
+        at = datetime.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=datetime.UTC)
+
+
+def releasable(ledger: dict, verified: dict[str, datetime.datetime], confirmed: set[str]) -> list[str]:
     """Ledger keys safe to drop: hit the security-code wall, never confirmed anywhere,
-    and still only "pending" (an "applied" entry is never touched)."""
+    and still only "pending" (an "applied" entry is never touched). ``verified`` maps a
+    key to the end of the last run that hit the wall on it: an entry written after that
+    is a later Submit the employer may have received, so it stays."""
     keep = []
-    for key in sorted(verified - confirmed):
+    for key in sorted(verified.keys() - confirmed):
         entry = ledger.get(key)
-        if isinstance(entry, dict) and entry.get("status") == "pending":
+        if not isinstance(entry, dict) or entry.get("status") != "pending":
+            continue
+        submitted_at = _utc(entry.get("applied_at"))
+        if submitted_at and submitted_at <= verified[key]:
             keep.append(key)
     return keep
 
@@ -132,11 +146,15 @@ def run_detail(c: httpx.Client, run_id: int) -> dict:
 # ── release ──────────────────────────────────────────────────────────────────
 def release(args, c: httpx.Client | None = None) -> None:
     c = c or client()
-    verified, confirmed = set(), set()
+    verified, confirmed = {}, set()
     for run in recent_runs(c, args.since):
         detail = run if "log" in run else run_detail(c, run["id"])
+        finished = _utc(detail.get("finished_at"))
         for kind, key in outcomes(log_messages(detail.get("log"))):
-            (verified if kind == "verify" else confirmed).add(key)
+            if kind == "confirmed":
+                confirmed.add(key)
+            elif finished:  # a run still going is left for the next release
+                verified[key] = max(finished, verified.get(key, finished))
     path = args.ledger
     with _locked(path):
         ledger = load_ledger(path)
