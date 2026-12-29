@@ -118,15 +118,25 @@ def headless_run() -> bool:
     return os.getenv("ATS_HEADLESS", os.getenv("GREENHOUSE_HEADLESS", "0")) == "1"
 
 
-def captcha_wait_s() -> int:
-    """Seconds to wait for a person to solve a challenge; 0 when off or headless
-    (nobody can see the window)."""
+def _human_wait_s(env: str) -> int:
+    """Seconds to wait for a person at the browser window; 0 when off or
+    headless (nobody can see it)."""
     if headless_run():
         return 0
     try:
-        return max(0, int(os.getenv("ATS_CAPTCHA_WAIT_S", "180")))
+        return max(0, int(os.getenv(env, "180")))
     except ValueError:
         return 180
+
+
+def captcha_wait_s() -> int:
+    """Seconds to wait for a person to solve a challenge."""
+    return _human_wait_s("ATS_CAPTCHA_WAIT_S")
+
+
+def code_wait_s() -> int:
+    """Seconds to wait for a person to type an e-mailed security code."""
+    return _human_wait_s("ATS_CODE_WAIT_S")
 
 
 def wait_for_human(page, done, kind: str, jid: str, log=lambda _m: None) -> bool:
@@ -153,6 +163,29 @@ def wait_for_human(page, done, kind: str, jid: str, log=lambda _m: None) -> bool
             break
     log(f"⚠ {jid}: {kind} — no confirmation after the wait")
     return bool(done())
+
+
+def wait_for_code(page, confirmed, jid: str, log=lambda _m: None) -> bool:
+    """The board e-mailed a security code after Submit: keep its page open so
+    the person at the screen can type the code there, and poll ``confirmed()``
+    until it is true or the wait runs out. The run never reads the mailbox or
+    types a code itself. Off / headless → returns False at once.
+
+    Never raises (a closed window is a "no"): Submit was already clicked, so the
+    caller must get to record the job as pending."""
+    wait = code_wait_s()
+    if not wait:
+        return False
+    log(f"⏸ {jid}: security code e-mailed — type it in the browser window and submit "
+        f"(waiting up to {wait} s)")
+    try:
+        for _ in range(wait):
+            page.wait_for_timeout(1000)
+            if confirmed():
+                return True
+    except Exception:  # noqa: BLE001 — window closed while waiting
+        pass
+    return False
 
 
 def save_evidence(page, jid: str) -> str:

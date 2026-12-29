@@ -54,6 +54,7 @@ from src.jobapply.tools.ats_common import (
     title_excluded,
     url_path_has,
     visible_text,
+    wait_for_code,
     wait_for_human,
 )
 from src.jobapply.tools.ats_paste import (
@@ -296,12 +297,13 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                     before_click()
                 again.click(timeout=8000)
                 clicks += 1
-        if confirmed():
+        code_asked = not confirmed() and asked_for_code()
+        if confirmed() or (code_asked and wait_for_code(page, confirmed, jid, log)):
             entry.update(status="submitted", submitted=True,
                          confirmation=f"{label} confirmation shown")
             log(f"✓ {jid}: submitted AND confirmed")
             return entry
-        if asked_for_code():
+        if code_asked:
             entry.update(status="needs_verification", submitted=False,
                          reason=f"{label} asked for an e-mailed code; finish this one by hand")
             log(f"⚠ {jid}: verification required — NOT counting as applied")

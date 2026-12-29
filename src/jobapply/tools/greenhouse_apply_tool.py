@@ -68,6 +68,7 @@ from src.jobapply.tools.ats_common import (
     split_list,
     url_path_has,
     visible_text,
+    wait_for_code,
     wait_for_human,
     years_option,
 )
@@ -441,12 +442,13 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
             captcha = captcha_challenge(page)
             if captcha:  # a person may solve it in the headed window
                 wait_for_human(page, lambda: confirmed() or asked_for_code(), captcha, jid, log)
-        if confirmed():
+        code_asked = not confirmed() and asked_for_code()
+        if confirmed() or (code_asked and wait_for_code(page, confirmed, jid, log)):
             entry.update(status="submitted", submitted=True,
                          confirmation="Greenhouse confirmation page shown")
             log(f"✓ {job['token']}/{job['job_id']}: submitted AND confirmed")
             return entry
-        if asked_for_code():
+        if code_asked:
             entry.update(status="needs_verification", submitted=False,
                          reason="Greenhouse e-mailed a security code; finish this one by hand")
             log(f"⚠ {job['job_id']}: e-mail security code required — NOT counting as applied")
