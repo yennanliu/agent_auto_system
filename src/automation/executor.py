@@ -20,6 +20,7 @@ from src.automation.harness.provider import normalize as normalize_llm
 from src.automation.harness.validator import validate
 from src.automation.pipeline import execute_pipeline
 from src.automation.progress import append_log
+from src.automation.redact import redact
 from src.database import get_engine
 from src.logging_setup import log_context
 from src.models import Run
@@ -242,6 +243,8 @@ async def _execute_run(run_id: int, job_type: str, payload: dict):
             else:
                 result, usage, serve = await _run_flow(run_id, job_type, current_payload, effective_provider, effective_model)
 
+            # Before anything reads it: the judge, the database, Langfuse, reflections.
+            result = redact(result)
             tokens_in  += usage.get("prompt_tokens", 0)
             tokens_out += usage.get("completion_tokens", 0)
 
@@ -282,14 +285,15 @@ async def _execute_run(run_id: int, job_type: str, payload: dict):
         except asyncio.CancelledError:
             raise  # DB status already updated by the cancel endpoint
         except Exception as exc:
+            error = redact(str(exc))
             # UnsafeToContinue: a retry clears the checkpoint and starts over,
             # which would repeat exactly the side effect it is guarding against.
             if attempt < max_retries and not isinstance(exc, checkpoint.UnsafeToContinue):
-                append_log(run_id, f"Error (will retry): {str(exc)[:200]}")
-                logger.warning("run_id=%d attempt=%d raised %s, retrying", run_id, attempt, exc)
+                append_log(run_id, f"Error (will retry): {error[:200]}")
+                logger.warning("run_id=%d attempt=%d raised %s, retrying", run_id, attempt, error)
                 continue
             cost    = estimate_cost(effective_model, tokens_in, tokens_out)
-            ev      = evaluate(job_type, {"error": str(exc)})  # heuristic; no LLM call for errors
+            ev      = evaluate(job_type, {"error": error})  # heuristic; no LLM call for errors
             metrics = dict(llm_provider=effective_provider, llm_model=effective_model,
                            tokens_in=tokens_in, tokens_out=tokens_out,
                            cost_usd=cost, retry_count=attempt,
@@ -297,11 +301,11 @@ async def _execute_run(run_id: int, job_type: str, payload: dict):
                            validation_passed=None, validation_reason=None,
                            eval_score=ev.score, eval_confidence=ev.confidence,
                            eval_notes=ev.notes, eval_method=ev.method)
-            logger.error("run_id=%d failed after %d attempt(s): %s", run_id, attempt + 1, exc)
-            append_log(run_id, f"Error: {str(exc)[:200]}")
+            logger.error("run_id=%d failed after %d attempt(s): %s", run_id, attempt + 1, error)
+            append_log(run_id, f"Error: {error[:200]}")
             _record_run(job_type=job_type, status="failed", duration_secs=time.monotonic() - _t0,
                         provider=effective_provider, tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
-            _update_run(run_id, "failed", {"error": str(exc)}, **metrics)
-            await asyncio.to_thread(reflection.record_run, run_id, job_type, "failed", {"error": str(exc)}, metrics)
-            await _trace_run("failed", {"error": str(exc)})
+            _update_run(run_id, "failed", {"error": error}, **metrics)
+            await asyncio.to_thread(reflection.record_run, run_id, job_type, "failed", {"error": error}, metrics)
+            await _trace_run("failed", {"error": error})
             return  # terminal (also for a non-retryable error before the last attempt)
