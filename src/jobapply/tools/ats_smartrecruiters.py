@@ -21,7 +21,7 @@ browser (``plans_in_browser``), as on Workday:
    the cover letter as the message to the hiring team. *Next*.
 2. **Screening questions** (``/screening``, when the job has any): every
    ``sr-question-field-<type>`` (TEXT, SELECT incl. multi-select, RADIO,
-   LANGUAGES, INFO) is read (label, required, options) and answered with the
+   CURRENCY, LANGUAGES, INFO) is read (label, required, options) and answered with the
    shared rules. A required question with no confident answer skips the job
    (``unanswered``); nothing is guessed. Diversity questions get their
    "prefer not to answer" option. The required privacy-notice box is ticked.
@@ -38,9 +38,11 @@ from src.jobapply.tools.ats_common import (
     DEMOGRAPHIC_RE,
     Question,
     answer_question,
+    asked_text,
     decline_option,
     location_parts,
     noop,
+    parse_amount,
     standard_value,
     url_path_has,
     visible_text,
@@ -179,6 +181,34 @@ class SmartRecruitersAdapter(Adapter):
 
 # ── answering one screening question (pure: unit-tested) ─────────────────────
 
+_CURRENCY_SIGNS = {"£": "GBP", "€": "EUR"}  # "$" is many currencies: not read
+_PERIODS = {
+    "year": re.compile(r"\b(year|yearly|annual|annually|annum|p\.?a|yr)\b", re.I),
+    "month": re.compile(r"\b(month|monthly|pcm)\b", re.I),
+    "day": re.compile(r"\b(day|daily)\b", re.I),
+    "hour": re.compile(r"\b(hour|hourly)\b", re.I),
+}
+
+
+def _periods(text: str) -> set[str]:
+    return {name for name, rx in _PERIODS.items() if rx.search(text)}
+
+
+def currency_amount(answer: str, units: str, label: str) -> str | None:
+    """The number to type into a money box that takes ``units`` ("GBP"), or
+    None. The box has no room for a currency or a period, so the saved answer
+    must state the same currency and the same period as the question, and hold
+    exactly one amount. Nothing is converted: "12,000 USD" typed into a GBP box
+    would be a false statement."""
+    text = answer or ""
+    stated = set(re.findall(r"\b[A-Z]{3}\b", text)) | {c for s, c in _CURRENCY_SIGNS.items() if s in text}
+    if not units or stated != {units.upper()} or _periods(text) != _periods(asked_text(label)):
+        return None
+    if len(re.findall(r"\d(?:[\d.,\u00a0 ]*\d)?", text)) != 1 or re.search(r"\d\s*[km]\b", text, re.I):
+        return None
+    return parse_amount(text)
+
+
 def plan_question(q: dict, profile: dict, answer_fn=None) -> dict | None:
     """``q`` is ``{type, label, required, options, multiple}`` as read by
     ``QUESTIONS_JS``. Returns ``{"value": str | list}`` or None (no confident
@@ -190,6 +220,11 @@ def plan_question(q: dict, profile: dict, answer_fn=None) -> dict | None:
     if kind in ("SELECT", "RADIO") and DEMOGRAPHIC_RE.search(label):
         pick = decline_option(options)
         return {"value": [pick] if q.get("multiple") else pick} if pick else None
+    if kind == "CURRENCY":
+        # A pay figure is only ever a saved one: never put to ``answer_fn``.
+        ans = answer_question(Question(label, label, "text", required, []), profile, None)
+        amount = currency_amount(str(ans["value"]), q.get("units") or "", label) if ans else None
+        return {"value": amount} if amount else None
     if kind in ("TEXT", "TEXTAREA"):
         if re.search(r"self[- ]describe", label, re.I):
             return None  # the free text behind a "self describe" choice
@@ -219,12 +254,15 @@ QUESTIONS_JS = r"""() => { const out = []; const count = {};
     const checked = Array.from(e.querySelectorAll('spl-radio')).find(r => r.hasAttribute('checked') || r.getAttribute('aria-checked') === 'true');
     let value = '';
     if (ctl && 'value' in ctl) value = ctl.value || '';
+    // CURRENCY: an untouched number field reads "0"; its currency is ``units``.
+    const units = ((e.querySelector('spl-number-field') || e).getAttribute('units') || '').trim();
+    if (type === 'CURRENCY' && Number(value) === 0) value = '';
     if (multi) value = Array.from(e.querySelectorAll('spl-tag, [data-test*=tag]')).map(t => t.innerText.trim()).join(', ');
     out.push({type: type === 'SELECT' && multi ? 'SELECT' : type, ordinal,
               label: (lines[0] || '').replace(/\s*\*\s*$/, ''),
               required: !!((ctl && ctl.hasAttribute('required')) || (group && group.hasAttribute('required')) ||
                            e.querySelector('[required]')),
-              id: ctl ? ctl.id : '', multiple: multi, options: radios, value: checked ? 'checked' : value});
+              id: ctl ? ctl.id : '', units, multiple: multi, options: radios, value: checked ? 'checked' : value});
   });
   walk(document); return out; }"""
 
@@ -417,6 +455,16 @@ class OneClick:
                     box = p.locator(f"input#{q['id']}, textarea#{q['id']}").first
                     box.fill(plan["value"])
                     box.press("Tab")
+                elif plan and q["type"] == "CURRENCY":
+                    box = p.locator(f"input#{q['id']}").first
+                    box.fill(plan["value"])
+                    box.press("Tab")
+                    if box.input_value() != plan["value"]:
+                        # The box changed the figure: don't send it, not even
+                        # from an optional question, which doesn't skip the job.
+                        box.fill("")
+                        box.press("Tab")
+                        plan = None
             if plan:
                 value = plan["value"]
                 answers.append({"label": q["label"][:80],

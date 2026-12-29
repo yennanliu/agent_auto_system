@@ -375,11 +375,14 @@ and the screening questions are rendered into the page, so the adapter plans in 
    the full international number. LinkedIn / website, and the cover letter as the message to
    the hiring team. *Next*.
 2. **Screening questions** (`/screening`, when the job has any). Each `sr-question-field-<type>`
-   (TEXT, SELECT incl. multi-select, RADIO, LANGUAGES, INFO) is read and answered with the
+   (TEXT, SELECT incl. multi-select, RADIO, CURRENCY, LANGUAGES, INFO) is read and answered with the
    shared rules. **Diversity questions** (age, gender, ethnicity, disability, first
    generation, veteran, …) only ever get the "prefer not to answer" option. A required
    question with no confident answer skips the job and is listed in `unanswered`; add it to
-   `extra_answers`. The required privacy-notice box is ticked; other boxes are left alone.
+   `extra_answers`. A **CURRENCY** box ("current annual salary", in GBP) takes a bare number, so
+   it is filled only from a saved answer stating that same currency and period (`current annual
+   salary: 9,393 GBP per year`): nothing is converted, and the LLM is never asked.
+   The required privacy-notice box is ticked; other boxes are left alone.
 3. **Submit** unless dry-run (`prepared`, stopped before Submit). Counted only on the
    confirmation page.
 
