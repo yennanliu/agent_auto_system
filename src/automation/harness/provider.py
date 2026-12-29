@@ -69,9 +69,6 @@ _NO_TEMPERATURE_PREFIXES = (
     "claude-haiku-5", "claude-fable", "gpt-5", "gpt-6", "o1", "o3", "o4",
 )
 
-# Claude models that 400 on a forced tool_choice ({"type": "tool"|"any"}).
-_NO_FORCED_TOOL_CHOICE_PREFIXES = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-")
-
 
 # GPT-6 rejects function tools on /v1/chat/completions unless reasoning_effort is
 # "none" ("use /v1/responses or set reasoning_effort to 'none'"). crewai 1.14's
@@ -169,19 +166,7 @@ def resolve(provider: str | None, model: str | None, temperature: float = 0.7):
 
 
 def _anthropic_llm(model: str, api_key: str, temperature: float | None):
-    """Native crewai Anthropic client, adjusted for models that reject forced tool use."""
+    """Native crewai Anthropic client: ids crewai doesn't know would go to OpenAI's."""
     from crewai.llms.providers.anthropic.completion import AnthropicCompletion
 
-    class _AnthropicLLM(AnthropicCompletion):
-        def _prepare_completion_params(self, *args, **kwargs):
-            params = super()._prepare_completion_params(*args, **kwargs)
-            # crewai forces tool_choice when an agent has exactly one tool; newer
-            # Claude models 400 on that, so let the model choose (it still calls it).
-            choice = params.get("tool_choice")
-            if isinstance(choice, dict) and choice.get("type") in ("tool", "any") and self.model.startswith(
-                _NO_FORCED_TOOL_CHOICE_PREFIXES
-            ):
-                params["tool_choice"] = {"type": "auto"}
-            return params
-
-    return _AnthropicLLM(model=model, provider="anthropic", api_key=api_key, temperature=temperature)
+    return AnthropicCompletion(model=model, provider="anthropic", api_key=api_key, temperature=temperature)
