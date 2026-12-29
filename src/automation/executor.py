@@ -70,6 +70,18 @@ def _parse_result(result_str: str) -> dict:
     return {"message": result_str}
 
 
+def _with_tool_failures(result, flow):
+    """``result`` with the flow's failed tool calls added to its ``warnings``, where the
+    validator, the judge, the stored result and the run reflections see them."""
+    failures = getattr(flow, "tool_failures", None)
+    if not isinstance(failures, list) or not failures or not isinstance(result, dict):
+        return result
+    warnings = result.get("warnings") or []
+    if not isinstance(warnings, list):
+        warnings = [warnings]
+    return {**result, "warnings": [*warnings, *failures]}
+
+
 # Dispatch table, derived from the automation registry (single source of truth).
 # job_type → (flow_module, flow_class, start_log). "pipeline" has no flow entry;
 # it is handled directly below. See src/automation/spec.py.
@@ -126,7 +138,7 @@ async def _run_flow(run_id: int, job_type: str, payload: dict, effective_provide
             raise
 
         result_str = raw.raw if hasattr(raw, "raw") else str(raw)
-        result = _parse_result(result_str)
+        result = _with_tool_failures(_parse_result(result_str), flow)
         usage = getattr(flow.state, "usage", {})
         serve = {
             "served_model": model,

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from src.automation import spec
+from src.automation.flows.utils import is_tool_failure
 
 
 @dataclass
@@ -29,6 +30,10 @@ def validate(job_type: str, result: dict) -> ValidationResult:
         if not passed:
             return ValidationResult(False, reason)
 
+    # A failed tool call is not content: it must not carry an empty result past this check.
+    warnings = result.get("warnings")
+    if isinstance(warnings, list):
+        result = {**result, "warnings": [w for w in warnings if not is_tool_failure(w)]}
     content = " ".join(str(v) for v in result.values() if v)
     if len(content) < _MIN_CHARS:
         return ValidationResult(False, "result content too short")

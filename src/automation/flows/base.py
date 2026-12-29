@@ -14,8 +14,11 @@ class FlowMixin:
         append_log(self.state.run_id, message)
 
     def _log_tool_failures(self, result) -> None:
-        """Show tool calls that failed inside a crew that still finished."""
-        for msg in tool_failure_messages(result):
+        """Show tool calls that failed inside a crew that still finished. The executor
+        also adds ``tool_failures`` to the result's ``warnings``."""
+        messages = tool_failure_messages(result)
+        self.tool_failures = [*getattr(self, "tool_failures", []), *messages]
+        for msg in messages:
             self._log(f"⚠ {msg}")
 
     def _run_crew(
