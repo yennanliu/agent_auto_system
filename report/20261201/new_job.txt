@@ -1,0 +1,78 @@
+Airbnb | Staff Software Engineer, Service Tools | USA | https://careers.airbnb.com/positions/8431720?gh_jid=8431720
+Amazon | Senior Forward Deployed Engineer, AWS Forward Deployed Engineering | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10618371/senior-forward-deployed-engineer-aws-forward-deployed-engineering
+Amazon | Software Development Engineer II, AB ESI | Hyderabad, TS, IN | https://www.amazon.jobs/en/jobs/10617521/software-development-engineer-ii-ab-esi
+Amazon | Software Development Engineer II, Amazon Security Data Engineering | San Luis Obispo, CA, US | https://www.amazon.jobs/en/jobs/10618296/software-development-engineer-ii-amazon-security-data-engineering
+Amazon | Software Development Engineer II, AWS Invoicing | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10617444/software-development-engineer-ii-aws-invoicing
+Amazon | Software Development Engineer II, Featured Merchant Algorithm | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10617926/software-development-engineer-ii-featured-merchant-algorithm
+Amazon | Software Development Engineer II, Scaling Efficiency, CloudTune | Toronto, ON, CA | https://www.amazon.jobs/en/jobs/10618407/software-development-engineer-ii-scaling-efficiency-cloudtune
+Amazon | Software Development Engineer – AI/ML Networking Disaggregated Inference, Annapurna Labs, Annapurna Labs | Cupertino, CA, US | https://www.amazon.jobs/en/jobs/10618402/software-development-engineer-ai-ml-networking-disaggregated-inference-annapurna-labs-annapurna-labs
+Amazon | Software Development Engineer, Amazon Leo for Government | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10617773/software-development-engineer-amazon-leo-for-government
+Amazon | Software Development Engineer, Amazon Leo Trust Services, Amazon Leo Trust Services | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10618311/software-development-engineer-amazon-leo-trust-services-amazon-leo-trust-services
+Amazon | Software Development Engineer, Bespoke Solutions; ADC Hardware & Software Team | Arlington, VA, US | https://www.amazon.jobs/en/jobs/10617618/software-development-engineer-bespoke-solutions-adc-hardware-software-team
+Amazon | Software Development Engineer, Eva Trust Team | Bellevue, WA, US | https://www.amazon.jobs/en/jobs/10617882/software-development-engineer-eva-trust-team
+Amazon | Software Development Engineer, Store Metrics | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10618441/software-development-engineer-store-metrics
+Amazon | Sr. Software Engineer- AI/ML, AWS Neuron Distributed Training | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10609943/sr-software-engineer-ai-ml-aws-neuron-distributed-training
+Anthropic | Staff Forward Deployed Engineer, Life Sciences | San Francisco, CA / New York City, NY | https://job-boards.greenhouse.io/anthropic/jobs/5495262008
+Microsoft | Principal AI Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557079289
+Microsoft | Principal Data Scientist - FDE | US; Redmond, WA, US; Mountain View, CA, US (+6 more) | https://apply.careers.microsoft.com/careers/job/1970393556939565
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557076170
+Microsoft | Principal Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393556958087
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557047225
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557045539
+Microsoft | Principal Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557039008
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557007439
+Microsoft | Principal Software Engineer - AI Frameworks | US; Redmond, WA, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393556955752
+Microsoft | Principal Software Engineer - FDE | US; Redmond, WA, US; Mountain View, CA, US (+6 more) | https://apply.careers.microsoft.com/careers/job/1970393556939571
+Microsoft | Principal Software Engineer - M365 - Copilot | Suzhou, Jiangsu, CN; Beijing, Beijing, CN; Shanghai, Shanghai, CN | https://apply.careers.microsoft.com/careers/job/1970393557047245
+Microsoft | Principal Software Engineer - Performance | US | https://apply.careers.microsoft.com/careers/job/1970393556978523
+Microsoft | Principal Software Engineer,  AI Infrastructure | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557026745
+Microsoft | Principal Software Engineer, Customer Experience (CX) Solution Architecture | US | https://apply.careers.microsoft.com/careers/job/1970393557108858
+Microsoft | Senior AI Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557079292
+Microsoft | Senior and/or Principal Software Engineer - AI Frameworks Networking, Systems and Tools | US | https://apply.careers.microsoft.com/careers/job/1970393556950907
+Microsoft | Senior and/or Principal Software Engineer - AI Infrastructure | Redmond, WA, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393557038998
+Microsoft | Senior Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393556986180
+Microsoft | Senior Software Engineer | Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557045291
+Microsoft | Senior Software Engineer  - Agentic AI | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557079314
+Microsoft | Senior Software Engineer - AI Infrastructure | Redmond, WA, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393557047382
+Microsoft | Senior Software Engineer - AI Infrastructure | Redmond, WA, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393557008744
+Microsoft | Senior Software Engineer - Azure Core | US | https://apply.careers.microsoft.com/careers/job/1970393557026909
+Microsoft | Senior Software Engineer - FDE | US; Redmond, WA, US; Mountain View, CA, US (+6 more) | https://apply.careers.microsoft.com/careers/job/1970393556939574
+Microsoft | Senior Software Engineer - Kubernetes | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556961670
+Microsoft | Senior Software Engineer - MAIA System Infrastructure | US | https://apply.careers.microsoft.com/careers/job/1970393557053468
+Microsoft | Senior Software Engineer - Performance Tooling | Redmond, WA, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393556853720
+Microsoft | Senior Software Engineer, AI Infrastructure | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557026762
+Microsoft | Software Engineer | RO | https://apply.careers.microsoft.com/careers/job/1970393557056014
+Microsoft | Software Engineer - GitHub Data Engineering Platform | CZ | https://apply.careers.microsoft.com/careers/job/1970393557109153
+Microsoft | Software Engineer II | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556971419
+Microsoft | Software Engineer II | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557007934
+Microsoft | Software Engineer II | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557073474
+Microsoft | Software Engineer II - AI Infrastructure | Mountain View, CA, US; Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557039237
+Microsoft | Software Engineer II and/or Senior Software Engineer - AI Compilers | US; Redmond, WA, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393556942068
+Microsoft | Software Engineer II and/or Senior Software Engineer - Backend | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556952551
+Microsoft | Software Engineer: AI/ML & LLM Intern Opportunities for University Students, Redmond | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556922929
+Microsoft | Software Engineer: Cloud & Distributed Backend Intern Opportunities for University Students, Redmond | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556922923
+Microsoft | Software Engineer: Fullstack Product (Web + Services)  Intern Opportunities for University Students, | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556922922
+Microsoft | Software Engineering II - AI Compiler Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393556962281
+Microsoft | Sr. Software Engineer - AI Inference & Serving | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557002381
+Netflix | Software Engineer 5 - TV Test Infrastructure | Remote, United States | https://explore.jobs.netflix.net/careers/job/790319836457
+Planet Labs | Staff Software Engineer, Cloud Systems | United States, Remote | https://job-boards.greenhouse.io/planetlabs/jobs/8337787
+Scale AI | Senior Quality Software Engineer, Agentic Applications | San Francisco, CA | https://job-boards.greenhouse.io/scaleai/jobs/4758377005
+Snowflake | Senior Software Engineer- Openflow | US-CA-Menlo Park | https://jobs.ashbyhq.com/snowflake/d93c772a-47c9-441b-a6eb-1c7f51cf1bbc
+SpaceX | Flight Software Engineer (Starlink Mobile) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8966270002?gh_jid=8966270002
+SpaceX | Lead Software Engineer, X Chat | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8966454002?gh_jid=8966454002
+SpaceX | Principal Software Engineer, X Chat | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8966456002?gh_jid=8966456002
+SpaceX | Software Engineer, Infrastructure | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8966709002?gh_jid=8966709002
+SpaceX | Software Engineer, Network Software & Services | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8946101002?gh_jid=8946101002
+SpaceX | Software Engineer, Network Software & Services | Memphis, TN | https://boards.greenhouse.io/spacex/jobs/8966452002?gh_jid=8966452002
+SpaceX | Software Engineer, Safety | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8966712002?gh_jid=8966712002
+SpaceX | Software Engineer, X Core Product | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8966716002?gh_jid=8966716002
+SpaceX | Sr. Embedded Software Engineer (Starlink) | Hawthorne, CA | https://boards.greenhouse.io/spacex/jobs/8960745002?gh_jid=8960745002
+SpaceX | Sr. Ground Software Engineer, LabVIEW (Falcon & Dragon) | Hawthorne, CA | https://boards.greenhouse.io/spacex/jobs/8967743002?gh_jid=8967743002
+SpaceX | Sr. Software Engineer, Kernels/CUDA (C++) | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8946231002?gh_jid=8946231002
+SpaceX | Sr. Software Engineer, Real-Time Storage | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8946235002?gh_jid=8946235002
+SpaceX | Sr. Software Engineer, Voice and Media Infrastructure | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8966458002?gh_jid=8966458002
+SpaceX | Sr. Wireless Software Engineer (Starlink) | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8966213002?gh_jid=8966213002
+SpaceX | Sr. Wireless Software Engineer (Starlink) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8966317002?gh_jid=8966317002
+SpaceX | Wireless Software Engineer (Starlink) | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8962922002?gh_jid=8962922002
+SpaceX | Wireless Software Engineer (Starlink) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8966313002?gh_jid=8966313002
+Together AI | Senior Software Engineer - AI Compute, Together Cloud | India | https://job-boards.greenhouse.io/togetherai/jobs/5309323007

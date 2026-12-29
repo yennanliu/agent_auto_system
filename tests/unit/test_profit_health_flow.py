@@ -1,5 +1,6 @@
 """Tests for the profit_health flow's pure file helpers (no LLM)."""
 import json
+from types import SimpleNamespace
 
 from src.automation.flows import profit_health_flow as flow
 from src.automation.flows.profit_health_flow import ProfitHealthFlow, _parse_report
@@ -19,23 +20,6 @@ def test_read_csv_missing_returns_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(flow, "UPLOAD_ROOT", tmp_path)
     (tmp_path / "u2").mkdir()
     assert flow._read_csv("u2", "ads.csv") == ""
-
-
-def test_truncate_csv_under_limit_unchanged():
-    content = "a,b\n1,2\n3,4\n"
-    assert flow._truncate_csv(content, max_lines=10) == content
-
-
-def test_truncate_csv_over_limit():
-    content = "\n".join(f"row{i}" for i in range(250))
-    out = flow._truncate_csv(content, max_lines=100)
-    lines = out.splitlines()
-    assert lines[:100] == [f"row{i}" for i in range(100)]
-    assert "truncated, 150 more lines" in out
-
-
-def test_truncate_empty():
-    assert flow._truncate_csv("") == ""
 
 
 def test_parse_report_handles_plain_and_fenced_json():
@@ -71,3 +55,21 @@ def test_render_pdf_failsoft_when_render_raises(mocker):
     report = json.loads(f.render_pdf('{"skus": []}'))
     assert "pdf_url" not in report          # rendering failed → no link, but report intact
     assert report == {"skus": []}
+
+
+def test_execute_crew_logs_tool_failures_and_usage(mocker):
+    result = SimpleNamespace(
+        raw='{"skus": []}',
+        token_usage=SimpleNamespace(prompt_tokens=12, completion_tokens=3),
+        tool_failures=[SimpleNamespace(tool_name="profit_calc", message="bad CSV")])
+    crew = mocker.patch.object(flow, "ProfitHealthCrew")
+    crew.return_value.crew.return_value.kickoff.return_value = result
+    mocker.patch("src.automation.harness.provider.resolve", return_value=(None, "p", "m"))
+    mocker.patch.object(flow, "append_log")
+    log = mocker.patch("src.automation.flows.base.append_log")
+    f = ProfitHealthFlow()
+    f.state.run_id = 7
+
+    assert f.execute_crew(None) == '{"skus": []}'
+    log.assert_called_once_with(7, "⚠ Tool 'profit_calc' failed: bad CSV")
+    assert f.state.usage == {"prompt_tokens": 12, "completion_tokens": 3}

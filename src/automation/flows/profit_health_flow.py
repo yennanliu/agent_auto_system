@@ -7,9 +7,10 @@ from pydantic import BaseModel
 
 from src.automation.crews.profit_health_crew.crew import ProfitHealthCrew
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, kickoff_crew
 from src.automation.progress import append_log
 from src.automation.report_render import REPORTS_ROOT, render_report_pdf
+from src.automation.tools.profit_calc_tool import validate_upload
 from src.routers.uploads import UPLOAD_ROOT
 
 logger = logging.getLogger(__name__)
@@ -35,23 +36,15 @@ def _parse_report(raw: str) -> dict | None:
 
 class ProfitHealthState(BaseModel):
     upload_id: str = ""
-    # CSV contents loaded from uploads/<upload_id>/ during validate_payload.
-    sales_csv: str = ""
-    cost_csv: str = ""
-    ads_csv: str = ""
-    returns_csv: str = ""
+    # validate_upload()'s verdict on the CSVs, set during validate_payload. JSON text,
+    # because crewai wraps a dict in state in a proxy that json.dumps writes as {}.
+    validation: str = ""
     # Harness-managed fields (must be declared to survive kickoff(inputs=...)).
     run_id: int = 0
     usage: dict = {}
     llm_provider: str = ""
     llm_model: str = ""
     previous_error: str = ""
-
-
-# The validator/corrector agents only need a sample to check schema and columns;
-# the profit_calc tool reads the full files from disk for the actual numbers. Cap
-# the prompt-embedded copy so a large upload can't blow the LLM context window.
-_MAX_PROMPT_LINES = 100
 
 
 def _read_csv(upload_id: str, filename: str) -> str:
@@ -61,15 +54,6 @@ def _read_csv(upload_id: str, filename: str) -> str:
     # utf-8-sig strips a UTF-8 BOM if present (common in Shopee/Excel CSV exports);
     # behaves like utf-8 when absent.
     return path.read_text(encoding="utf-8-sig", errors="replace")
-
-
-def _truncate_csv(content: str, max_lines: int = _MAX_PROMPT_LINES) -> str:
-    if not content:
-        return ""
-    lines = content.splitlines()
-    if len(lines) <= max_lines:
-        return content
-    return "\n".join(lines[:max_lines]) + f"\n... [truncated, {len(lines) - max_lines} more lines] ..."
 
 
 class ProfitHealthFlow(FlowMixin, Flow[ProfitHealthState]):
@@ -82,21 +66,15 @@ class ProfitHealthFlow(FlowMixin, Flow[ProfitHealthState]):
         if not dest.is_dir():
             raise ValueError(f"upload not found: {self.state.upload_id}")
 
-        self.state.sales_csv = _read_csv(self.state.upload_id, "sales.csv")
-        self.state.cost_csv = _read_csv(self.state.upload_id, "cost.csv")
-        self.state.ads_csv = _read_csv(self.state.upload_id, "ads.csv")
-        self.state.returns_csv = _read_csv(self.state.upload_id, "returns.csv")
-
-        missing = [n for n, v in (("sales.csv", self.state.sales_csv),
-                                  ("cost.csv", self.state.cost_csv)) if not v.strip()]
+        sales, cost, ads, returns = (
+            _read_csv(self.state.upload_id, n)
+            for n in ("sales.csv", "cost.csv", "ads.csv", "returns.csv")
+        )
+        missing = [n for n, v in (("sales.csv", sales), ("cost.csv", cost)) if not v.strip()]
         if missing:
             raise ValueError(f"Missing required file(s) in upload: {missing}")
 
-        # Cap the prompt-embedded copies; profit_calc still reads full files from disk.
-        self.state.sales_csv = _truncate_csv(self.state.sales_csv)
-        self.state.cost_csv = _truncate_csv(self.state.cost_csv)
-        self.state.ads_csv = _truncate_csv(self.state.ads_csv)
-        self.state.returns_csv = _truncate_csv(self.state.returns_csv)
+        self.state.validation = validate_upload(sales, cost, ads, returns).model_dump_json()
 
         append_log(self.state.run_id, f"Loaded CSVs from upload {self.state.upload_id}")
         return self.state.model_dump()
@@ -111,15 +89,13 @@ class ProfitHealthFlow(FlowMixin, Flow[ProfitHealthState]):
         )
         append_log(self.state.run_id, "驗證 → 修正 → 分析 → 建議 (4-agent crew)...")
         crew = ProfitHealthCrew(llm=llm, run_id=self.state.run_id)
-        result = crew.crew().kickoff(inputs={
+        result = kickoff_crew(crew.crew(), {
             "upload_id": self.state.upload_id,
-            "sales_csv": self.state.sales_csv,
-            "cost_csv": self.state.cost_csv,
-            "ads_csv": self.state.ads_csv,
-            "returns_csv": self.state.returns_csv,
+            "validation": self.state.validation,
             "previous_error": self.state.previous_error,
         })
         self.state.usage = extract_usage(result)
+        self._log_tool_failures(result)
         append_log(self.state.run_id, "健檢報告產生完成，整理結果中...")
         return result.raw if hasattr(result, "raw") else str(result)
 
@@ -133,6 +109,10 @@ class ProfitHealthFlow(FlowMixin, Flow[ProfitHealthState]):
         report = _parse_report(raw)
         if report is None:
             return raw  # not JSON we can render; pass the crew output through unchanged
+
+        # Like the profit numbers, the data check is computed, never the LLM's opinion.
+        if self.state.validation:
+            report["validation"] = json.loads(self.state.validation)
 
         try:
             out_path = REPORTS_ROOT / f"{self.state.run_id}.pdf"

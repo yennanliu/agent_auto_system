@@ -4,6 +4,8 @@ These make a misregistered automation fail *loud* (a red test) instead of
 silently vanishing from a dropdown or becoming un-runnable.
 """
 import importlib
+import inspect
+import re
 
 import pytest
 
@@ -136,3 +138,64 @@ def test_plugin_can_register_an_automation(monkeypatch):
         assert spec.manifest()[-1]["job_type"] in spec.REGISTRY  # serializes cleanly
     finally:
         spec.REGISTRY.pop("plugin_demo", None)
+
+
+# ── Side effects (doc/mcp-server-design.md §4.3) ─────────────────────────────
+
+def _flow_source(s) -> str:
+    if not s.flow_module:
+        return ""
+    return inspect.getsource(importlib.import_module(s.flow_module))
+
+
+_SUBMIT_FIELD = re.compile(r"^\s+(dry_run|submit_[a-z_]+)\s*:\s*bool", re.MULTILINE)
+
+
+@pytest.mark.parametrize("job_type", list(spec.REGISTRY))
+def test_side_effect_declaration_is_consistent(job_type):
+    s = spec.REGISTRY[job_type]
+    assert s.side_effects in ("none", "external")
+    if s.side_effects == "external":
+        assert not s.resumable, "a side-effecting type must not be resumable"
+    if s.safe_overrides is not None:
+        field_names = {f.name for f in s.fields}
+        src = _flow_source(s)
+        for key in s.safe_overrides:
+            assert key in field_names or re.search(rf"^\s+{key}\s*:", src, re.MULTILINE), (
+                f"{job_type}: safe_overrides key {key!r} is not a field or flow state attr")
+
+
+@pytest.mark.parametrize("job_type", list(spec.REGISTRY))
+def test_dry_run_or_submit_switch_means_external(job_type):
+    """Safety net: a type with a dry_run / submit_* switch must be declared external
+    (this is what would have caught a missing seek_apply)."""
+    s = spec.REGISTRY[job_type]
+    switches = {f.name for f in s.fields if f.name == "dry_run" or f.name.startswith("submit_")}
+    switches |= set(_SUBMIT_FIELD.findall(_flow_source(s)))
+    if switches:
+        assert s.side_effects == "external", f"{job_type} has {switches} but is not external"
+
+
+def test_known_external_types():
+    external = {jt for jt, s in spec.REGISTRY.items() if s.side_effects == "external"}
+    assert external == {
+        "linkedin_apply", "tw104_apply", "tasker_apply", "greenhouse_apply", "ats_apply",
+        "seek_apply", "freelancer_bids", "email_sender", "google_form_fill",
+    }
+    assert spec.REGISTRY["email_sender"].safe_overrides is None
+    assert spec.REGISTRY["freelancer_bids"].safe_overrides == {"submit_bids": False}
+
+
+def test_manifest_carries_side_effects():
+    by = {a["job_type"]: a for a in spec.manifest()}
+    assert by["greenhouse_apply"]["side_effects"] == "external"
+    assert by["greenhouse_apply"]["safe_overrides"] == {"dry_run": True}
+    assert by["hacker_news_digest"]["side_effects"] == "none"
+
+
+def test_repeat_safe_excludes_external_types():
+    from src.automation.pipeline import repeat_safe
+
+    for jt, s in spec.REGISTRY.items():
+        if s.side_effects == "external":
+            assert repeat_safe(jt) is False, jt

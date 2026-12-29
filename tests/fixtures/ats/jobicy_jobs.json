@@ -1,0 +1,162 @@
+{
+  "apiVersion": "2.4.1",
+  "success": true,
+  "jobCount": 5,
+  "hasMore": true,
+  "nextCursor": "AwAAAABrG5_2AAAAAGsbbMUAAAAAAAJ1OZGStyjVOt7ULMvdFdHp_0xjGsH--7hP_G6cSgT0AUpIyYge49GQ9M0v9s0Qx3kMNNXnALVoFdr38k7Eg25icuw",
+  "friendlyNotice": "Thanks for using Jobicy API! Please ensure Jobicy is clearly credited with a direct link to the source, and all application buttons redirect to the original job URL provided in this feed. That’s all! You might be building something amazing, we wish you the best of luck!",
+  "jobs": [
+    {
+      "id": 161067,
+      "url": "https://jobicy.com/jobs/161067-senior-gtm-engineer",
+      "jobSlug": "161067-senior-gtm-engineer",
+      "jobTitle": "Senior GTM Engineer",
+      "companySlug": "pubnub",
+      "companyName": "PubNub",
+      "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/11/088f69f1f5d6-221.webp",
+      "jobIndustry": [
+        "Software Engineering"
+      ],
+      "jobType": [
+        "Contract"
+      ],
+      "jobTypeSlugs": [
+        "contract"
+      ],
+      "jobLevelSlugs": [
+        "senior"
+      ],
+      "jobGeo": "Poland",
+      "jobLevel": "Senior",
+      "jobExcerpt": "Location: Poland, Remote Employment Type: Full-time, B2B ContractCompensation: PLN 12,000–22,000 net + VAT per month About PubNub PubNub powers real-time interactive experiences that drive engagement,",
+      "jobDescription": "<p><strong>Location:</strong> Poland, Remote <br><strong>Employment Type:</strong> Full-time, B2B Contract<br><strong>Compensation:</strong> PLN 12,000–22,000 net + VAT per month</p>\n<h3>About <a href=\"https://jobicy.com/company/pubnub\" rel=\"noopener\" target=\"_blank\">PubNub</a></h3>\n<p>PubNub powers real-time interactive experiences that drive engagement, retention, and monetization. Our market-le",
+      "pubDate": "2026-12-11T03:23:54+00:00",
+      "expiryDate": "2027-01-11T23:59:59+00:00",
+      "salaryMin": 12000,
+      "salaryMax": 22000,
+      "salaryCurrency": "PLN",
+      "salaryPeriod": "monthly"
+    },
+    {
+      "id": 161109,
+      "url": "https://jobicy.com/jobs/161109-staff-corporate-it-engineer",
+      "jobSlug": "161109-staff-corporate-it-engineer",
+      "jobTitle": "Staff Corporate IT Engineer",
+      "companySlug": "wellhub",
+      "companyName": "Wellhub",
+      "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/11/86f576549fb3-221.webp",
+      "jobIndustry": [
+        "DevOps & Infrastructure"
+      ],
+      "jobType": [
+        "Part-Time"
+      ],
+      "jobTypeSlugs": [
+        "part-time"
+      ],
+      "jobLevelSlugs": [
+        "director"
+      ],
+      "jobGeo": "Brazil",
+      "jobLevel": "Director",
+      "jobExcerpt": "Your wellbeing, our mission. Join a company shaping a healthier world. GET TO KNOW US At Wellhub we're revolutionizing workplace wellness. Our platform connects employees worldwide to the best partner",
+      "jobDescription": "<p><strong>Your wellbeing, our mission. Join a company shaping a healthier world.</strong></p>\n<p><strong>GET TO KNOW US</strong></p>\n<p>At <a href=\"https://jobicy.com/company/wellhub\" rel=\"noopener\" target=\"_blank\">Wellhub</a> we're revolutionizing workplace wellness. Our platform connects employees worldwide to the best partners for fitness, mindfulness, therapy, nutrition, and sleep—all in one ",
+      "pubDate": "2026-12-11T03:24:36+00:00",
+      "expiryDate": "2027-01-11T23:59:59+00:00"
+    },
+    {
+      "id": 161092,
+      "url": "https://jobicy.com/jobs/161092-community-intern-reedsy-learning",
+      "jobSlug": "161092-community-intern-reedsy-learning",
+      "jobTitle": "Community Intern (Reedsy Learning)",
+      "companySlug": "reedsy",
+      "companyName": "Reedsy",
+      "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/11/e158be7d0de8-221.webp",
+      "jobIndustry": [
+        "Marketing & Sales"
+      ],
+      "jobType": [
+        "Internship"
+      ],
+      "jobTypeSlugs": [
+        "internship"
+      ],
+      "jobLevelSlugs": [
+        "entry-level",
+        "junior"
+      ],
+      "jobGeo": "Canada,  France,  Netherlands,  Spain,  UK,  USA",
+      "jobLevel": "Entry-Level, Junior",
+      "jobExcerpt": "About Reedsy We’re here to give authors the tools and resources they need to create beautiful books. Our marketplace gathers the industry's best publishing professionals — the likes of Neil Gaiman's e",
+      "jobDescription": "<h3><strong>About <a href=\"https://jobicy.com/company/reedsy\" rel=\"noopener\" target=\"_blank\">Reedsy</a></strong></h3>\n<p>We’re here to give authors the tools and resources they need to create beautiful books. Our marketplace gathers the industry's best publishing professionals — the likes of Neil Gaiman's editor, Nora Roberts' book marketer, and GRRM’s cover designer.</p>\n<p>We’ve grown to a commu",
+      "pubDate": "2026-12-11T03:24:20+00:00",
+      "expiryDate": "2027-01-11T23:59:59+00:00",
+      "salaryMin": 14000,
+      "salaryMax": 26000,
+      "salaryCurrency": "GBP",
+      "salaryPeriod": "yearly"
+    },
+    {
+      "id": 163559,
+      "url": "https://jobicy.com/jobs/163559-senior-manager-product-marketing-remote-within-the-united-states",
+      "jobSlug": "163559-senior-manager-product-marketing-remote-within-the-united-states",
+      "jobTitle": "Senior Manager, Product Marketing (remote within the United States)",
+      "companySlug": "league",
+      "companyName": "League",
+      "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2021/09/1252bb2582abaece8d30e08e4a386bd2.png",
+      "jobIndustry": [
+        "Marketing & Sales"
+      ],
+      "jobType": [
+        "Full-Time"
+      ],
+      "jobTypeSlugs": [
+        "full-time"
+      ],
+      "jobLevelSlugs": [
+        "senior"
+      ],
+      "jobGeo": "USA",
+      "jobLevel": "Senior",
+      "jobExcerpt": "About League League is one of the fastest-growing technology companies in Canada and the leading healthcare experience platform. Getting healthcare is often the easy part — finishing it is where thing",
+      "jobDescription": "<p><strong>About <a href=\"https://jobicy.com/company/league\" target=\"_blank\" rel=\"noopener\">League</a></strong></p>\r\n<p>League is one of the fastest-growing technology companies in Canada and the leading healthcare experience platform. Getting healthcare is often the easy part — finishing it is where things fall apart: people book the appointment and skip the follow-up, fill the prescription and s",
+      "pubDate": "2026-12-11T03:28:07+00:00",
+      "expiryDate": "2027-01-11T23:59:59+00:00",
+      "salaryMin": 110000,
+      "salaryMax": 165300,
+      "salaryCurrency": "USD",
+      "salaryPeriod": "yearly"
+    },
+    {
+      "id": 166420,
+      "url": "https://jobicy.com/jobs/166420-director-graphaware-engineering",
+      "jobSlug": "166420-director-graphaware-engineering",
+      "jobTitle": "Director, GraphAware Engineering",
+      "companySlug": "neo4j",
+      "companyName": "Neo4j",
+      "companyLogo": "https://jobicy.com/data/server-nyc0409/galaxy/mercury/2026/12/d154494883ab-221.webp",
+      "jobIndustry": [
+        "Software Engineering"
+      ],
+      "jobType": [
+        "Full-Time"
+      ],
+      "jobTypeSlugs": [
+        "full-time"
+      ],
+      "jobLevelSlugs": [
+        "director"
+      ],
+      "jobGeo": "Czechia,  Italy,  UK",
+      "jobLevel": "Director",
+      "jobExcerpt": "About Neo4j: Neo4j is the graph intelligence platform that transforms data into knowledge to power the next generation of intelligent applications and AI systems. It includes enterprise-ready knowledg",
+      "jobDescription": "<p><strong>About <a href=\"https://jobicy.com/company/neo4j\" rel=\"noopener\" target=\"_blank\">Neo4j</a>:</strong></p>\n<p>Neo4j is the graph intelligence platform that transforms data into knowledge to power the next generation of intelligent applications and AI systems. It includes enterprise-ready knowledge graphs for accurate, explainable, and governed AI; the most comprehensive, trusted, and easy-",
+      "pubDate": "2026-12-11T03:27:31+00:00",
+      "expiryDate": "2027-01-11T23:59:59+00:00",
+      "salaryMin": 90000,
+      "salaryMax": 110000,
+      "salaryCurrency": "EUR",
+      "salaryPeriod": "yearly"
+    }
+  ]
+}

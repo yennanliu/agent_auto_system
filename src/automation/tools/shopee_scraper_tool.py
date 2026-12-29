@@ -24,7 +24,8 @@ from datetime import UTC, datetime
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
-DEFAULT_STATE_PATH = "data/shopee_state.json"
+from src.automation.browser_session import session_state_path
+
 _BASE = "https://shopee.tw"
 _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -51,7 +52,7 @@ class ShopeeSellerScraperTool(BaseTool):
 
     def _run(self, keyword: str, limit: int = 5) -> dict:
         limit = max(1, min(int(limit), 100))
-        state_path = os.getenv("SHOPEE_STORAGE_STATE", DEFAULT_STATE_PATH)
+        state_path = session_state_path("shopee")
         username = os.getenv("SHOPEE_USERNAME", "")
         password = os.getenv("SHOPEE_PASSWORD", "")
 

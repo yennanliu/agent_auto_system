@@ -2,6 +2,20 @@ import os
 
 os.environ.setdefault("OTEL_ENABLED", "false")
 os.environ["CREWAI_DISABLE_TELEMETRY"] = "true"  # forced: real crew kickoffs must never phone home
+# Never load the developer's .env: importing crewai does (from the venv's parent folder, so
+# in a worktree too), and its REFLECT_REPO made a unit run post 15 made-up reflections to the
+# real repo (2026-12-29). Same switch for its LLM, Langfuse and mail credentials.
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ["REFLECT_REPO"] = ""  # also when exported in the shell
+# The dev default only answers this machine (src/app_secret.py); tests use http://test.
+os.environ["APP_SECRET"] = "test-secret"
+# Never read the candidate's real saved answers (data/default_answers.txt) in tests.
+os.environ["ATS_DEFAULT_ANSWERS_FILE"] = os.devnull
+# No live employer look-ups (or writes to data/ats_resolver.json) unless a test asks.
+os.environ["ATS_RESOLVER_ENABLED"] = "0"
+# Unconfirmed-submit screenshots never land in the real data/ folder.
+os.environ["ATS_EVIDENCE_DIR"] = os.path.join(
+    os.environ.get("TMPDIR", "/tmp"), "aas-test-evidence")
 
 import json
 
@@ -12,6 +26,13 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from src.models import Job  # ensure both tables are in metadata
+
+
+@pytest.fixture(autouse=True)
+def _linkedin_pacing_state(tmp_path_factory, monkeypatch):
+    """Never read or spend the real LinkedIn request budget (data/) in tests."""
+    monkeypatch.setenv("LINKEDIN_PACING_STATE",
+                       str(tmp_path_factory.mktemp("li") / "pacing.json"))
 
 
 @pytest.fixture(autouse=True)

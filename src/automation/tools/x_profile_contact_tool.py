@@ -23,33 +23,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from crewai.tools import BaseTool
-from pydantic import BaseModel
-
 from src.automation.tools.contact_harvest import harvest_emails_from_text
 from src.automation.tools.x_scraper_tool import (
     _HEADERS,
     _clean,
     _get_nitter_instances,
 )
-
-
-class XProfileContactInput(BaseModel):
-    username: str
-
-
-class XProfileContactTool(BaseTool):
-    name: str = "x_profile_contact"
-    description: str = (
-        "Fetch a public X (Twitter) profile and extract business contact info "
-        "from its bio/header: email addresses (including obfuscated ones), the "
-        "linked website, and location. Args: username (str handle, with or "
-        "without a leading @)."
-    )
-    args_schema: type[BaseModel] = XProfileContactInput
-
-    def _run(self, username: str) -> dict:
-        return fetch_x_profile_contact(username)
 
 
 def fetch_x_profile_contact(username: str, log=None) -> dict:

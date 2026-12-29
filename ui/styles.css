@@ -165,6 +165,7 @@ tr.row-highlight { animation: rowGlow 2s ease-out forwards; }
 .chip-tasker  { background: #efeafe;             color: #6d3fe0; }
 .chip-104     { background: #e6f0ff;             color: #1657c8; }
 .chip-linkedin { background: #e3f0fb;            color: #0a66c2; }
+.chip-greenhouse { background: #e3f5ec;          color: #15803d; }
 .chip-leads   { background: #e7f2fd;             color: #1f6fd1; }
 .chip-unknown { background: #eef0f2;             color: var(--gray); }
 
@@ -174,9 +175,11 @@ tr.row-highlight { animation: rowGlow 2s ease-out forwards; }
   font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em;
 }
 .badge-pending { background: #eef0f2;           color: var(--gray); }
+.badge-queued  { background: var(--orange-soft); color: var(--orange); }
 .badge-running { background: var(--blue-soft);  color: var(--blue); animation: badgePulse 1.4s ease-in-out infinite; }
 .badge-success { background: var(--green-soft); color: var(--green); }
 .badge-failed  { background: var(--red-soft);   color: var(--red); }
+.badge-api     { background: var(--blue-soft);  color: var(--blue); }
 @keyframes badgePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
 /* ── Row action buttons ── */
@@ -273,6 +276,12 @@ tr.detail-row td { background: var(--bg-alt); padding: 0; }
   position: sticky; bottom: 0; background: var(--surface);
   border-top: 1px solid var(--border); margin: 1.25rem -1.75rem 0; padding: 1rem 1.75rem 0;
 }
+.rerun-banner {
+  font-size: 0.78rem; color: var(--text-muted); background: var(--accent-soft);
+  border: 1px solid rgba(47,107,255,0.2); border-radius: 10px;
+  padding: 0.6rem 0.75rem; margin-bottom: 1rem;
+}
+.rerun-banner strong { color: var(--text); font-weight: 600; }
 .type-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem; margin-bottom: 1.25rem; }
 .type-card {
   border: 1.5px solid var(--border); border-radius: var(--radius); padding: 0.7rem 0.85rem;
@@ -309,6 +318,13 @@ tr.detail-row td { background: var(--bg-alt); padding: 0; }
 .filter-field select option { background: var(--surface); }
 
 /* ── Pagination ── */
+#apps-tbody a { color: var(--accent); text-decoration: none; }
+#apps-tbody a:hover { text-decoration: underline; }
+.app-actions { display: flex; gap: 0.4rem; flex-shrink: 0; }
+.app-tabs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.app-tabs .btn.active { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.app-tabs .count { color: var(--text-muted); margin-left: 0.3rem; }
+.app-why { max-width: 28rem; color: var(--text-muted); font-size: 0.8rem; }
 .pagination { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; padding: 1rem 0 0.25rem; }
 .pagination-pages { display: flex; align-items: center; gap: 0.25rem; }
 .page-num {
@@ -852,6 +868,7 @@ html.theme-dark .chip-shopee { background: rgba(224,64,46,0.18); color: #ff8a72;
 html.theme-dark .chip-tasker { background: rgba(109,63,224,0.24); color: #b39bff; }
 html.theme-dark .chip-104    { background: rgba(22,87,200,0.24);  color: #86b4ff; }
 html.theme-dark .chip-linkedin { background: rgba(10,102,194,0.26); color: #7db8f0; }
+html.theme-dark .chip-greenhouse { background: rgba(21,128,61,0.26); color: #86efac; }
 html.theme-dark .chip-leads  { background: rgba(31,111,209,0.22); color: #7db4f5; }
 html.theme-dark .chip-profit { color: #3dd69a; }
 
@@ -1015,6 +1032,7 @@ html.theme-dark .lead-warn { border-color: rgba(224,182,74,0.3); }
 .ov-fill-failed  { background: var(--red); }
 .ov-fill-running { background: var(--blue); }
 .ov-fill-pending { background: #d7dbe0; color: var(--gray); }
+.ov-fill-queued  { background: var(--orange-soft); color: var(--orange); }
 html.theme-dark .ov-fill-pending { background: rgba(255,255,255,0.12); }
 
 .ov-legend { display: flex; gap: 1rem; margin-top: 0.85rem; font-size: 0.75rem; color: var(--text-muted); align-items: center; flex-wrap: wrap; }

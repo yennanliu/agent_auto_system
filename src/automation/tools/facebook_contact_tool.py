@@ -21,9 +21,6 @@ the other scraper tools in this package.
 import re
 import urllib.parse
 
-from crewai.tools import BaseTool
-from pydantic import BaseModel
-
 from src.automation.tools.contact_harvest import harvest_emails_from_text, social_platform
 
 _UA = (
@@ -37,24 +34,6 @@ _UNAVAILABLE = (
 )
 # A phone: an international +number, or a grouped run of >= 8 digits.
 _PHONE_RE = re.compile(r"\+\d[\d\s\-().]{6,}\d|\(?\d{2,4}\)?[\s\-]\d{3,4}[\s\-]\d{3,4}")
-
-
-class FacebookContactInput(BaseModel):
-    page: str
-
-
-class FacebookContactTool(BaseTool):
-    name: str = "facebook_contact"
-    description: str = (
-        "Fetch a public Facebook Page's About/contact tab and extract business "
-        "contact info: email addresses (including obfuscated ones), the linked "
-        "website, and phone. Args: page (str — a Page slug/username or a full "
-        "facebook.com URL)."
-    )
-    args_schema: type[BaseModel] = FacebookContactInput
-
-    def _run(self, page: str) -> dict:
-        return fetch_facebook_contact(page)
 
 
 def fetch_facebook_contact(page: str, log=None) -> dict:

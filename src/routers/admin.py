@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlmodel import Session, func, select
 
 from src import settings_store
-from src.auth import hash_password, require_admin
+from src.auth import hash_password, require_admin, user_allowed_automations
 from src.database import get_session
 from src.models import User
 
@@ -53,13 +53,7 @@ class EvalJudgeUpdate(BaseModel):
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _public(user: User) -> dict:
-    raw = (user.allowed_automations or "").strip()
-    allowed: str | list = "*" if raw == "*" else []
-    if raw != "*":
-        try:
-            allowed = json.loads(raw)
-        except (ValueError, TypeError):
-            allowed = []
+    allowed = user_allowed_automations(user)
     return {
         "id": user.id,
         "username": user.username,
@@ -262,6 +256,38 @@ def set_eval_judge(data: EvalJudgeUpdate):
         raise HTTPException(status_code=400, detail="Unknown model for provider")
     settings_store.set_eval_judge(provider, model)
     return _eval_judge_payload()
+
+
+# ── Run concurrency (per-automation queues + global ceilings) ─────────────────
+
+@router.get("/admin/concurrency")
+def get_concurrency(session: Session = Depends(get_session)):
+    """Effective run limits (env > src/config/concurrency.yaml > default) with
+    the live running/queued count per automation queue. Read-only: edit the
+    config file (or env) and restart to change a limit."""
+    from src.automation import concurrency
+    from src.models import Job, Run
+
+    rows = session.exec(
+        select(Job.job_type, Run.status, func.count())
+        .join(Job, Job.id == Run.job_id)
+        .where(Run.status.in_(("running", "queued")))
+        .group_by(Job.job_type, Run.status)
+    ).all()
+    active: dict[str, dict[str, int]] = {}
+    for job_type, status, n in rows:
+        active.setdefault(job_type, {})[status] = n
+    return concurrency.snapshot(active)
+
+
+# ── Scraper drift canaries (E7) ─────────────────────────────────────────────────
+
+@router.get("/admin/canaries")
+def list_canaries(session: Session = Depends(get_session)):
+    """Latest read-only drift-probe status per browser automation."""
+    from src.automation import canary
+
+    return canary.status_report(session)
 
 
 # ── Custom (no-code) automations — Phase 3G ─────────────────────────────────────

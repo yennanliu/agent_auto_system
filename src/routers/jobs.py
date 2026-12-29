@@ -1,22 +1,26 @@
 import json
+import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from src.auth import assert_can_run, require_user
+from src.auth import assert_can_run, request_token, require_user
+from src.auth import assert_job_visible as _assert_job_visible
+from src.auth import assert_run_visible as _assert_run_visible
 from src.automation.cron_utils import is_valid_cron, next_fire, normalize_cron
 from src.automation.flow_steps import (
-    infer_step_states,
-    pipeline_step_states,
     run_step_logs,
     step_labels,
+    step_states,
 )
+from src.automation.payload_validation import validate_payload
 from src.database import get_session
 from src.models import Job, Run, User
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -43,18 +47,101 @@ def _validated_schedule(schedule: str | None) -> str | None:
     return normalize_cron(schedule)
 
 
+def _refuse_token_schedule(request: Request) -> None:
+    """Schedules are UI-only: a wrong schedule repeats a side effect every day."""
+    if request_token(request) is not None:
+        raise HTTPException(
+            status_code=403, detail="Schedules cannot be set with an API token; use the web UI"
+        )
+
+
+def _guard_side_effects(job_type: str, payload: dict, token=None) -> None:
+    """API tokens may only store / run dry runs of side-effecting types (§4.4.1),
+    unless the owner granted the token ``run:external``."""
+    from src.api_tokens import may_submit
+    from src.side_effects import decide
+
+    if token is not None and may_submit(token):
+        return
+    decision = decide(job_type, payload)
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=403, detail={"code": decision.code, "message": decision.reason}
+        )
+
+
+def _check_payload(data: JobCreate, *, strict: bool) -> None:
+    """Validate the payload against the job type's schema (payload_validation.py).
+
+    Token requests are strict (422 with a fixable error list). Browser sessions only
+    log the problems, so the hand-written UI forms keep working unchanged.
+    """
+    errors = validate_payload(data.job_type, data.payload, strict=strict)
+    if not errors:
+        return
+    if strict:
+        raise HTTPException(
+            status_code=422, detail={"code": "invalid_payload", "errors": errors}
+        )
+    logger.warning(
+        "Payload for %s does not match its schema (session request, accepted): %s",
+        data.job_type, "; ".join(f"{e['path']}: {e['message']}" for e in errors[:5]),
+    )
+
+
+def _matching_api_job(session: Session, user: User, data: JobCreate) -> Job | None:
+    """An API job of this user with the same type and payload, to reuse instead of
+    piling up one-off rows (doc/mcp-server-design.md §4.7)."""
+    candidates = session.exec(
+        select(Job).where(
+            Job.created_by == user.id,
+            Job.source == "api",
+            Job.job_type == data.job_type,
+            Job.schedule.is_(None),
+        ).order_by(Job.id.desc())
+    ).all()
+    for job in candidates:
+        try:
+            if json.loads(job.payload) == data.payload:
+                return job
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
 @router.get("/jobs")
-def list_jobs(session: Session = Depends(get_session)):
-    return session.exec(select(Job).order_by(Job.created_at.desc())).all()
+def list_jobs(
+    include_api: bool = False,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    stmt = select(Job).order_by(Job.created_at.desc())
+    if not user.is_admin:
+        stmt = stmt.where(Job.created_by == user.id)  # users see only their own jobs
+    if not include_api:
+        stmt = stmt.where(Job.source != "api")  # API (MCP) one-offs are hidden by default
+    return session.exec(stmt).all()
 
 
 @router.post("/jobs", status_code=201)
 def create_job(
     data: JobCreate,
+    request: Request,
+    response: Response,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
     assert_can_run(user, data.job_type)
+    token = request_token(request)
+    _check_payload(data, strict=token is not None)
+    if token is not None:
+        _guard_side_effects(data.job_type, data.payload, token)
+        if data.schedule:
+            _refuse_token_schedule(request)
+        existing = _matching_api_job(session, user, data)
+        if existing is not None:
+            response.status_code = 200  # reused, not created
+            return existing
     schedule = _validated_schedule(data.schedule)
     job = Job(
         name=data.name,
@@ -62,6 +149,7 @@ def create_job(
         payload=json.dumps(data.payload),
         schedule=schedule,
         created_by=user.id,
+        source="api" if token is not None else "ui",
     )
     session.add(job)
     session.commit()
@@ -70,10 +158,15 @@ def create_job(
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: int, session: Session = Depends(get_session)):
+def get_job(
+    job_id: int,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
     job = session.get(Job, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    _assert_job_visible(job, user)
     return job
 
 
@@ -81,17 +174,20 @@ def get_job(job_id: int, session: Session = Depends(get_session)):
 def update_job(
     job_id: int,
     data: JobUpdate,
+    request: Request,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
     job = session.get(Job, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    _assert_job_visible(job, user)
     assert_can_run(user, job.job_type)
     fields = data.model_fields_set
     if "name" in fields and data.name is not None:
         job.name = data.name
     if "schedule" in fields:
+        _refuse_token_schedule(request)
         job.schedule = _validated_schedule(data.schedule)
     session.add(job)
     session.commit()
@@ -100,20 +196,30 @@ def update_job(
 
 
 @router.delete("/jobs/{job_id}", status_code=204)
-def delete_job(job_id: int, session: Session = Depends(get_session)):
+def delete_job(
+    job_id: int,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
     job = session.get(Job, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    _assert_job_visible(job, user)
     session.delete(job)
     session.commit()
 
 
 @router.get("/schedules")
-def list_schedules(session: Session = Depends(get_session)):
-    """All jobs with a cron schedule, plus next fire time and last-run summary."""
-    jobs = session.exec(
-        select(Job).where(Job.schedule.is_not(None)).order_by(Job.created_at.desc())
-    ).all()
+def list_schedules(
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    """Jobs with a cron schedule (a non-admin's own; all for admins), plus next
+    fire time and last-run summary."""
+    stmt = select(Job).where(Job.schedule.is_not(None)).order_by(Job.created_at.desc())
+    if not user.is_admin:
+        stmt = stmt.where(Job.created_by == user.id)
+    jobs = session.exec(stmt).all()
     if not jobs:
         return []
 
@@ -169,9 +275,7 @@ def _run_step_states(job_type: str, run: Run) -> list[dict]:
         logs = json.loads(run.log) if run.log else []
     except (json.JSONDecodeError, TypeError):
         logs = []
-    if job_type == "pipeline":
-        return pipeline_step_states(logs, run.status)
-    return infer_step_states(job_type, logs, run.status)
+    return step_states(job_type, logs, run.status)
 
 
 def _build_grid(job_type: str, runs_desc: list[Run], job_names: dict[int, str]) -> dict:
@@ -200,13 +304,16 @@ def _build_grid(job_type: str, runs_desc: list[Run], job_names: dict[int, str]) 
 
 
 @router.get("/overview")
-def overview_index(session: Session = Depends(get_session)):
+def overview_index(
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
     """Automation types that have at least one run, with run counts + last status.
 
     Drives the Task Overview left-hand list: one entry per automation (job_type),
     so all runs of the same automation can be compared together on one grid.
     """
-    rows = session.exec(
+    stmt = (
         select(
             Job.job_type,
             func.count(Run.id),
@@ -214,7 +321,10 @@ def overview_index(session: Session = Depends(get_session)):
         )
         .join(Run, Run.job_id == Job.id)
         .group_by(Job.job_type)
-    ).all()
+    )
+    if not user.is_admin:
+        stmt = stmt.where(Run.user_id == user.id)  # same scoping as GET /runs
+    rows = session.exec(stmt).all()
     out = [
         {"job_type": jt, "run_count": n, "last_run_at": last}
         for jt, n, last in rows
@@ -228,6 +338,7 @@ def automation_overview(
     job_type: str,
     limit: int = 40,
     session: Session = Depends(get_session),
+    user: User = Depends(require_user),
 ):
     """Airflow-style grid for ALL runs of one automation type (across every job of
     that type), so runs can be compared side by side. Columns = runs, rows = steps.
@@ -238,10 +349,11 @@ def automation_overview(
 
     runs: list[Run] = []
     if job_names:
+        stmt = select(Run).where(Run.job_id.in_(list(job_names)))
+        if not user.is_admin:
+            stmt = stmt.where(Run.user_id == user.id)  # same scoping as GET /runs
         runs = list(session.exec(
-            select(Run)
-            .where(Run.job_id.in_(list(job_names)))
-            .order_by(Run.id.desc())  # monotonic recency; NULL-safe across SQLite/Postgres
+            stmt.order_by(Run.id.desc())  # monotonic recency; NULL-safe across SQLite/Postgres
             .limit(limit)
         ).all())
 
@@ -253,12 +365,14 @@ def automation_overview(
 def run_steps(
     run_id: int,
     session: Session = Depends(get_session),
+    user: User = Depends(require_user),
 ):
     """Per-step breakdown of a single run: each step's name, status, and the log
     entries emitted during it. Powers the Task Overview drill-down (click a cell)."""
     run = session.get(Run, run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
+    _assert_run_visible(run, user)
     job = session.get(Job, run.job_id)
     job_type = job.job_type if job else "unknown"
     try:
@@ -278,11 +392,13 @@ def job_overview(
     job_id: int,
     limit: int = 30,
     session: Session = Depends(get_session),
+    user: User = Depends(require_user),
 ):
     """Airflow-style grid data for a single job: recent runs × per-step status."""
     job = session.get(Job, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    _assert_job_visible(job, user)
     limit = max(1, min(limit, 100))
 
     runs = list(session.exec(

@@ -6,6 +6,7 @@ behaviour this codebase depends on — the ReAct loop, token-usage aggregation a
 tool-failure recording, sync kickoff inside a running event loop — so a crewai
 upgrade that changes them fails here.
 """
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -96,3 +97,45 @@ async def test_kickoff_crew_works_inside_running_loop():
 
 def test_kickoff_crew_without_loop_runs_inline():
     assert kickoff_crew(_answer_crew(), {"job_title": "Python dev"}).raw == '{"relevant": true}'
+
+
+def test_kickoff_crew_works_inside_sync_playwright():
+    """The real thing: Playwright's sync API keeps a loop running in the run's worker thread."""
+    from playwright.sync_api import sync_playwright
+    box = {}
+
+    def worker():
+        try:
+            with sync_playwright():
+                with pytest.raises(RuntimeError, match="running event loop"):
+                    _answer_crew().kickoff(inputs={"job_title": "Python dev"})
+                box["raw"] = kickoff_crew(_answer_crew(), {"job_title": "Python dev"}).raw
+        except BaseException as exc:  # noqa: BLE001 — reported by the assert below
+            box["error"] = exc
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join(60)
+    assert box == {"raw": '{"relevant": true}'}
+
+
+async def test_apply_relevance_gate_still_filters_inside_running_loop(mocker):
+    # The gate fails open, so a kickoff that raised here would let every job through.
+    from src.jobapply.flows import greenhouse_apply_flow as flow
+    llm = ScriptedLLM([
+        'Thought: no.\nFinal Answer: {"relevant": false, "reason": "sales role"}',
+        'Thought: yes.\nFinal Answer: {"relevant": true, "reason": "backend"}',
+    ])
+    mocker.patch("src.automation.harness.provider.resolve", return_value=(llm, "p", "m"))
+    log = mocker.patch.object(flow, "append_log")
+    state = SimpleNamespace(
+        run_id=1, llm_provider="", llm_model="", task_filter="backend only", tailor_resume=False,
+        candidate_background="", answer_from_resume=False, extra_answers="", resume_path="")
+
+    relevance_fn, _answer, _tailor, usage = flow.build_llm_callbacks(state)
+
+    assert relevance_fn("Account Executive", "Berlin") == (False, "sales role")
+    assert relevance_fn("Backend Engineer", "Berlin") == (True, "backend")
+    # Totals are read from the LLM's running count, not summed per kickoff.
+    assert usage == {"prompt_tokens": 22, "completion_tokens": 14}
+    assert "fail-open" not in str(log.call_args_list)

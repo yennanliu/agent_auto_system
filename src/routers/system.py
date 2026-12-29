@@ -1,7 +1,10 @@
 from pathlib import Path
 
 import yaml
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
+
+from src.auth import assert_can_run, require_user
+from src.models import User
 
 router = APIRouter()
 
@@ -31,11 +34,27 @@ _AGENT_DEFS: list[dict] = [
     {"id": 'data_corrector', "name": '資料修正員', "tools": [], "crew": 'ProfitHealthCrew', "task": 'correct_task', "job_type": 'profit_health_check', "source_file": 'src/automation/crews/profit_health_crew/config/agents.yaml'},
     {"id": 'profit_analyzer', "name": '利潤分析師', "tools": ['profit_calc'], "crew": 'ProfitHealthCrew', "task": 'analyze_task', "job_type": 'profit_health_check', "source_file": 'src/automation/crews/profit_health_crew/config/agents.yaml'},
     {"id": 'action_advisor', "name": '行動建議員', "tools": [], "crew": 'ProfitHealthCrew', "task": 'advise_task', "job_type": 'profit_health_check', "source_file": 'src/automation/crews/profit_health_crew/config/agents.yaml'},
-    {"id": 'proposal_writer', "name": 'Proposal Writer', "tools": [], "crew": 'TaskerProposalCrew', "task": 'write_proposal_task', "job_type": 'tasker_apply', "source_file": 'src/automation/crews/tasker_apply_crew/config/agents.yaml'},
-    {"id": 'relevance_judge', "name": 'Relevance Judge', "tools": [], "crew": 'TaskerRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'tasker_apply', "source_file": 'src/automation/crews/tasker_relevance_crew/config/agents.yaml'},
-    {"id": 'tw104_relevance_judge', "name": '104 Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'TW104RelevanceCrew', "task": 'judge_relevance_task', "job_type": 'tw104_apply', "source_file": 'src/automation/crews/tw104_relevance_crew/config/agents.yaml'},
-    {"id": 'tw104_area_resolver', "name": '104 Area Resolver', "yaml_key": 'area_resolver', "tools": [], "crew": 'TW104AreaCrew', "task": 'resolve_area_task', "job_type": 'tw104_apply', "source_file": 'src/automation/crews/tw104_area_crew/config/agents.yaml'},
-    {"id": 'linkedin_relevance_judge', "name": 'LinkedIn Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'LinkedInRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'linkedin_apply', "source_file": 'src/automation/crews/linkedin_relevance_crew/config/agents.yaml'},
+    {"id": 'proposal_writer', "name": 'Proposal Writer', "tools": [], "crew": 'TaskerProposalCrew', "task": 'write_proposal_task', "job_type": 'tasker_apply', "source_file": 'src/jobapply/crews/tasker_apply_crew/config/agents.yaml'},
+    {"id": 'relevance_judge', "name": 'Relevance Judge', "tools": [], "crew": 'TaskerRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'tasker_apply', "source_file": 'src/jobapply/crews/tasker_relevance_crew/config/agents.yaml'},
+    {"id": 'tw104_relevance_judge', "name": '104 Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'TW104RelevanceCrew', "task": 'judge_relevance_task', "job_type": 'tw104_apply', "source_file": 'src/jobapply/crews/tw104_relevance_crew/config/agents.yaml'},
+    {"id": 'tw104_area_resolver', "name": '104 Area Resolver', "yaml_key": 'area_resolver', "tools": [], "crew": 'TW104AreaCrew', "task": 'resolve_area_task', "job_type": 'tw104_apply', "source_file": 'src/jobapply/crews/tw104_area_crew/config/agents.yaml'},
+    {"id": 'linkedin_relevance_judge', "name": 'LinkedIn Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'LinkedInRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'linkedin_apply', "source_file": 'src/jobapply/crews/linkedin_relevance_crew/config/agents.yaml'},
+    {"id": 'linkedin_keyword_expander', "name": 'LinkedIn Keyword Expander', "yaml_key": 'keyword_expander', "tools": [], "crew": 'LinkedInKeywordCrew', "task": 'expand_keywords_task', "job_type": 'linkedin_apply', "source_file": 'src/jobapply/crews/linkedin_keyword_crew/config/agents.yaml'},
+    {"id": 'greenhouse_relevance_judge', "name": 'Greenhouse Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'GreenhouseRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'greenhouse_apply', "source_file": 'src/jobapply/crews/greenhouse_relevance_crew/config/agents.yaml'},
+    {"id": 'greenhouse_screening_answerer', "name": 'Greenhouse Screening Answerer', "yaml_key": 'screening_answerer', "tools": [], "crew": 'GreenhouseAnswerCrew', "task": 'answer_question_task', "job_type": 'greenhouse_apply', "source_file": 'src/jobapply/crews/greenhouse_answer_crew/config/agents.yaml'},
+    {"id": 'greenhouse_answer_checker', "name": 'Greenhouse Answer Checker', "yaml_key": 'answer_checker', "tools": [], "crew": 'AnswerCheckCrew', "task": 'check_answer_task', "job_type": 'greenhouse_apply', "source_file": 'src/jobapply/crews/greenhouse_answer_crew/config/agents.yaml'},
+    {"id": 'freelancer_proposal_writer', "name": 'Freelancer Proposal Writer', "yaml_key": 'proposal_writer', "tools": [], "crew": 'FreelancerProposalCrew', "task": 'write_proposal_task', "job_type": 'freelancer_bids', "source_file": 'src/jobapply/crews/freelancer_proposal_crew/config/agents.yaml'},
+    {"id": 'freelancer_relevance_judge', "name": 'Freelancer Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'GreenhouseRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'freelancer_bids', "source_file": 'src/jobapply/crews/greenhouse_relevance_crew/config/agents.yaml'},
+    {"id": 'proposal_drafts_writer', "name": 'Proposal Drafts Writer', "yaml_key": 'proposal_writer', "tools": [], "crew": 'FreelancerProposalCrew', "task": 'write_proposal_task', "job_type": 'proposal_drafts', "source_file": 'src/jobapply/crews/freelancer_proposal_crew/config/agents.yaml'},
+    {"id": 'proposal_drafts_relevance_judge', "name": 'Proposal Drafts Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'GreenhouseRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'proposal_drafts', "source_file": 'src/jobapply/crews/greenhouse_relevance_crew/config/agents.yaml'},
+    {"id": 'ats_relevance_judge', "name": 'ATS Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'GreenhouseRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'ats_apply', "source_file": 'src/jobapply/crews/greenhouse_relevance_crew/config/agents.yaml'},
+    {"id": 'ats_screening_answerer', "name": 'ATS Screening Answerer', "yaml_key": 'screening_answerer', "tools": [], "crew": 'GreenhouseAnswerCrew', "task": 'answer_question_task', "job_type": 'ats_apply', "source_file": 'src/jobapply/crews/greenhouse_answer_crew/config/agents.yaml'},
+    {"id": 'ats_answer_checker', "name": 'ATS Answer Checker', "yaml_key": 'answer_checker', "tools": [], "crew": 'AnswerCheckCrew', "task": 'check_answer_task', "job_type": 'ats_apply', "source_file": 'src/jobapply/crews/greenhouse_answer_crew/config/agents.yaml'},
+    {"id": 'seek_relevance_judge', "name": 'Seek Relevance Judge', "yaml_key": 'relevance_judge', "tools": [], "crew": 'GreenhouseRelevanceCrew', "task": 'judge_relevance_task', "job_type": 'seek_apply', "source_file": 'src/jobapply/crews/greenhouse_relevance_crew/config/agents.yaml'},
+    {"id": 'seek_screening_answerer', "name": 'Seek Employer-Question Answerer', "yaml_key": 'screening_answerer', "tools": [], "crew": 'GreenhouseAnswerCrew', "task": 'answer_question_task', "job_type": 'seek_apply', "source_file": 'src/jobapply/crews/greenhouse_answer_crew/config/agents.yaml'},
+    {"id": 'seek_answer_checker', "name": 'Seek Answer Checker', "yaml_key": 'answer_checker', "tools": [], "crew": 'AnswerCheckCrew', "task": 'check_answer_task', "job_type": 'seek_apply', "source_file": 'src/jobapply/crews/greenhouse_answer_crew/config/agents.yaml'},
+    {"id": 'greenhouse_resume_tailor', "name": 'Greenhouse Résumé Tailor', "yaml_key": 'resume_tailor', "tools": [], "crew": 'ResumeTailorCrew', "task": 'tailor_resume_task', "job_type": 'greenhouse_apply', "source_file": 'src/jobapply/crews/resume_tailor_crew/config/agents.yaml'},
+    {"id": 'ats_resume_tailor', "name": 'ATS Résumé Tailor', "yaml_key": 'resume_tailor', "tools": [], "crew": 'ResumeTailorCrew', "task": 'tailor_resume_task', "job_type": 'ats_apply', "source_file": 'src/jobapply/crews/resume_tailor_crew/config/agents.yaml'},
     {"id": 'lead_qualifier_agent', "name": 'Lead Qualifier', "tools": [], "crew": 'EmailCollectCrew', "task": 'qualify_task', "job_type": 'email_collect', "source_file": 'src/automation/crews/email_collect_crew/config/agents.yaml'},
 ]
 
@@ -210,7 +229,7 @@ _CATALOG: dict = {
                 {"name": "dry_run",           "type": "bool", "description": "If true (default), prepare but do NOT click 送出提案"},
             ],
             "used_by": ["TaskerApplyFlow"],
-            "source_file": "src/automation/tools/tasker_apply_tool.py",
+            "source_file": "src/jobapply/tools/tasker_apply_tool.py",
         },
         {
             "id": "tw104_apply",
@@ -237,7 +256,7 @@ _CATALOG: dict = {
                 {"name": "dry_run",          "type": "bool", "description": "If true (default), prepare but do NOT click 確認送出"},
             ],
             "used_by": ["TW104ApplyFlow"],
-            "source_file": "src/automation/tools/tw104_apply_tool.py",
+            "source_file": "src/jobapply/tools/tw104_apply_tool.py",
         },
         {
             "id": "linkedin_apply",
@@ -245,8 +264,11 @@ _CATALOG: dict = {
             "class": "LinkedInApplyTool",
             "description": (
                 "Log in to LinkedIn (persisted session) and auto-apply to 'Easy Apply' "
-                "jobs matching a keyword. Pages through /jobs/search/?f_AL=true, opens "
-                "each job, clicks Easy Apply, walks the multi-step modal (fill fields → "
+                "jobs matching a keyword. Pages through /jobs/search-results/?f_AL=true, "
+                "resolving the location to a LinkedIn geoId (LinkedIn ignores free-text "
+                "location). An unresolvable location adds a warning and searches without "
+                "a geoId in dry-run; a live run aborts instead of applying in the wrong "
+                "market. Opens each job, clicks Easy Apply, walks the multi-step modal (fill fields → "
                 "Next/Review → Submit), skips already-applied jobs, and clicks Submit only "
                 "when dry_run is false — counting success only when LinkedIn shows the "
                 "'application was sent' banner. Called directly by the flow (with an "
@@ -254,7 +276,7 @@ _CATALOG: dict = {
             ),
             "inputs": [
                 {"name": "keywords",         "type": "str",  "description": "Job search keywords, e.g. 'Software Engineer' / 'python'"},
-                {"name": "location",         "type": "str",  "description": "Location text, e.g. 'Taipei' / 'United Kingdom' (blank = anywhere)"},
+                {"name": "location",         "type": "str",  "description": "Location text, e.g. 'Taipei' / 'United Kingdom', or a numeric LinkedIn geoId (blank = anywhere)"},
                 {"name": "remote",           "type": "bool", "description": "Only search remote jobs (LinkedIn f_WT=2)"},
                 {"name": "phone",            "type": "str",  "description": "Phone number for the Easy Apply contact question (optional)"},
                 {"name": "years_experience", "type": "int",  "description": "Default answer to 'years of experience' screening questions (default 3)"},
@@ -263,7 +285,106 @@ _CATALOG: dict = {
                 {"name": "dry_run",          "type": "bool", "description": "If true (default), fill the form but do NOT click Submit"},
             ],
             "used_by": ["LinkedInApplyFlow"],
-            "source_file": "src/automation/tools/linkedin_apply_tool.py",
+            "source_file": "src/jobapply/tools/linkedin_apply_tool.py",
+        },
+        {
+            "id": "greenhouse_apply",
+            "name": "Greenhouse Apply",
+            "class": "GreenhouseApplyTool",
+            "description": (
+                "Auto-apply to jobs on Greenhouse job boards — no login. Lists each "
+                "board's open jobs via the public Job Board API, filters by title "
+                "keywords / location, reads each application form's questions from the "
+                "same API and answers them from the candidate profile (skipping a job "
+                "when a required question can't be answered), then fills the embedded "
+                "form in a browser, uploads the resume and clicks Submit only when "
+                "dry_run is false — counting success only on Greenhouse's confirmation "
+                "page. Called directly by the flow (with optional LLM relevance_fn / "
+                "answer_fn)."
+            ),
+            "inputs": [
+                {"name": "boards",           "type": "str",  "description": "Board tokens or boards.greenhouse.io URLs, comma-separated"},
+                {"name": "keywords",         "type": "str",  "description": "Title filter phrases, comma-separated (blank = all)"},
+                {"name": "location",         "type": "str",  "description": "Job-location substrings, comma-separated (blank = any)"},
+                {"name": "first_name / last_name / email / phone", "type": "str", "description": "Applicant contact fields"},
+                {"name": "resume_path",      "type": "str",  "description": "Resume file on the server (default GREENHOUSE_RESUME_PATH)"},
+                {"name": "max_applications", "type": "int (1–200)", "description": "Number of jobs to actually apply to (default 5)"},
+                {"name": "dry_run",          "type": "bool", "description": "If true (default), fill the form but do NOT click Submit"},
+            ],
+            "used_by": ["GreenhouseApplyFlow"],
+            "source_file": "src/jobapply/tools/greenhouse_apply_tool.py",
+        },
+        {
+            "id": "freelancer_search",
+            "name": "Freelancer.com Project Search",
+            "class": "freelancer_tool.find_projects",
+            "description": (
+                "Searches Freelancer.com's official public projects API (no login) once per keyword, "
+                "normalises budgets to USD via each currency's exchange rate, and filters by budget, "
+                "type (fixed / hourly), competition (bid count), keyword match on title / skills, and "
+                "projects already drafted in an earlier run. Called directly by FreelancerBidsFlow; "
+                "drafting is the LLM's job and bidding is left to the user."
+            ),
+            "inputs": [
+                {"name": "keywords",       "type": "str",   "description": "Comma-separated search terms (max 5 searches)"},
+                {"name": "min_budget_usd", "type": "float", "description": "Project budget must reach this (0 = any)"},
+                {"name": "max_budget_usd", "type": "float", "description": "Project budget must start at or below this (0 = any)"},
+                {"name": "project_type",   "type": "str",   "description": "any | fixed | hourly"},
+                {"name": "max_bids",       "type": "int",   "description": "Skip projects with more bids than this (0 = any)"},
+            ],
+            "used_by": ["FreelancerBidsFlow"],
+            "source_file": "src/jobapply/tools/freelancer_tool.py",
+        },
+        {
+            "id": "ats_apply",
+            "name": "ATS Apply",
+            "class": "ATSApplyTool",
+            "description": (
+                "Auto-apply across applicant-tracking systems — Greenhouse, Lever, Ashby, "
+                "Workable, Recruitee and SmartRecruiters (no login), and Workday with a stored account. Routes "
+                "each board / job URL to its platform adapter, lists jobs via the platform's "
+                "public API, reads each form's questions without a browser (Lever HTML, Ashby "
+                "GraphQL, Workable form API, Greenhouse Job Board API), answers them with the "
+                "shared rules (skipping a job when a required question can't be answered), then "
+                "fills the form in a browser and clicks Submit only when dry_run is false — "
+                "counting success only on the platform's confirmation."
+            ),
+            "inputs": [
+                {"name": "boards",           "type": "str",  "description": "Board / job URLs, employer careers-page job links, or platform:token (lever:palantir); comma- or line-separated"},
+                {"name": "keywords",         "type": "str",  "description": "Title filter phrases, comma-separated (blank = all)"},
+                {"name": "location",         "type": "str",  "description": "Job-location substrings, comma-separated (blank = any)"},
+                {"name": "first_name / last_name / email / phone", "type": "str", "description": "Applicant contact fields"},
+                {"name": "resume_path",      "type": "str",  "description": "Resume file on the server (default ATS_RESUME_PATH)"},
+                {"name": "max_applications", "type": "int (1–200)", "description": "Number of jobs to actually apply to (default 5)"},
+                {"name": "dry_run",          "type": "bool", "description": "If true (default), fill the form but do NOT click Submit"},
+            ],
+            "used_by": ["ATSApplyFlow"],
+            "source_file": "src/jobapply/tools/ats_apply_tool.py",
+        },
+        {
+            "id": "seek_apply",
+            "name": "Seek / JobStreet Quick Apply",
+            "class": "SeekApplyTool",
+            "description": (
+                "Quick Apply on Seek's platform (Seek AU / NZ, JobStreet SG / MY / PH / ID) with the "
+                "user's saved login. Searches the market's public search API, reads each job's "
+                "details and employer questions from Seek's GraphQL without a browser (expired / "
+                "link-out jobs never open the wizard), then walks the Quick Apply wizard — documents, "
+                "employer questions (shared answer rules + Seek's right-to-work / salary / notice "
+                "rules; a required question it can't answer skips the job), profile, review — and "
+                "clicks Submit only when dry_run is false, counting success only on Seek's success "
+                "page. Link-out jobs on a supported ATS are handed to ATS Apply."
+            ),
+            "inputs": [
+                {"name": "keywords",         "type": "str",  "description": "Search phrases, comma-separated (max 5 searches)"},
+                {"name": "site",             "type": "str",  "description": "Market: au | nz | sg | my | ph | id"},
+                {"name": "location",         "type": "str",  "description": "Seek's 'where' (blank = whole market)"},
+                {"name": "cover_letter",     "type": "str",  "description": "Typed into 'Write a cover letter' ({company} / {title} filled)"},
+                {"name": "max_applications", "type": "int (1–200)", "description": "Number of jobs to actually apply to (default 5)"},
+                {"name": "dry_run",          "type": "bool", "description": "If true (default), stop at the review step; never Submit"},
+            ],
+            "used_by": ["SeekApplyFlow"],
+            "source_file": "src/jobapply/tools/seek_apply_tool.py",
         },
         {
             "id": "maps_search",
@@ -458,7 +579,7 @@ _CATALOG: dict = {
             "tasks": [
                 {
                     "name": "validate_task",
-                    "description": "驗證四份 CSV 的欄位與內容，列出資料問題。",
+                    "description": "回報程式對 CSV 欄位、數字與 SKU 對應的檢查結果。",
                     "expected_output": '{"ok": bool, "issues": [...]}',
                     "config_file": "src/automation/crews/profit_health_crew/config/tasks.yaml",
                 },
@@ -495,10 +616,10 @@ _CATALOG: dict = {
                     "name": "write_proposal_task",
                     "description": "Write a tailored Traditional-Chinese 提案說明 for a single case (one kickoff per case). Browser automation is handled directly by TaskerApplyFlow via the tasker_apply tool.",
                     "expected_output": "A ready-to-send 提案說明 plain-text string (no title/quotes/markdown).",
-                    "config_file": "src/automation/crews/tasker_apply_crew/config/tasks.yaml",
+                    "config_file": "src/jobapply/crews/tasker_apply_crew/config/tasks.yaml",
                 }
             ],
-            "source_file": "src/automation/crews/tasker_apply_crew/crew.py",
+            "source_file": "src/jobapply/crews/tasker_apply_crew/crew.py",
         },
         {
             "id": "tasker_relevance_crew",
@@ -512,10 +633,10 @@ _CATALOG: dict = {
                     "name": "judge_relevance_task",
                     "description": "Second gate: judge whether a single case matches the user's natural-language task_filter (one kickoff per scanned case), skipping irrelevant cases before a proposal is written. Only runs when task_filter is set.",
                     "expected_output": "A strict JSON verdict {\"relevant\": bool, \"reason\": str}.",
-                    "config_file": "src/automation/crews/tasker_relevance_crew/config/tasks.yaml",
+                    "config_file": "src/jobapply/crews/tasker_relevance_crew/config/tasks.yaml",
                 }
             ],
-            "source_file": "src/automation/crews/tasker_relevance_crew/crew.py",
+            "source_file": "src/jobapply/crews/tasker_relevance_crew/crew.py",
         },
         {
             "id": "email_collect_crew",
@@ -712,10 +833,7 @@ _CATALOG: dict = {
             "crew": "ProfitHealthCrew",
             "state_fields": [
                 {"name": "upload_id", "type": "str", "default": ""},
-                {"name": "sales_csv", "type": "str", "default": ""},
-                {"name": "cost_csv", "type": "str", "default": ""},
-                {"name": "ads_csv", "type": "str", "default": ""},
-                {"name": "returns_csv", "type": "str", "default": ""},
+                {"name": "validation", "type": "str", "default": ""},
                 {"name": "run_id", "type": "int", "default": 0},
             ],
             "steps": [
@@ -794,7 +912,7 @@ _CATALOG: dict = {
                     ),
                 },
             ],
-            "source_file": "src/automation/flows/tasker_apply_flow.py",
+            "source_file": "src/jobapply/flows/tasker_apply_flow.py",
         },
         {
             "id": "email_collect_flow",
@@ -887,3 +1005,40 @@ def get_automations_manifest():
     from src.automation import spec
 
     return {"automations": spec.manifest() + custom_automations.manifest_entries()}
+
+
+@router.get("/automations/{job_type}/schema")
+def get_automation_schema(job_type: str, user: User = Depends(require_user)):
+    """One automation's payload JSON Schema + what a good result looks like, for API
+    callers (the MCP server). ``schema`` is null for bespoke-form types, whose
+    payloads are not validated yet. Unknown, disabled and not-allowed types are all
+    404, so the endpoint does not reveal which automations exist."""
+    from src import custom_automations
+    from src.automation import spec
+    from src.automation.payload_validation import manifest_entry, payload_schema
+
+    entry = manifest_entry(job_type)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Unknown automation")
+    try:
+        assert_can_run(user, job_type)
+    except HTTPException as exc:
+        raise HTTPException(status_code=404, detail="Unknown automation") from exc
+
+    if custom_automations.is_custom(job_type):
+        row = custom_automations.get_by_job_type(job_type)
+        rubric = (row.output_hint if row else "") or "A JSON result that follows the instructions."
+    else:
+        rubric = spec.REGISTRY[job_type].rubric
+    return {
+        "job_type": job_type,
+        "name": entry["name"],
+        "desc": entry.get("desc", ""),
+        "browser": bool(entry.get("browser")),
+        "custom_ui": bool(entry.get("custom_ui")),
+        "side_effects": entry.get("side_effects", "none"),
+        "safe_overrides": entry.get("safe_overrides"),
+        "schema": payload_schema(job_type),
+        "rubric": rubric,
+        "steps": [label for label, _trigger in entry.get("steps") or []],
+    }

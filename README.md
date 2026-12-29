@@ -127,7 +127,7 @@ All LLM-backed jobs accept optional `llm_provider`, `llm_model`, and `max_retrie
 
 ### Adding a new job type
 
-Touch these 6 files (see `CLAUDE.md`): `executor.py` (`_FLOW_MAP`) · `flows/<name>_flow.py` · `crews/<name>_crew/` · `routers/system.py` (`_CATALOG`) · `ui/app.js` (+ `ui/index.html`) · `settings_store.py` (`ALL_AUTOMATIONS` — required, or the type is invisible in the UI and blocked server-side).
+Touch these 6 files (see `CLAUDE.md`): `executor.py` (`_FLOW_MAP`) · `flows/<name>_flow.py` · `crews/<name>_crew/` · `routers/system.py` (`_CATALOG`) · `ui/js/` (+ `ui/index.html`) · `settings_store.py` (`ALL_AUTOMATIONS` — required, or the type is invisible in the UI and blocked server-side).
 
 ---
 
@@ -145,11 +145,13 @@ The harness (`src/automation/harness/`) sits between the executor and CrewAI. It
 | `resolve(provider, model, temperature)` | Builds a `crewai.LLM`; raises if the API key is missing |
 | `fallback_sequence(provider, model)` | Ordered model list for cross-model retry within a provider |
 
+`resolve()` omits `temperature` for models that reject it (Claude 5.x, OpenAI GPT-5/6), runs GPT-6 with `reasoning_effort: "none"` (required for function tools on chat completions), and builds Claude models on crewai's native Anthropic client (`crewai[anthropic]`). Gemini 4 models are paid-tier only.
+
 | Provider | Default (fast) | Also available | Env var |
 |---|---|---|---|
-| `openai` | `gpt-4o-mini` | `gpt-4o` | `OPENAI_API_KEY` |
-| `anthropic` | `claude-haiku-4-5-20251001` | `claude-sonnet-4-6` | `ANTHROPIC_API_KEY` |
-| `gemini` | `gemini/gemini-2.5-flash` | `gemini-3.5-flash`, `gemini-3.1-flash-lite`, `gemini-2.5-pro`, `gemini-2.5-flash-lite` | `GEMINI_API_KEY` |
+| `openai` | `gpt-4o-mini` | `gpt-4o`, `gpt-6-luna`, `gpt-6-sol` | `OPENAI_API_KEY` |
+| `anthropic` | `claude-haiku-4-5-20251001` | `claude-sonnet-4-6`, `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` | `ANTHROPIC_API_KEY` |
+| `gemini` | `gemini/gemini-2.5-flash` | `gemini/gemini-3.5-flash`, `gemini/gemini-3.1-flash-lite`, `gemini/gemini-2.5-pro`, `gemini/gemini-2.5-flash-lite`, `gemini/gemini-3.5-flash-lite`, `gemini/gemini-3.8-flash`, `gemini/gemini-4-argon`, `gemini/gemini-4-carbon` | `GEMINI_API_KEY` |
 
 ### 2 — Validation + retry with error context
 
@@ -276,7 +278,7 @@ uv run pytest tests/unit tests/integration --cov=src --cov-report=term-missing
 The runtime image is **lightweight (~450 MB)**: the 利潤健檢 PDF is rendered with **WeasyPrint** (pure Python), not a bundled Chromium. Secrets are **never baked in** — `.env` is `.gitignore`d and `.dockerignore`d; keys are injected only at runtime.
 
 ```bash
-cp .env.example .env                                   # fill in ≥ 1 LLM API key
+cp .env.example .env                                   # fill in ≥ 1 LLM API key AND APP_SECRET (else 503)
 docker build --target runtime --tag agent-auto-system:local .
 docker run -d --name agent-auto -p 7000:8000 --env-file .env \
   -v agent_data:/app/data -v agent_uploads:/app/uploads -v agent_reports:/app/reports \
@@ -292,7 +294,7 @@ Or with compose (wires volumes + optional Prometheus sidecar): `docker compose u
 |---|---|---|
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | ≥ 1 | LLM provider key(s) — can also be stored (encrypted) via Admin |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | no | First admin seeded on startup (`admin`/`admin`) |
-| `APP_SECRET` | prod | Signs session cookies — set a long random value |
+| `APP_SECRET` | beyond localhost | Signs session cookies and encrypts stored keys — a long random value. Unset, only requests from the same machine are answered (Docker counts as remote); others get a 503. Changing it logs everyone out and stored keys must be re-entered |
 | `DATABASE_URL` | no | Defaults to `sqlite:///./data/auto.db`; set a Postgres URL for prod |
 | `EVAL_JUDGE_PROVIDER` / `EVAL_JUDGE_MODEL` | no | Override the LLM-as-judge (else Admin setting → default Gemini) |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | no | Enable per-run Langfuse traces |
@@ -301,6 +303,7 @@ Or with compose (wires volumes + optional Prometheus sidecar): `docker compose u
 | `TASKER_USERNAME` / `TASKER_PASSWORD` / `TASKER_STORAGE_STATE` | for `tasker_apply` | Session creds (run `scripts/tasker_login.py` once) |
 | `NITTER_INSTANCES` | no | Overrides the X scraper's nitter list |
 | `OTEL_ENABLED` / `OTEL_SERVICE_NAME` | no | OpenTelemetry export (set by compose) |
+| `LOG_FORMAT` / `LOG_LEVEL` | no | `LOG_FORMAT=json` emits one JSON log line per record with `run_id` / `job_id` / `job_type` / `user_id` / `request_id`; default `text` leaves output unchanged ([details](doc/dev-notes.md#structured-logging)) |
 
 **Persisted volumes:** `/app/data` (SQLite), `/app/uploads` (uploaded CSVs), `/app/reports` (PDFs).
 
@@ -343,7 +346,7 @@ CI (`.github/workflows/ci.yml`): (1) `ruff` + `pytest` on the host, (2) Docker `
 agent_auto_system/
 ├── src/
 │   ├── main.py                  # lifespan: init_db + reconcile_stale_runs
-│   ├── database.py              # engine, init_db (idempotent migrations)
+│   ├── database.py              # engine, init_db (alembic upgrade head)
 │   ├── models.py                # User · Setting · Job (+schedule) · Run (+harness/eval cols)
 │   ├── auth.py                  # login, RBAC (assert_can_run)
 │   ├── settings_store.py        # ALL_AUTOMATIONS, enabled set, encrypted keys, eval judge
@@ -362,8 +365,10 @@ agent_auto_system/
 │                                #   gmail, maps_search, email_extract, email_verify
 ├── scripts/                     # shopee_login.py, tasker_login.py (persist sessions)
 ├── tests/  (unit/ + integration/, 380 tests)
-├── ui/     index.html · app.js · styles.css
+├── ui/     index.html · styles.css · js/ (ES modules, no build step; entry: js/main.js)
 └── doc/    design · dev-notes · docker · auth-and-admin · profit-health · email_collect · …
 ```
+
+Drive automations from Claude Code / Claude Desktop via the **MCP server** (dry runs only for apply types): **[doc/mcp-server.md](doc/mcp-server.md)** · hands-on setup/test walkthrough: [English](doc/mcp-howto.md) / [繁體中文](doc/mcp-howto.zh-TW.md).
 
 See **[CLAUDE.md](CLAUDE.md)** for architecture invariants and **[doc/dev-notes.md](doc/dev-notes.md)** for PostgreSQL deployment, scalability roadmap, and deeper harness internals.

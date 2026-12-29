@@ -1,11 +1,16 @@
-import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from src.auth import current_user, hash_password, require_user, verify_password
+from src.auth import (
+    current_user,
+    hash_password,
+    require_user,
+    user_allowed_automations,
+    verify_password,
+)
 from src.database import get_session
 from src.models import User
 
@@ -26,14 +31,7 @@ def _public(user: User) -> dict:
     """User shape safe to send to the browser (no password hash)."""
     from src import settings_store
 
-    raw = (user.allowed_automations or "").strip()
-    if raw == "*":
-        allowed = "*"  # wildcard: every automation
-    else:
-        try:
-            allowed = json.loads(raw)
-        except (ValueError, TypeError):
-            allowed = []
+    allowed = user_allowed_automations(user)
     return {
         "id": user.id,
         "username": user.username,

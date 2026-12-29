@@ -1,0 +1,82 @@
+Amazon | Robotics Software Engineer, Velocity | Westborough, MA, US | https://www.amazon.jobs/en/jobs/10620584/robotics-software-engineer-velocity
+Amazon | Robotics Software Engineer, Velocity | Westborough, MA, US | https://www.amazon.jobs/en/jobs/10620583/robotics-software-engineer-velocity
+Amazon | SDE II, AVMS | Austin, TX, US | https://www.amazon.jobs/en/jobs/10620477/sde-ii-avms
+Amazon | Senior Software Development Engineer,  Global Connectivity and Network Availability (GCNA) | Sydney, NSW, AU | https://www.amazon.jobs/en/jobs/10619716/senior-software-development-engineer-global-connectivity-and-network-availability-gcna
+Amazon | Senior Software Development Engineer, AWS EC2 Hyperplane | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10617820/senior-software-development-engineer-aws-ec2-hyperplane
+Amazon | Senior Software Development Engineer, Foundational Compute Security | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10620499/senior-software-development-engineer-foundational-compute-security
+Amazon | Senior Software Engineer, Amazon Leo - Network Observability | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10619593/senior-software-engineer-amazon-leo-network-observability
+Amazon | Software Dev Engineer II, Software Development Engineer II, Test Platform, ASBX | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10617343/software-dev-engineer-ii-software-development-engineer-ii-test-platform-asbx
+Amazon | Software Development Engineer | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10620496/software-development-engineer
+Amazon | Software Development Engineer - Lambda, AWS Lambda Control Plane | Dublin, D, IE | https://www.amazon.jobs/en/jobs/10619951/software-development-engineer-lambda-aws-lambda-control-plane
+Amazon | Software Development Engineer II, AFT Flow, AFT OB&Flow | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10620123/software-development-engineer-ii-aft-flow-aft-ob-flow
+Amazon | Software Development Engineer II, AFT Flow, AFT OB&Flow | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10620122/software-development-engineer-ii-aft-flow-aft-ob-flow
+Amazon | Software Development Engineer II, Amazon 1P Lending | Sao Paulo, SP, BR | https://www.amazon.jobs/en/jobs/10620436/software-development-engineer-ii-amazon-1p-lending
+Amazon | Software Development Engineer II, Prime Benefits | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10615108/software-development-engineer-ii-prime-benefits
+Amazon | Software Development Engineer III | Hyderabad, TS, IN | https://www.amazon.jobs/en/jobs/10619789/software-development-engineer-iii
+Amazon | Software Development Engineer, AWS Compliance & Security Assurance | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10620473/software-development-engineer-aws-compliance-security-assurance
+Amazon | Software Development Engineer, Data Center Builder Tools | Denver, CO, US | https://www.amazon.jobs/en/jobs/10619577/software-development-engineer-data-center-builder-tools
+Amazon | Software Development Engineer, Data Center Builder Tools | London, GB | https://www.amazon.jobs/en/jobs/10620120/software-development-engineer-data-center-builder-tools
+Amazon | Software Development Engineer, Foundational Compute Security | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10620444/software-development-engineer-foundational-compute-security
+Amazon | Software Development Engineer, Network Observability, Leo Networking Software | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10619591/software-development-engineer-network-observability-leo-networking-software
+Amazon | Software Development Engineer, Network Operations | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10619653/software-development-engineer-network-operations
+Amazon | Software Engineer - Simulation, Fauna | New York, NY, US | https://www.amazon.jobs/en/jobs/10620347/software-engineer-simulation-fauna
+Amazon | Sr Forward Deployed Engineer, AWS Forward Deployed Engineering | London, GB | https://www.amazon.jobs/en/jobs/10619738/sr-forward-deployed-engineer-aws-forward-deployed-engineering
+Amazon | Sr Forward Deployed Engineer, AWS Forward Deployed Engineering | London, GB | https://www.amazon.jobs/en/jobs/10619740/sr-forward-deployed-engineer-aws-forward-deployed-engineering
+Amazon | Sr Software Development Engineer, CloudWatch Collectors | Dublin, D, IE | https://www.amazon.jobs/en/jobs/10619880/sr-software-development-engineer-cloudwatch-collectors
+Amazon | Sr. Software Development Engineer, AB 3P Tech | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10619819/sr-software-development-engineer-ab-3p-tech
+Amazon | Sr. Software Development Engineer, Amazon Leo Commerce | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10619324/sr-software-development-engineer-amazon-leo-commerce
+Cloudflare | Senior Software Engineer, CockroachDB | In-Office | https://boards.greenhouse.io/cloudflare/jobs/8431866?gh_jid=8431866
+Coinbase | Senior Software Engineer, Test Infrastructure | Remote - USA | https://www.coinbase.com/careers/positions/7964406?gh_jid=7964406
+Coinbase | Software Engineer | Remote - USA | https://www.coinbase.com/careers/positions/8431792?gh_jid=8431792
+Coinbase | Staff Software Engineer, Security Platform | Remote - USA | https://www.coinbase.com/careers/positions/8431811?gh_jid=8431811
+CoreWeave | Staff Software Engineer, Full-Stack (Security Products) | Sunnyvale, CA / New York, NY | https://coreweave.com/careers/job?4731675006&board=coreweave&gh_jid=4731675006
+Databricks | Associate Forward Deployed Engineer (FDE) | Remote - Brazil; Sao Paulo, Brazil | https://databricks.com/company/careers/open-positions/job?gh_jid=8686204002
+Databricks | Forward Deployed Engineer | Remote - Brazil; Sao Paulo, Brazil | https://databricks.com/company/careers/open-positions/job?gh_jid=8934111002
+Datadog | Staff Software Engineer - Transactional Storage | Madrid, Spain | https://careers.datadoghq.com/detail/8441588/?gh_jid=8441588
+Dropbox | Senior Full Stack Product Software Engineer, Application Platform | Remote - Mexico | https://jobs.dropbox.com/listing/8371077?gh_jid=8371077
+Figure AI | Senior/Staff Software Engineer, Development Productivity | San Jose, CA | https://job-boards.greenhouse.io/figureai/jobs/4733823006
+Instacart | Senior Software Engineer II - Ads Data Solutions Engineering | Canada - Remote (ON, AB, BC, or NS Only) | https://instacart.careers/job/?gh_jid=8444141
+Instacart | Senior Software Engineer II - Data Infrastructure, Data Governance and Foundations Team | United States - Remote | https://instacart.careers/job/?gh_jid=8444149
+Instacart | Software Engineer II - Core Experience, Growth | (Canada - Remote (ON, AB, BC, or NS Only)) | https://instacart.careers/job/?gh_jid=8443378
+Microsoft | Principal Data Scientist - FDE | London, England, GB | https://apply.careers.microsoft.com/careers/job/1970393557044068
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556972093
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557055352
+Microsoft | Principal Software Engineer - GitHub Platform & Enterprise | Mountain View, CA, US; Redmond, WA, US; New York, NY, US | https://apply.careers.microsoft.com/careers/job/1970393556944737
+Microsoft | Principal Software Engineer - GitHub Platform & Enterprise | Mountain View, CA, US; Redmond, WA, US; New York, NY, US | https://apply.careers.microsoft.com/careers/job/1970393556945449
+Microsoft | Principal Software Engineer - Microsoft Substrate Data Plane team M365 Copilot App | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556958098
+Microsoft | Senior Software  Engineer - FDE | London, England, GB | https://apply.careers.microsoft.com/careers/job/1970393557044072
+Microsoft | Senior Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393556926994
+Microsoft | Senior Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557055918
+Microsoft | Senior Software Engineer | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557078580
+Microsoft | Senior Software Engineer - CoreAI | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557113296
+Microsoft | Senior Software Engineer - CTJ - Top Secret | Redmond, WA, US; Reston, VA, US | https://apply.careers.microsoft.com/careers/job/1970393557078060
+Microsoft | Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557008604
+Microsoft | Software Engineer - Observability | Dublin, D, IE | https://apply.careers.microsoft.com/careers/job/1970393557114415
+Microsoft | Software Engineer - Red Team | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557045558
+Microsoft | Software Engineer 2 (Frontend Focused, Full-Stack) - CoreAI | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557114471
+Microsoft | Software Engineer II | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557109843
+Microsoft | Software Engineer II | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556972090
+Microsoft | Software Engineer II - Full Stack | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557007516
+MongoDB | Senior Software Engineer | Dublin, Ireland | https://www.mongodb.com/careers/job/?gh_jid=8438101
+MongoDB | Senior Software Engineer | Dublin | https://www.mongodb.com/careers/job/?gh_jid=8435738
+MongoDB | Software Engineer 3, Billing Platform | Dublin, Ireland | https://www.mongodb.com/careers/job/?gh_jid=8435741
+MongoDB | Software Engineer 3, Database Integration and Observability | Cork, Ireland; Dublin, Ireland | https://www.mongodb.com/careers/job/?gh_jid=8371679
+Netflix | Senior Software Engineer 5 — Ops Enablement Engineering | Warsaw, Poland | https://explore.jobs.netflix.net/careers/job/790313667677
+Notion | Software Engineer, Trust & Safety | San Francisco, California; New York, New York | https://jobs.ashbyhq.com/notion/17338911-9313-4146-90f5-abd9fa5a17b0
+OpenAI | Applied AI Engineer | Delhi, India; Mumbai, India; Bangalore - Remote | https://jobs.ashbyhq.com/openai/bf036b23-cd23-46d0-a02f-4b1483f4698a
+OpenAI | Applied AI Engineer, Startups | Singapore | https://jobs.ashbyhq.com/openai/a49dc6f5-752e-4c4b-9e48-1e73d6981220
+OpenAI | Software Engineer, Inference Services - Multicloud | San Francisco | https://jobs.ashbyhq.com/openai/1fcff8ac-eb85-47f9-9206-62937dcb1f3b
+Perplexity | Member of Technical Staff (Software Engineer, Privacy) | Remote (United States); San Francisco; New York City | https://jobs.ashbyhq.com/Perplexity/b36dddf5-83e6-465a-8009-01c32e284c44
+Planet Labs | Software Engineer, Missions Software | Canada, Remote | https://job-boards.greenhouse.io/planetlabs/jobs/8429373
+Planet Labs | Software Engineer, Missions Software | United States, Remote | https://job-boards.greenhouse.io/planetlabs/jobs/8414742
+Reddit | Full-Stack Software Engineer, Signals | Remote - United States | https://job-boards.greenhouse.io/reddit/jobs/8415139
+Snowflake | Forward Deployed Engineer, Frontier Engineering | IN-Bangalore-MSO; IN-Mumbai-MSO | https://jobs.ashbyhq.com/snowflake/a276eb40-644b-4384-9d9a-bae1c263baa6
+SoFi | Software Engineer, Data Platform | Seattle, Washington | https://sofi.com/careers/job/8223788003?gh_jid=8223788003
+SpaceX | Aerospace Sr. Embedded C/C++ Software Engineer (Starfall) | Hawthorne, CA | https://boards.greenhouse.io/spacex/jobs/8971576002?gh_jid=8971576002
+SpaceX | Aerospace Sr. Flight Software Engineer (Starfall) | Hawthorne, CA | https://boards.greenhouse.io/spacex/jobs/8971575002?gh_jid=8971575002
+SpaceX | Software Engineer (Starlink Aviation) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8968043002?gh_jid=8968043002
+SpaceX | Software Engineer (Starlink Community) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8968047002?gh_jid=8968047002
+SpaceX | Software Engineer (Starlink Enterprise Products) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8968037002?gh_jid=8968037002
+SpaceX | Software Engineer (Starlink High-Throughput Networking) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8968048002?gh_jid=8968048002
+SpaceX | Software Engineer (Starlink Transit) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/8968045002?gh_jid=8968045002
+SpaceX | Software Engineer, Consumer Subscriptions | Palo Alto, CA | https://boards.greenhouse.io/spacex/jobs/8971811002?gh_jid=8971811002

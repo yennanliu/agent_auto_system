@@ -47,12 +47,13 @@ disk under `uploads/<uuid>/` (acceptable for the MVP; persisted under the projec
 
 ## Agent nodes (sequential CrewAI crew)
 
-CSVs are embedded into the first task via `{sales_csv}` / `{cost_csv}` / `{ads_csv}` /
-`{returns_csv}` interpolation. Each agent's output becomes `context` for the next.
+The flow checks the CSVs in Python (`validate_upload` in `profit_calc_tool.py`) and passes the
+verdict to the first task via `{validation}`; the report's `validation` is always that verdict,
+never the LLM's own. Each agent's output becomes `context` for the next.
 
 | # | Agent (zh) | Role | Output |
 |---|---|---|---|
-| 1 | **資料驗證員** Data Validator | Check the 4 files match the expected sample schemas (columns, types, SKU coverage across files); list anomalies / missing data | `validation: {ok, issues[]}` |
+| 1 | **資料驗證員** Data Validator | Relay the computed check of the files (required columns, parseable numbers, every SKU in the cost table) to the later agents | `validation: {ok, issues[]}` |
 | 2 | **資料修正員** Data Corrector | Normalize / repair: coerce numbers, reconcile SKU mismatches, drop unusable rows, note what changed | `corrections: {applied[], dropped[]}` |
 | 3 | **利潤分析師** Profit Analyzer | Per-SKU 銷售額 / 成本 / 廣告 / 退款 / 淨利 / 淨利率; flag 最賺錢 · 假爆品 · 廣告吃利潤 · 退貨異常. Uses the `profit_calc` tool for all arithmetic | `skus[]`, `flags{}` |
 | 4 | **行動建議員** Action Advisor | 停賣 / 漲價 / 補貨 / 改圖 / 改組合 建議 + 下週優先行動清單 | `recommendations[]`, `action_items[]` |

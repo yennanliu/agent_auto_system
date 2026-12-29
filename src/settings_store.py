@@ -21,6 +21,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
+from src.app_secret import get_app_secret
 from src.automation.spec import job_types as _job_types
 from src.database import get_engine
 from src.models import Setting
@@ -80,8 +81,7 @@ def delete_setting(key: str) -> None:
 @lru_cache(maxsize=1)
 def _fernet() -> Fernet:
     # APP_SECRET is static for the process lifetime, so derive the key once.
-    secret = os.getenv("APP_SECRET") or "dev-insecure-change-me"
-    key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest())
+    key = base64.urlsafe_b64encode(hashlib.sha256(get_app_secret().encode()).digest())
     return Fernet(key)
 
 
@@ -95,6 +95,26 @@ def _decrypt(token: str) -> str | None:
     except (InvalidToken, ValueError):
         # Wrong/rotated APP_SECRET, or a non-token value — treat as unset.
         return None
+
+
+# ── Workday candidate-account passwords (one per employer tenant) ─────────────
+
+def _workday_key(host: str) -> str:
+    return f"workday_password:{host.strip().lower()}"
+
+
+def get_workday_password(host: str) -> str | None:
+    """The stored password for a Workday tenant (``"3m.wd1"``), or None."""
+    token = get_setting(_workday_key(host))
+    return _decrypt(token) if token else None
+
+
+def set_workday_password(host: str, plaintext: str) -> None:
+    set_setting(_workday_key(host), _encrypt(plaintext))
+
+
+def clear_workday_password(host: str) -> None:
+    delete_setting(_workday_key(host))
 
 
 # ── LLM API keys ──────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 """Browser-login session management for the storage-state automations.
 
-Several automations (tasker.com.tw, 104.com.tw, Shopee) authenticate against
+Several automations (tasker.com.tw, 104.com.tw, Shopee, LinkedIn, Seek / JobStreet) authenticate against
 JS-rendered SPAs guarded by captcha / SMS-OTP, so we can't log in headlessly.
 The established pattern is: log in ONCE in a real (headed) browser and persist
 the Playwright ``storage_state`` (cookies) to a JSON file; every subsequent run
@@ -16,7 +16,9 @@ whenever a session expires. This module exposes the same headed-login flow as an
     running the server), let the operator log in, then poll until the site
     reports an authenticated session and save the ``storage_state``. Runs in a
     background thread; progress/result is tracked in-memory and polled via
-    ``login_status(name)``.
+    ``login_status(name)``. With ``switch=True`` the login happens in a blank
+    profile instead of the warm one, so a DIFFERENT account can sign in; it
+    replaces the current session only once that login succeeds.
 
 This ONLY works when the server runs locally (the browser opens on the server's
 display). Remote deployments should leave it disabled via
@@ -25,6 +27,7 @@ display). Remote deployments should leave it disabled via
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -55,8 +58,8 @@ class SessionSpec:
 
 def _tasker_logged_in(page) -> bool:
     # Reuse the tool's own (battle-tested) logged-out heuristic, inverted.
-    from src.automation.tools.tasker_apply_tool import _looks_logged_out
-    return not _looks_logged_out(page)
+    from src.jobapply.core import sites
+    return not sites.looks_logged_out("tasker_apply", page)
 
 
 # 104's login lives on dedicated hosts (login./signin.104.com.tw, plus the
@@ -95,8 +98,29 @@ def _linkedin_logged_in(page) -> bool:
     # requires a positive authenticated marker (the global-nav avatar / feed)
     # rather than the absence of a login route, so it won't false-positive on
     # LinkedIn's /checkpoint 2FA page mid-login.
-    from src.automation.tools.linkedin_apply_tool import _looks_logged_out
-    return not _looks_logged_out(page)
+    from src.jobapply.core import sites
+    return not sites.looks_logged_out("linkedin_apply", page)
+
+
+def _seek_logged_in(page) -> bool:
+    """Seek / JobStreet: off the sign-in pages, past the Cloudflare check, on
+    the site's own host, and no visible "Sign in" link (the logged-in header
+    shows the account menu instead). UNVERIFIED against a live account — see
+    doc/seek_apply.md; ``scripts/seek_login.py`` asks before saving when unsure."""
+    from src.jobapply.core import sites
+    from src.jobapply.tools.seek_apply_tool import _CHALLENGE_MARKERS
+    try:
+        url = page.url or ""
+        host = url.split("/")[2] if "://" in url else ""
+        if not host.endswith(("seek.com", "jobstreet.com")) or host.startswith("login."):
+            return False
+        if any(m in (page.title() or "") for m in _CHALLENGE_MARKERS):
+            return False
+        if page.locator("header").count() == 0:
+            return False  # still rendering
+    except Exception:  # noqa: BLE001 — page may be mid-navigation
+        return False
+    return not sites.looks_logged_out("seek_apply", page)
 
 
 def _url_left_login(login_marker: str) -> Callable[[object], bool]:
@@ -143,6 +167,26 @@ _SPECS: dict[str, SessionSpec] = {
         login_url="https://www.linkedin.com/login",
         is_logged_in=_linkedin_logged_in,
     ),
+    # Seek AU / NZ and JobStreet are one platform but separate logins (cookie
+    # domains), so seek_apply keeps one session per family. The headed login
+    # opens the AU / SG home page: click "Sign in" there. For NZ / MY / PH / ID
+    # use `scripts/seek_login.py --site <code>` (same profile, same state file).
+    "seek": SessionSpec(
+        name="seek",
+        label="Seek (AU / NZ)",
+        state_env="SEEK_STORAGE_STATE",
+        default_state_path="data/seek_state.json",
+        login_url="https://au.seek.com/oauth/login?returnUrl=%2F",
+        is_logged_in=_seek_logged_in,
+    ),
+    "jobstreet": SessionSpec(
+        name="jobstreet",
+        label="JobStreet (SG / MY / PH / ID)",
+        state_env="JOBSTREET_STORAGE_STATE",
+        default_state_path="data/jobstreet_state.json",
+        login_url="https://sg.jobstreet.com/oauth/login?returnUrl=%2F",
+        is_logged_in=_seek_logged_in,
+    ),
 }
 
 
@@ -156,6 +200,12 @@ def all_specs() -> list[SessionSpec]:
 
 def state_path(spec: SessionSpec) -> str:
     return os.getenv(spec.state_env) or spec.default_state_path
+
+
+def session_state_path(name: str) -> str:
+    """Storage-state path for the named session — the one place the tools and
+    the login refresh agree on (env override, else the spec default)."""
+    return state_path(_SPECS[name])
 
 
 def profile_dir(name: str, state_path_str: str) -> str:
@@ -287,10 +337,13 @@ def start_login(
     name: str,
     *,
     timeout: int = 300,
+    switch: bool = False,
     runner: Callable[[SessionSpec, Callable[[str], None], int], dict] | None = None,
 ) -> dict:
     """Kick off a headed-browser login in the background and return the task
     state immediately. Poll ``login_status(name)`` for progress/completion.
+
+    ``switch`` signs in to a different account (see ``_browser_switch_login``).
 
     ``runner`` is injectable so tests can drive the flow without a real browser;
     it defaults to the Playwright implementation. It receives
@@ -318,7 +371,7 @@ def start_login(
         }
         task = dict(_TASKS[name])
 
-    run = runner or _browser_login
+    run = runner or (_browser_switch_login if switch else _browser_login)
 
     def _worker() -> None:
         def on_progress(msg: str) -> None:
@@ -346,10 +399,71 @@ def start_login(
     return task
 
 
+# ── switching accounts ────────────────────────────────────────────────────────
+
+def _remove(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _browser_switch_login(
+    spec: SessionSpec, on_progress: Callable[[str], None], timeout: int
+) -> dict:
+    """Log in to another account and make it the current session.
+
+    The warm profile is still signed in to the old account, so a plain refresh
+    would just re-save that one. Log in inside a blank staging profile instead,
+    and swap it in only on success: a cancelled or timed-out switch leaves the
+    current session untouched. The replaced profile + state are kept as
+    ``*.prev`` (one generation), and later refreshes reuse the new profile."""
+    state = Path(state_path(spec))
+    profile = Path(profile_dir(spec.name, str(state)))
+    new_state, new_profile = Path(f"{state}.new"), Path(f"{profile}.new")
+    prev_state, prev_profile = Path(f"{state}.prev"), Path(f"{profile}.prev")
+
+    _remove(new_state)
+    _remove(new_profile)  # leftovers of a switch the server died in
+    try:
+        result = _browser_login(spec, on_progress, timeout,
+                                state=str(new_state), profile=str(new_profile))
+        if not result.get("ok"):
+            return result
+
+        _remove(prev_profile)
+        _remove(prev_state)
+        if state.exists():
+            shutil.copy2(state, prev_state)
+        had_profile = profile.exists()
+        if had_profile:
+            profile.rename(prev_profile)
+        try:
+            new_profile.rename(profile)
+            # Atomic, so a run starting right now never finds the file missing.
+            os.replace(new_state, state)
+        except OSError:
+            # Never leave one account's profile next to the other's state.
+            if had_profile:
+                if profile.exists():
+                    _remove(profile)
+                prev_profile.rename(profile)
+            raise
+        return {
+            "ok": True,
+            "message": f"Switched account — session saved to {state}",
+            "state_path": str(state),
+        }
+    finally:
+        _remove(new_state)
+        _remove(new_profile)
+
+
 # ── the real headed-browser login (not unit-tested) ───────────────────────────
 
 def _browser_login(  # pragma: no cover - drives a real browser
-    spec: SessionSpec, on_progress: Callable[[str], None], timeout: int
+    spec: SessionSpec, on_progress: Callable[[str], None], timeout: int,
+    *, state: str | None = None, profile: str | None = None,
 ) -> dict:
     """Open a headed Chromium at the login page, poll until the site reports an
     authenticated session, then persist the storage_state.
@@ -357,13 +471,14 @@ def _browser_login(  # pragma: no cover - drives a real browser
     Uses a persistent ``user_data_dir`` profile (see ``open_login_context``) so
     the browser keeps Cloudflare's clearance cookie between logins and stops
     getting stuck on the Turnstile "verify you are human" challenge. Downstream
-    scrapers still read the exported ``storage_state`` JSON — unchanged."""
+    scrapers still read the exported ``storage_state`` JSON — unchanged.
+    ``state`` / ``profile`` override where those two live."""
     from playwright.sync_api import sync_playwright
 
-    path = state_path(spec)
+    path = state or state_path(spec)
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    udd = profile_dir(spec.name, path)
+    udd = profile or profile_dir(spec.name, path)
 
     with sync_playwright() as pw:
         ctx = open_login_context(pw, user_data_dir=udd, on_progress=on_progress)

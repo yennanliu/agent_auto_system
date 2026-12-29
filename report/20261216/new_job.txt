@@ -1,0 +1,82 @@
+Airbnb | Senior Software Engineer, Dev Tools | San Francisco, CA | https://careers.airbnb.com/positions/8496968?gh_jid=8496968
+Amazon | SDE II, FinX | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10631373/sde-ii-finx
+Amazon | Senior Software Development Engineer (Robotics Systems), RIVR | Zurich, CH | https://www.amazon.jobs/en/jobs/10631001/senior-software-development-engineer-robotics-systems-rivr
+Amazon | Senior Software Development Engineer, AGI, Amazon Knowledge Graph - AKG Runtime | Sunnyvale, CA, US | https://www.amazon.jobs/en/jobs/10630456/senior-software-development-engineer-agi-amazon-knowledge-graph-akg-runtime
+Amazon | Senior Software Development Engineer, Amazon Leo | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10631548/senior-software-development-engineer-amazon-leo
+Amazon | Senior Software Engineer, Leo Intelligence Technologies | Bellevue, WA, US | https://www.amazon.jobs/en/jobs/10630277/senior-software-engineer-leo-intelligence-technologies
+Amazon | Software Development Engineer | Sunnyvale, CA, US | https://www.amazon.jobs/en/jobs/10630479/software-development-engineer
+Amazon | Software Development Engineer II, FinX | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10631374/software-development-engineer-ii-finx
+Amazon | Software Development Engineer II, Network Operations | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10631345/software-development-engineer-ii-network-operations
+Amazon | Software Development Engineer II, On Road Execution | Bellevue, WA, US | https://www.amazon.jobs/en/jobs/10631074/software-development-engineer-ii-on-road-execution
+Amazon | Software Development Engineer II, Timehub Pay Extract | Hyderabad, TS, IN | https://www.amazon.jobs/en/jobs/10629799/software-development-engineer-ii-timehub-pay-extract
+Amazon | Software Development Engineer III, FireTV | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10630588/software-development-engineer-iii-firetv
+Amazon | Software Development Engineer,  Information Grounding Services | Santa Barbara, CA, US | https://www.amazon.jobs/en/jobs/10630957/software-development-engineer-information-grounding-services
+Amazon | Software Development Engineer, Advertising Trust, Advertising Trust Tech | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10631343/software-development-engineer-advertising-trust-advertising-trust-tech
+Amazon | Software Development Engineer, Amazon Leo | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10631549/software-development-engineer-amazon-leo
+Amazon | Software Development Engineer, Amazon Leo e-commerce | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10630497/software-development-engineer-amazon-leo-e-commerce
+Amazon | Software Development Engineer, Amazon Leo e-commerce | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10630498/software-development-engineer-amazon-leo-e-commerce
+Amazon | Software Development Engineer, Amazon Quick | New York, NY, US | https://www.amazon.jobs/en/jobs/10631516/software-development-engineer-amazon-quick
+Amazon | Software Development Engineer, Knowledge Graphs, AGI Information and Multimodal AI eXperience | Sunnyvale, CA, US | https://www.amazon.jobs/en/jobs/10630963/software-development-engineer-knowledge-graphs-agi-information-and-multimodal-ai-experience
+Amazon | Software Development Engineer, Leo Autopilot | Austin, TX, US | https://www.amazon.jobs/en/jobs/10630913/software-development-engineer-leo-autopilot
+Amazon | Software Development Engineer, Network Operations | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10630886/software-development-engineer-network-operations
+Amazon | Software Development Engineer, Tax and Account Compliance Tech, Tax and Account Compliance Tech | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10630499/software-development-engineer-tax-and-account-compliance-tech-tax-and-account-compliance-tech
+Amazon | Software Engineer II, AI Security, AI & AGI Security | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10631486/software-engineer-ii-ai-security-ai-agi-security
+Amazon | Software Engineer Test, II, Alexa Personal Agents | Irvine, CA, US | https://www.amazon.jobs/en/jobs/10631458/software-engineer-test-ii-alexa-personal-agents
+Amazon | Sr. Software Development Engineer | Sunnyvale, CA, US | https://www.amazon.jobs/en/jobs/10630477/sr-software-development-engineer
+Amazon | Sr. Software Development Engineer, AWS Field Experience | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10630902/sr-software-development-engineer-aws-field-experience
+Amazon | Sr. Software Development Engineer, Leo Autopilot | Austin, TX, US | https://www.amazon.jobs/en/jobs/10630911/sr-software-development-engineer-leo-autopilot
+Cohere | Forward Deployed Engineer - Product Infra | Canada; Ottawa; Toronto (+1 more) | https://jobs.ashbyhq.com/cohere/4c4ca464-3613-4d3d-96e1-980dc4f6e6c8
+Coinbase | Software Engineer (Prime Spot) | Remote - USA | https://www.coinbase.com/careers/positions/8401028?gh_jid=8401028
+Coinbase | Staff Software Engineer, Native Mobile (iOS/Android) | Remote - USA | https://www.coinbase.com/careers/positions/8314303?gh_jid=8314303
+Databricks | Forward Deployed Engineer | Atlanta, Georgia; Austin, Texas; Bellevue, Washington (+10 more) | https://databricks.com/company/careers/open-positions/job?gh_jid=8984921002
+Databricks | Sr. Forward Deployed Engineer (Financial Services) | Philadelphia, Pennsylvania | https://databricks.com/company/careers/open-positions/job?gh_jid=8979820002
+Databricks | Sr. Forward Deployed Engineer (Financial Services) | Central - United States | https://databricks.com/company/careers/open-positions/job?gh_jid=8979814002
+Databricks | Sr. Forward Deployed Engineer (Financial Services) | Atlanta, Georgia | https://databricks.com/company/careers/open-positions/job?gh_jid=8979816002
+Databricks | Sr. Forward Deployed Engineer (Financial Services) | Dallas, Texas | https://databricks.com/company/careers/open-positions/job?gh_jid=8979817002
+Databricks | Sr. Forward Deployed Engineer (Financial Services) | Boston, Massachusetts | https://databricks.com/company/careers/open-positions/job?gh_jid=8979818002
+Databricks | Sr. Forward Deployed Engineer (Financial Services) | Chicago, Illinois | https://databricks.com/company/careers/open-positions/job?gh_jid=8979819002
+Figure AI | AI Electrical Engineer | San Jose, CA | https://job-boards.greenhouse.io/figureai/jobs/4736906006
+Microsoft | Principal Forward Deployed Engineer | Mountain View, CA, US; Hillsboro, OR, US; Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557139025
+Microsoft | Principal Software Engineer | Redmond, WA, US; New York, NY, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393557131701
+Microsoft | Principal Software Engineer | Redmond, WA, US; New York, NY, US; Mountain View, CA, US (+1 more) | https://apply.careers.microsoft.com/careers/job/1970393557051068
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557070697
+Microsoft | Principal Software Engineer | Redmond, WA, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393557139014
+Microsoft | Principal Software Engineer | Zürich, ZH, CH | https://apply.careers.microsoft.com/careers/job/1970393556999278
+Microsoft | Principal Software Engineer | Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557139114
+Microsoft | Principal Software Engineer | Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557138274
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557008794
+Microsoft | Principal Software Engineer - Compute Graph Compiler | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557070151
+Microsoft | Principal Software Engineer(Edge) | Beijing, Beijing, CN; Suzhou, Jiangsu, CN | https://apply.careers.microsoft.com/careers/job/1970393557138928
+Microsoft | Principal Software Engineer(Microsoft Edge Team) | Beijing, Beijing, CN; Suzhou, Jiangsu, CN | https://apply.careers.microsoft.com/careers/job/1970393557138921
+Microsoft | Principal Software Engineer(Substrate Data Ingestion team) | Beijing, Beijing, CN; Suzhou, Jiangsu, CN | https://apply.careers.microsoft.com/careers/job/1970393557138117
+Microsoft | Principal Software Engineer, AI Gateway (Safety, Security & Privacy) | Redmond, WA, US; New York, NY, US; Mountain View, CA, US | https://apply.careers.microsoft.com/careers/job/1970393557138293
+Microsoft | Senior Security Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557130948
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557132526
+Microsoft | Senior Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557138286
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557056068
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557131726
+Microsoft | Senior Software Engineer - C++ | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557045507
+Microsoft | Senior Software Engineer - GSA Windows Client | IL | https://apply.careers.microsoft.com/careers/job/1970393557137454
+Microsoft | Senior Software Engineer(Edge) | Beijing, Beijing, CN; Suzhou, Jiangsu, CN | https://apply.careers.microsoft.com/careers/job/1970393557138925
+Microsoft | Senior Software Engineer(Microsoft Edge team) | Beijing, Beijing, CN; Suzhou, Jiangsu, CN | https://apply.careers.microsoft.com/careers/job/1970393557138923
+Microsoft | Senior Software Engineer-Windows Cloud Experiences Team | Suzhou, Jiangsu, CN | https://apply.careers.microsoft.com/careers/job/1970393557139200
+Microsoft | Software Engineer 2 - CoreAI | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557054056
+Microsoft | Software Engineer 2 - Engineering Systems | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557139031
+Microsoft | Software Engineer 2(Edge) | Beijing, Beijing, CN; Suzhou, Jiangsu, CN | https://apply.careers.microsoft.com/careers/job/1970393557138932
+Microsoft | Software Engineer II | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557075113
+Microsoft | Software Engineer II/Senior Software Engineer - CTJ - TS/SCI | Reston, VA, US; Redmond, WA, US; MD, US (+1 more) | https://apply.careers.microsoft.com/careers/job/1970393557139028
+Microsoft | Software Engineer Security | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557054037
+OpenAI | Software Engineer, Integrity Foundations - London | London, UK | https://jobs.ashbyhq.com/openai/46703db4-6023-4ac6-93a8-22dc95009945
+Palantir | Forward Deployed Software Engineer - Commercial | Warsaw, Poland | https://jobs.lever.co/palantir/a20e5085-3a36-497e-bf09-11de7f3cb87e
+Reddit | Backend Engineer III, User Safety | Remote - United States | https://job-boards.greenhouse.io/reddit/jobs/8263445
+Robinhood | Senior Software Engineer Web, Crypto Transfers | Menlo Park, CA; New York, NY | https://boards.greenhouse.io/robinhood/jobs/8476413?t=gh_src=&gh_jid=8476413
+Robinhood | Senior Software Engineer, Agentic Trading. | Menlo Park, CA | https://boards.greenhouse.io/robinhood/jobs/8488643?t=gh_src=&gh_jid=8488643
+Robinhood | Staff Software Engineer Web, Crypto Transfers | Menlo Park, CA; New York, NY | https://boards.greenhouse.io/robinhood/jobs/8476404?t=gh_src=&gh_jid=8476404
+Salesforce | Lead Forward Deployed Engineer, Italian Speaking | Italy - Milan | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Italy---Milan/Lead-Forward-Deployed-Engineer--Italian-Speaking_JR370101
+Salesforce | Software Engineer Infrastructure and Distributed Systems | California - San Francisco | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Software-Engineer-Infrastructure-and-Distributed-Systems_JR368687
+Salesforce | Staff & Senior Staff Software Engineer, Data Platform - Slack | 4 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Staff---Senior-Staff-Data-Platform-Engineer---Slack_JR365133-1
+Snowflake | Lead Forward Deployed Engineer | IN-Bangalore-MSO; IN-Pune | https://jobs.ashbyhq.com/snowflake/ed2af114-3dd7-4f9d-8c26-24dd4b26a754
+SpaceX | Full Stack Analyst, Marketing | San Francisco, CA | https://boards.greenhouse.io/spacex/jobs/8983424002?gh_jid=8983424002
+SpaceX | Full Stack Analyst, Marketing | New York City, NY | https://boards.greenhouse.io/spacex/jobs/8989101002?gh_jid=8989101002
+SpaceX | Full Stack Analyst, Marketing | Austin, TX | https://boards.greenhouse.io/spacex/jobs/8989102002?gh_jid=8989102002
+SpaceX | Full Stack Analyst, Marketing | Bellevue, WA | https://boards.greenhouse.io/spacex/jobs/8989110002?gh_jid=8989110002

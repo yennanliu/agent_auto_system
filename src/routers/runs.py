@@ -5,12 +5,15 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from sqlalchemy import func, text
+from sqlalchemy import delete, func, text
 from sqlmodel import Session, select
 
-from src.auth import assert_can_run, require_user
+from src.auth import assert_can_run, request_token, require_user
+from src.auth import assert_job_visible as _assert_job_visible
+from src.auth import assert_run_visible as _assert_run_visible
+from src.automation.concurrency import ACTIVE_STATUSES
 from src.automation.launcher import launch_run
 from src.automation.registry import cancel as cancel_task
 from src.automation.report_render import REPORTS_ROOT
@@ -21,26 +24,50 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _assert_run_visible(run: Run, user: User) -> None:
-    """Non-admins may only touch their own runs; hide others as 404."""
-    if not user.is_admin and run.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Run not found")
-
-
 @router.post("/jobs/{job_id}/run", status_code=202)
 async def trigger_run(
     job_id: int,
+    request: Request,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
     job = session.get(Job, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    _assert_job_visible(job, user)
     assert_can_run(user, job.job_type)
 
     payload = json.loads(job.payload)
-    run_id = launch_run(job_id, job.job_type, payload, user_id=user.id, trigger="manual")
-    logger.info("Triggered run_id=%d for job_id=%d (%s)", run_id, job_id, job.job_type)
+    token = request_token(request)
+    if token is not None:
+        # The job may have been created in the UI with real-submit settings: the
+        # token path re-checks here, at the point of no return.
+        from src import rate_limit
+        from src.api_tokens import may_submit
+        from src.side_effects import ALLOW, decide
+
+        # run:external is the owner's explicit grant of real submits to this token.
+        decision = ALLOW if may_submit(token) else decide(job.job_type, payload)
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=403, detail={"code": decision.code, "message": decision.reason}
+            )
+        retry_after = rate_limit.check(token.id)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limited: too many runs for this API token; retry in {int(retry_after)} s",
+                headers={"Retry-After": str(int(retry_after))},
+            )
+    run_id = launch_run(
+        job_id, job.job_type, payload, user_id=user.id,
+        trigger="api" if token else "manual",
+        api_token_id=token.id if token else None,
+    )
+    logger.info(
+        "Triggered run_id=%d for job_id=%d (%s)%s", run_id, job_id, job.job_type,
+        f" via API token {token.prefix}…" if token else "",
+    )
 
     return {"run_id": run_id, "status": "pending"}
 
@@ -55,7 +82,7 @@ async def cancel_run(
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
     _assert_run_visible(run, user)
-    if run.status not in ("pending", "running"):
+    if run.status not in ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="Run is not active")
 
     was_cancelled = cancel_task(run_id)
@@ -138,6 +165,7 @@ def list_runs(
             "job_type": job.job_type if job else "unknown",
             "owner": owners.get(run.user_id),
             "status": run.status,
+            "trigger": run.trigger,
             "result": run.result,
             "log": run.log,
             "started_at": run.started_at,
@@ -172,7 +200,7 @@ def delete_run(
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
     _assert_run_visible(run, user)
-    if run.status in ("pending", "running"):
+    if run.status in ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="Cannot delete a run that is in progress")
     session.delete(run)
     session.commit()
@@ -191,9 +219,38 @@ def get_run(
     return run
 
 
+@router.get("/runs/{run_id}/summary")
+def get_run_summary(
+    run_id: int,
+    log_tail: int = Query(20, ge=0, le=100),
+    items: int = Query(10, ge=0, le=50),
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    """A bounded (< 8 KB) view of a run for API / MCP callers: status, quality
+    signals, cost, a log tail and a trimmed result. See src/run_summary.py."""
+    from src.run_summary import summarize
+
+    run = session.get(Run, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    _assert_run_visible(run, user)
+    return summarize(run, session.get(Job, run.job_id), log_tail=log_tail, items=items)
+
+
 @router.get("/runs/{run_id}/report.pdf")
-def get_run_report(run_id: int):
+def get_run_report(
+    run_id: int,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
     """Serve the generated PDF report for a run (profit_health_check)."""
+    # Ownership is checked on the Run row before the file is touched: the PDF is
+    # keyed by run id alone, so a logged-in session is not enough.
+    run = session.get(Run, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    _assert_run_visible(run, user)
     path = REPORTS_ROOT / f"{run_id}.pdf"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="No PDF report for this run")
@@ -259,24 +316,33 @@ async def stream_run(
     _assert_run_visible(run, user)
     _engine = get_engine()
 
+    def _load() -> Run | None:
+        with Session(_engine) as s:
+            return s.get(Run, run_id)
+
     async def event_generator():
         last_status = None
         last_log_count = 0
+        last_log_raw: str | None = None
+        current_log: list = []
         try:
             while True:
-                with Session(_engine) as s:
-                    run = s.get(Run, run_id)
+                # Off the event loop, so one slow read can't stall other requests.
+                run = await asyncio.to_thread(_load)
 
                 if run is None:
                     yield f"data: {json.dumps({'error': 'run not found'})}\n\n"
                     break
 
-                current_log: list = []
-                if run.log:
-                    try:
-                        current_log = json.loads(run.log)
-                    except json.JSONDecodeError:
-                        pass
+                # Re-parse the (growing) log only when it actually changed.
+                if run.log != last_log_raw:
+                    last_log_raw = run.log
+                    current_log = []
+                    if run.log:
+                        try:
+                            current_log = json.loads(run.log)
+                        except json.JSONDecodeError:
+                            pass
 
                 status_changed = run.status != last_status
                 new_entries = current_log[last_log_count:]
@@ -322,104 +388,102 @@ def bulk_delete_runs(
     user: User = Depends(require_user),
 ):
     if delete_all:
-        stmt = select(Run).where(Run.status.not_in(["pending", "running"]))
+        stmt = delete(Run).where(Run.status.not_in(ACTIVE_STATUSES))
     elif ids:
         id_list = [int(i) for i in ids.split(",") if i.strip().isdigit()]
         if not id_list:
             return {"deleted": 0}
-        stmt = select(Run).where(Run.id.in_(id_list)).where(
-            Run.status.not_in(["pending", "running"])
+        stmt = delete(Run).where(Run.id.in_(id_list)).where(
+            Run.status.not_in(ACTIVE_STATUSES)
         )
     else:
         return {"deleted": 0}
     if not user.is_admin:
         stmt = stmt.where(Run.user_id == user.id)  # users only delete their own
-    runs = session.exec(stmt).all()
-
-    for run in runs:
-        session.delete(run)
+    # Set-based delete: no ORM cascades on Run, so this avoids loading every
+    # row's log/result/checkpoint blobs just to delete them one by one.
+    deleted = session.exec(stmt.execution_options(synchronize_session=False)).rowcount
     session.commit()
-    return {"deleted": len(runs)}
+    return {"deleted": deleted}
 
 
 @router.get("/stats")
-def get_stats(days: int = 7):
+def get_stats(days: int = 7, user: User = Depends(require_user)):
     engine = get_engine()
+    # Non-admins get stats over their own runs only (same scoping as GET /runs).
+    # `own`/`own_r` are constant SQL fragments (never user input); the user id is
+    # always passed as the bound `:uid` parameter.
+    own = "" if user.is_admin else " AND user_id = :uid"
+    own_r = "" if user.is_admin else " AND r.user_id = :uid"
+    uid = {} if user.is_admin else {"uid": user.id}
     today = datetime.now(UTC).date()
     # Selectable trend window; clamp to a small allowlist to keep the query cheap.
     if days not in (7, 14, 30):
         days = 7
 
     with engine.connect() as conn:
-        total_runs = conn.execute(text("SELECT COUNT(*) FROM run")).scalar() or 0
-        if not total_runs:
-            return _empty_stats(days)
-
-        # Overall counts, token totals, and average duration
-        row = conn.execute(text("""
+        # One scan of `run` for the overall counts, token/cost totals, average
+        # duration, eval trust (how scores were produced), retry reliability and
+        # the cross-model fallback + validation gate (Tier 2 columns).
+        # A trustworthy quality number is one graded by an independent LLM judge;
+        # heuristic fallbacks and self-graded runs (flagged in eval_notes) do not count.
+        row = conn.execute(text(f"""
             SELECT
+                COUNT(*),
                 SUM(CASE WHEN status='success' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN status='failed'  THEN 1 ELSE 0 END),
-                SUM(CASE WHEN status IN ('pending','running') THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status IN ('pending','queued','running') THEN 1 ELSE 0 END),
                 SUM(COALESCE(tokens_in,  0)),
                 SUM(COALESCE(tokens_out, 0)),
                 SUM(COALESCE(cost_usd,   0.0)),
                 AVG(CASE WHEN finished_at IS NOT NULL AND status IN ('success','failed')
                     THEN (julianday(finished_at) - julianday(started_at)) * 86400 END),
                 AVG(eval_score),
-                AVG(eval_confidence)
-            FROM run
-        """)).fetchone()
-
-        n_success, n_failed, n_active = row[0] or 0, row[1] or 0, row[2] or 0
-        total_tokens_in  = row[3] or 0
-        total_tokens_out = row[4] or 0
-        total_cost       = row[5] or 0.0
-        avg_dur          = round(row[6], 1) if row[6] is not None else 0
-        avg_eval_score   = round(row[7], 1) if row[7] is not None else None
-        avg_eval_conf    = round(row[8], 2) if row[8] is not None else None
-
-        # Eval trust (how the scores were produced) + retry reliability.
-        # A trustworthy quality number is one graded by an independent LLM judge;
-        # heuristic fallbacks and self-graded runs (flagged in eval_notes) do not count.
-        trust = conn.execute(text("""
-            SELECT
+                AVG(eval_confidence),
                 SUM(CASE WHEN eval_score IS NOT NULL THEN 1 ELSE 0 END),
                 SUM(CASE WHEN eval_score IS NOT NULL AND eval_method='llm' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN eval_score IS NOT NULL AND COALESCE(eval_method,'heuristic')!='llm' THEN 1 ELSE 0 END),
                 SUM(CASE WHEN eval_score IS NOT NULL AND eval_method='llm'
                     AND (eval_notes IS NULL OR eval_notes NOT LIKE '%self-graded%') THEN 1 ELSE 0 END),
                 SUM(CASE WHEN COALESCE(retry_count, 0) > 0 THEN 1 ELSE 0 END),
-                AVG(COALESCE(retry_count, 0))
-            FROM run
-        """)).fetchone()
-
-        eval_scored      = trust[0] or 0
-        eval_llm         = trust[1] or 0
-        eval_heuristic   = trust[2] or 0
-        eval_independent = trust[3] or 0
-        retried_runs     = trust[4] or 0
-        avg_retries      = round(trust[5], 2) if trust[5] is not None else 0
-
-        # Cross-model fallback + validation gate reliability (Tier 2 columns).
-        rel = conn.execute(text("""
-            SELECT
+                AVG(COALESCE(retry_count, 0)),
                 SUM(CASE WHEN fallback_used=1 THEN 1 ELSE 0 END),
                 SUM(CASE WHEN validation_passed IS NOT NULL THEN 1 ELSE 0 END),
                 SUM(CASE WHEN validation_passed=0 THEN 1 ELSE 0 END)
             FROM run
-        """)).fetchone()
-        fallback_runs    = rel[0] or 0
-        validated_runs   = rel[1] or 0
-        validation_fails = rel[2] or 0
+            WHERE 1=1{own}
+        """), uid).fetchone()
+
+        total_runs = row[0] or 0
+        if not total_runs:
+            return _empty_stats(days)
+
+        n_success, n_failed, n_active = row[1] or 0, row[2] or 0, row[3] or 0
+        total_tokens_in  = row[4] or 0
+        total_tokens_out = row[5] or 0
+        total_cost       = row[6] or 0.0
+        avg_dur          = round(row[7], 1) if row[7] is not None else 0
+        avg_eval_score   = round(row[8], 1) if row[8] is not None else None
+        avg_eval_conf    = round(row[9], 2) if row[9] is not None else None
+
+        eval_scored      = row[10] or 0
+        eval_llm         = row[11] or 0
+        eval_heuristic   = row[12] or 0
+        eval_independent = row[13] or 0
+        retried_runs     = row[14] or 0
+        avg_retries      = round(row[15], 2) if row[15] is not None else 0
+
+        fallback_runs    = row[16] or 0
+        validated_runs   = row[17] or 0
+        validation_fails = row[18] or 0
 
         # Duration percentiles from the stored/backfilled column. SQLite has no
         # PERCENTILE(); fetch the durations once and compute nth-of-count in
         # Python — one roundtrip and one sort instead of a count + two sorts.
         durations = sorted(
             row[0] for row in conn.execute(text(
-                "SELECT duration_secs FROM run WHERE duration_secs IS NOT NULL"
-            ))
+                f"SELECT duration_secs FROM run WHERE duration_secs IS NOT NULL{own}"
+            ), uid)
         )
         n_dur = len(durations)
 
@@ -433,7 +497,7 @@ def get_stats(days: int = 7):
         p95_dur = _percentile(0.95)
 
         # By type: counts + weighted average duration per job_type
-        type_rows = conn.execute(text("""
+        type_rows = conn.execute(text(f"""
             SELECT
                 COALESCE(j.job_type, 'unknown') AS jtype,
                 r.status,
@@ -445,13 +509,14 @@ def get_stats(days: int = 7):
                 SUM(CASE WHEN COALESCE(r.retry_count, 0) > 0 THEN 1 ELSE 0 END) AS n_retried
             FROM run r
             LEFT JOIN job j ON r.job_id = j.id
+            WHERE 1=1{own_r}
             GROUP BY jtype, r.status
-        """)).fetchall()
+        """), uid).fetchall()
 
         by_type: dict = {}
         for jtype, status, cnt, sum_dur, cnt_dur, n_retried in type_rows:
             bt = by_type.setdefault(jtype, {
-                "total": 0, "success": 0, "failed": 0, "pending": 0, "running": 0,
+                "total": 0, "success": 0, "failed": 0, "pending": 0, "queued": 0, "running": 0,
                 "retried": 0, "_sum_dur": 0.0, "_cnt_dur": 0,
             })
             bt["total"] += cnt
@@ -465,7 +530,7 @@ def get_stats(days: int = 7):
             bt["avg_duration"] = round(sd / cd, 1) if cd else 0
 
         # By provider
-        prov_rows = conn.execute(text("""
+        prov_rows = conn.execute(text(f"""
             SELECT
                 COALESCE(llm_provider, 'unknown') AS provider,
                 COUNT(*) AS runs,
@@ -473,8 +538,9 @@ def get_stats(days: int = 7):
                 SUM(COALESCE(tokens_out, 0)),
                 SUM(COALESCE(cost_usd,   0.0))
             FROM run
+            WHERE 1=1{own}
             GROUP BY COALESCE(llm_provider, 'unknown')
-        """)).fetchall()
+        """), uid).fetchall()
 
         by_provider: dict = {}
         for provider, runs, ti, to_, cost in prov_rows:
@@ -483,18 +549,8 @@ def get_stats(days: int = 7):
                 "cost_usd": round(cost or 0.0, 6), "models": [],
             }
 
-        model_rows = conn.execute(text("""
-            SELECT DISTINCT COALESCE(llm_provider, 'unknown'), llm_model
-            FROM run WHERE llm_model IS NOT NULL
-        """)).fetchall()
-        for provider, model in model_rows:
-            if provider in by_provider:
-                by_provider[provider]["models"].append(model)
-        for bp in by_provider.values():
-            bp["models"].sort()
-
         # Per-model detailed breakdown
-        model_detail_rows = conn.execute(text("""
+        model_detail_rows = conn.execute(text(f"""
             SELECT
                 COALESCE(llm_provider, 'unknown') AS provider,
                 COALESCE(llm_model, 'unknown') AS model,
@@ -512,21 +568,29 @@ def get_stats(days: int = 7):
                 SUM(CASE WHEN COALESCE(retry_count, 0) > 0 THEN 1 ELSE 0 END) AS n_retried,
                 SUM(CASE WHEN fallback_used=1 THEN 1 ELSE 0 END) AS n_fallback
             FROM run
-            WHERE llm_model IS NOT NULL
+            WHERE llm_model IS NOT NULL{own}
             GROUP BY provider, model
             ORDER BY cost DESC
-        """)).fetchall()
+        """), uid).fetchall()
+
+        # Each provider's model list comes from the same GROUP BY (no extra scan).
+        for prov, model, *_ in model_detail_rows:
+            if prov in by_provider:
+                by_provider[prov]["models"].append(model)
+        for bp in by_provider.values():
+            bp["models"].sort()
 
         by_model: dict = {}
-        for (prov, model, runs, n_success, ti, tot, cost, avg_dur, avg_score,
+        for (prov, model, runs, m_success, ti, tot, cost, avg_dur, avg_score,
              avg_conf, n_scored, n_llm, n_retried, n_fallback) in model_detail_rows:
-            n_success = n_success or 0
+            # m_success, not n_success: the overall count is still read below.
+            m_success = m_success or 0
             cost = round(cost or 0.0, 6)
             avg_score_r = round(avg_score, 1) if avg_score is not None else None
             by_model.setdefault(prov, []).append({
                 "model": model,
                 "runs": runs,
-                "success": n_success,
+                "success": m_success,
                 "tokens_in": ti or 0,
                 "tokens_out": tot or 0,
                 "cost_usd": cost,
@@ -538,9 +602,9 @@ def get_stats(days: int = 7):
                 "retried": n_retried or 0,
                 "fallback": n_fallback or 0,
                 # Cost efficiency: $/successful run and $ per quality point (Tier 3)
-                "cost_per_success": round(cost / n_success, 6) if n_success else None,
-                "cost_per_quality": round(cost / (n_success * avg_score_r), 8)
-                    if n_success and avg_score_r else None,
+                "cost_per_success": round(cost / m_success, 6) if m_success else None,
+                "cost_per_quality": round(cost / (m_success * avg_score_r), 8)
+                    if m_success and avg_score_r else None,
             })
 
         # N-day trend with cost / tokens / quality per day (only days with runs;
@@ -550,7 +614,7 @@ def get_stats(days: int = 7):
         # started_at is stored as an ISO string, so a date-string bound compares
         # correctly (and dodges the Python 3.12 sqlite date-adapter deprecation).
         since_date = (today - timedelta(days=days - 1)).isoformat()
-        trend_rows = conn.execute(text("""
+        trend_rows = conn.execute(text(f"""
             SELECT
                 DATE(started_at) AS day,
                 COUNT(*) AS total,
@@ -560,9 +624,9 @@ def get_stats(days: int = 7):
                 SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)),
                 AVG(eval_score)
             FROM run
-            WHERE started_at >= :since
+            WHERE started_at >= :since{own}
             GROUP BY DATE(started_at)
-        """), {"since": since_date}).fetchall()
+        """), {"since": since_date, **uid}).fetchall()
 
         trend_map = {
             row[0]: {

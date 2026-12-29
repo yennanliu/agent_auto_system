@@ -1,6 +1,13 @@
 import asyncio
 import contextvars
+import json
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+
+from src.automation.redact import redact_text
+
+# A Playwright error carries its whole call log; the run log needs the gist.
+_MAX_FAILURE_CHARS = 300
 
 
 def kickoff_crew(crew, inputs: dict):
@@ -9,8 +16,11 @@ def kickoff_crew(crew, inputs: dict):
     crewai >= 1.14.5's ``AgentExecutor.invoke`` returns a coroutine whenever an
     asyncio loop is running in the calling thread, and the sync kickoff then
     raises. Playwright's sync API keeps such a loop alive, so crews called from
-    browser callbacks (the apply flows' relevance gates) must run on a fresh,
-    loop-free worker thread. Context vars are carried over.
+    browser callbacks (relevance gates, screening answers, resume tailoring) must
+    run on a fresh, loop-free worker thread. Context vars are carried over. Those
+    callbacks catch the error and the gates fail open, so a direct ``.kickoff()``
+    would apply to every job unfiltered: flows always call this instead
+    (enforced by ``tests/unit/test_flow_utils.py``).
     """
     try:
         asyncio.get_running_loop()
@@ -45,9 +55,45 @@ def tool_failure_messages(result) -> list[str]:
 
     A crew can finish "successfully" after an agent narrates around a failed tool
     call; crewai >= 1.15 records those on ``CrewOutput.tool_failures``. Returns
-    ``[]`` for results that don't carry the field.
+    ``[]`` for results that don't carry the field. Repeats are folded into one
+    line with a count, and long messages are cut.
     """
     failures = getattr(result, "tool_failures", None)
     if not isinstance(failures, list):
         return []
-    return [f"Tool '{f.tool_name}' failed: {f.message}" for f in failures]
+    lines = Counter(f"Tool '{f.tool_name}' failed: {_one_line(f.message)}" for f in failures)
+    return [line if n == 1 else f"{line} (×{n})" for line, n in lines.items()]
+
+
+def _one_line(message) -> str:
+    # Mask first: redact finds header lines by their line start, which joining removes.
+    text = " ".join(redact_text(str(message)).split())
+    return text if len(text) <= _MAX_FAILURE_CHARS else text[:_MAX_FAILURE_CHARS - 1] + "…"
+
+
+def parse_json_obj(text: str, key: str) -> dict | None:
+    """Best-effort extract a JSON object containing ``key`` from LLM text.
+    Tolerates ```json fences and surrounding prose; None if nothing usable."""
+    if not text:
+        return None
+    candidates = [text]
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start:end + 1])
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(obj, dict) and key in obj:
+            return obj
+    return None
+
+
+def parse_verdict(text: str, truthy_words: tuple[str, ...]) -> dict | None:
+    """{"relevant": bool, "reason": str} from LLM text; a string ``relevant``
+    is true iff it is one of ``truthy_words``. None → caller fails open."""
+    obj = parse_json_obj(text, "relevant")
+    if obj is not None and isinstance(obj["relevant"], str):
+        obj["relevant"] = obj["relevant"].strip().lower() in truthy_words
+    return obj

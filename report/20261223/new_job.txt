@@ -1,0 +1,22 @@
+Amazon | Senior Simulation Software Development Engineer (Robotics), RIVR, Robot Platform Team | Zurich, CH | https://www.amazon.jobs/en/jobs/10636424/senior-simulation-software-development-engineer-robotics-rivr-robot-platform-team
+Amazon | Senior Software Development Engineer, AtoZ Learn | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10637064/senior-software-development-engineer-atoz-learn
+Amazon | Software Development Engineer II, Amazon Security Data Engineering, BOAT | Herndon, VA, US | https://www.amazon.jobs/en/jobs/10636599/software-development-engineer-ii-amazon-security-data-engineering-boat
+Amazon | Software Development Engineer II, Relay Fleet Technology | Gurugram, HR, IN | https://www.amazon.jobs/en/jobs/10636916/software-development-engineer-ii-relay-fleet-technology
+Amazon | Software Development Engineer III, Controllership Engineering | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10637092/software-development-engineer-iii-controllership-engineering
+Amazon | Software Development Engineer, AFX RAI | Boston, MA, US | https://www.amazon.jobs/en/jobs/10634487/software-development-engineer-afx-rai
+Amazon | Software Development Engineer, AWS Central SDE Team | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10636899/software-development-engineer-aws-central-sde-team
+Amazon | Sr. Robotics Software Engineer, Fauna | New York, NY, US | https://www.amazon.jobs/en/jobs/10637039/sr-robotics-software-engineer-fauna
+Databricks | AI FDE (Forward Deployed Engineer), Master’s/PhD New Grad (2027) | New York City, New York; San Francisco, California | https://databricks.com/company/careers/open-positions/job?gh_jid=8975456002
+Microsoft | CoreAI Software Engineer | Prague, Prague, CZ | https://apply.careers.microsoft.com/careers/job/1970393557140130
+Microsoft | Principal Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557136334
+Microsoft | Senior AI Engineer | Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557140203
+Microsoft | Software Engineer IDNA | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556932425
+Microsoft | Software Engineer II | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557140417
+MongoDB | Software Engineer 3, Atlas Growth | Dublin, Ireland | https://www.mongodb.com/careers/job/?gh_jid=8487669
+Robinhood | Senior Software Engineer, Agentic Apps | Menlo Park, CA; New York, NY | https://boards.greenhouse.io/robinhood/jobs/8507819?t=gh_src=&gh_jid=8507819
+Rocket Lab | Ground Software Engineer II | Auckland, NZ | https://job-boards.greenhouse.io/rocketlab/jobs/7827845003
+Salesforce | Forward Deployed Engineer | Norway - Oslo | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Norway---Oslo/Forward-Deployed-Engineer_JR373378
+Salesforce | LMTS - Lead AI/ML Engineer (LLM Post-Training) | 2 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/India---Bangalore/LMTS---Lead-AI-ML-Engineer--LLM-Post-Training-_JR368314
+Salesforce | Senior Software Engineer - Recover Team, Platform Security | Israel - Tel Aviv | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Israel---Tel-Aviv/Senior-Software-Engineer---Recover-Team--Platform-Security_JR372898
+Salesforce | Software Engineer SMTS | 3 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Software-Engineer-SMTS_JR373274
+Stripe | Staff Software Engineer, Network Primitives | New York, NY | https://stripe.com/jobs/search?gh_jid=8470904
