@@ -4,7 +4,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage, kickoff_crew, parse_verdict
+from src.automation.flows.utils import UsageMeter, kickoff_crew, parse_verdict
 from src.automation.progress import append_log
 from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.crews.tasker_apply_crew.crew import TaskerProposalCrew
@@ -76,7 +76,8 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
             append_log(self.state.run_id,
                        f"No LLM available ({exc}); using default proposal template.")
 
-        usage_acc = {"prompt_tokens": 0, "completion_tokens": 0}
+        meter = UsageMeter()
+        meter.track(llm)
 
         def proposal_fn(title: str, description: str) -> str:
             if llm is None:
@@ -93,9 +94,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
                     "proposal_template": template,
                     "previous_error": self.state.previous_error,
                 })
-                u = extract_usage(result)
-                usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
-                usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
+                meter.add(result)
                 text = result.raw if hasattr(result, "raw") else str(result)
                 return (text or "").strip() or template
             except Exception as exc:  # noqa: BLE001 — never fail a case on text-gen
@@ -125,9 +124,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
                     "case_title": title,
                     "case_description": description,
                 })
-                u = extract_usage(result)
-                usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
-                usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
+                meter.add(result)
                 return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
             relevance_fn = RelevanceGate(
@@ -146,6 +143,6 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
         )
 
         report_gate(result, relevance_fn)
-        self.state.usage = usage_acc
+        self.state.usage = meter.total
         append_log(self.state.run_id, "Tasker apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

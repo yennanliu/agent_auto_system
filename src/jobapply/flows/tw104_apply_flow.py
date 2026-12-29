@@ -5,7 +5,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage, kickoff_crew, parse_json_obj, parse_verdict
+from src.automation.flows.utils import UsageMeter, kickoff_crew, parse_json_obj, parse_verdict
 from src.automation.progress import append_log
 from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.crews.tw104_area_crew.crew import TW104AreaCrew
@@ -94,7 +94,7 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
 
     @listen(validate_payload)
     def execute_apply(self, _):
-        usage_acc = {"prompt_tokens": 0, "completion_tokens": 0}
+        meter = UsageMeter()
 
         # The LLM (whichever provider/model the run selected) powers two optional
         # steps: enriching a free-form area into 104 codes, and the relevance
@@ -115,13 +115,8 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
                 except Exception as exc:  # noqa: BLE001
                     llm_box["error"] = exc
                     append_log(self.state.run_id, f"No LLM available ({exc}).")
-                llm_box["llm"] = llm
+                llm_box["llm"] = meter.track(llm)
             return llm_box["llm"]
-
-        def _acc_usage(result) -> None:
-            u = extract_usage(result)
-            usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
-            usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
 
         # ── Area: name/typo/English → 104 code(s). Static table first; the LLM
         # only runs for tokens the table misses (rare), so common inputs are free.
@@ -133,7 +128,7 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
                 "raw_input": unresolved,
                 "valid_areas": ", ".join(CANONICAL_NAMES),
             })
-            _acc_usage(result)
+            meter.add(result)
             text = (result.raw if hasattr(result, "raw") else str(result)) or ""
             names = _parse_areas(text)
             return ", ".join(names)
@@ -159,7 +154,7 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
                     "job_title": title,
                     "job_meta": meta,
                 })
-                _acc_usage(result)
+                meter.add(result)
                 return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
             relevance_fn = RelevanceGate(
@@ -183,10 +178,10 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
             answer_fn=answer_fn,
         )
         attach_llm_answers(result, answer_fn)
-        for key in usage_acc:
-            usage_acc[key] += answer_usage.get(key, 0)
+        for key in meter.total:
+            meter.total[key] += answer_usage.get(key, 0)
 
         report_gate(result, relevance_fn)
-        self.state.usage = usage_acc
+        self.state.usage = meter.total
         append_log(self.state.run_id, "104 apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

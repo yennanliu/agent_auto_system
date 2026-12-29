@@ -50,6 +50,46 @@ def extract_usage(result) -> dict:
     }
 
 
+def _llm_tokens(llm) -> tuple[int, int] | None:
+    """``(prompt, completion)`` tokens an LLM object has used so far; None when
+    it doesn't count them (a test double)."""
+    try:
+        s = llm.get_token_usage_summary()
+        tokens = (s.prompt_tokens or 0, s.completion_tokens or 0)
+    except Exception:  # noqa: BLE001 — not a crewai LLM, or no counter
+        return None
+    return tokens if all(isinstance(t, int) for t in tokens) else None
+
+
+class UsageMeter:
+    """Token usage of a flow that starts several crews.
+
+    crewai counts tokens per LLM object, cumulatively, and a kickoff result reports
+    that running total. Adding results up counts the first call again on every later
+    one, so the totals are read from the tracked LLMs instead. ``total`` is one dict,
+    updated in place."""
+
+    def __init__(self):
+        self.total = {"prompt_tokens": 0, "completion_tokens": 0}
+        self._llms: list = []
+
+    def track(self, llm):
+        """Count ``llm``'s tokens from now on; returns it. None is ignored."""
+        if llm is not None and not any(llm is known for known in self._llms):
+            self._llms.append(llm)
+        return llm
+
+    def add(self, result) -> None:
+        """Call after every kickoff that used a tracked LLM."""
+        totals = [t for t in map(_llm_tokens, self._llms) if t]
+        if totals:
+            self.total["prompt_tokens"] = sum(t[0] for t in totals)
+            self.total["completion_tokens"] = sum(t[1] for t in totals)
+            return
+        for key, n in extract_usage(result).items():
+            self.total[key] += n
+
+
 def tool_failure_messages(result) -> list[str]:
     """One human-readable line per tool failure crewai recorded during a kickoff.
 

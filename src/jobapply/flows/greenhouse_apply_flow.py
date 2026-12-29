@@ -6,7 +6,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage, kickoff_crew
+from src.automation.flows.utils import UsageMeter, kickoff_crew
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
 from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
@@ -91,16 +91,6 @@ def _parse_check(text: str) -> tuple[bool, str]:
     return _truthy(obj["supported"]), str(obj.get("reason") or "").strip()
 
 
-def _llm_tokens(llm) -> tuple[int, int] | None:
-    """``(prompt, completion)`` tokens an LLM object has used so far; None when
-    it doesn't count them."""
-    try:
-        s = llm.get_token_usage_summary()
-        return int(s.prompt_tokens or 0), int(s.completion_tokens or 0)
-    except Exception:  # noqa: BLE001 — not a crewai LLM (a test double), or no counter
-        return None
-
-
 def _checker_llm(state, log):
     """The LLM that re-reads a drafted answer: another model of the run's
     provider when it has one (a model checking its own draft tends to agree with
@@ -178,7 +168,7 @@ def build_llm_callbacks(state) -> tuple:
     ``candidate_background`` is set or ``answer_from_resume`` found résumé text;
     ``tailor_fn`` is None unless ``tailor_resume`` is. Shared by the Greenhouse and multi-ATS apply flows; the LLM is resolved
     lazily, so a run using neither makes no LLM call."""
-    usage_acc = {"prompt_tokens": 0, "completion_tokens": 0}
+    meter = UsageMeter()
 
     # The LLM powers two optional steps — the relevance gate and screening
     # answers. It's resolved lazily, so a run using neither makes no LLM call.
@@ -198,22 +188,8 @@ def build_llm_callbacks(state) -> tuple:
                 llm_box["error"] = exc
                 append_log(state.run_id, f"No LLM available ({exc}).")
             llm_box["llm"] = llm
-            used_llms.append(llm)
+            meter.track(llm)
         return llm_box["llm"]
-
-    used_llms: list = []    # every LLM these callbacks call
-
-    def _acc_usage(result) -> None:
-        # crewai counts tokens per LLM object, cumulatively, and a kickoff result
-        # reports that running total: read the totals, never add up results.
-        totals = [t for t in (_llm_tokens(m) for m in used_llms) if t]
-        if totals:
-            usage_acc["prompt_tokens"] = sum(t[0] for t in totals)
-            usage_acc["completion_tokens"] = sum(t[1] for t in totals)
-            return
-        u = extract_usage(result)
-        usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
-        usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
 
     # ── Relevance gate (optional second filter before applying) ──
     task_filter = (state.task_filter or "").strip()
@@ -231,7 +207,7 @@ def build_llm_callbacks(state) -> tuple:
                 "job_title": title,
                 "job_meta": meta,
             })
-            _acc_usage(result)
+            meter.add(result)
             return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
         relevance_fn = RelevanceGate(
@@ -262,14 +238,14 @@ def build_llm_callbacks(state) -> tuple:
                 """Fail closed: no checker, or no clear yes, drops the answer."""
                 if "llm" not in checker_box:
                     checker_box["llm"] = _checker_llm(state, lambda m: append_log(state.run_id, m))
-                    used_llms.append(checker_box["llm"])
+                    meter.track(checker_box["llm"])
                 if checker_box["llm"] is None:
                     return False, "no model available to check the answer"
                 try:
                     result = kickoff_crew(
                         AnswerCheckCrew(llm=checker_box["llm"]).crew(),
                         {**inputs, "answer": answer, "evidence": evidence})
-                    _acc_usage(result)
+                    meter.add(result)
                     return _parse_check((result.raw if hasattr(result, "raw") else str(result)) or "")
                 except Exception as exc:  # noqa: BLE001
                     return False, f"the check failed ({exc})"
@@ -316,7 +292,7 @@ def build_llm_callbacks(state) -> tuple:
                         "candidate_background": facts,
                     }
                     result = kickoff_crew(GreenhouseAnswerCrew(llm=llm).crew(), inputs)
-                    _acc_usage(result)
+                    meter.add(result)
                     answer, evidence = _parse_grounded(
                         (result.raw if hasattr(result, "raw") else str(result)) or "")
                     if not answer:
@@ -371,7 +347,7 @@ def build_llm_callbacks(state) -> tuple:
                         "avoid": ", ".join(plan.unsupported) or "(none)",
                         "feedback": feedback,
                     })
-                    _acc_usage(result)
+                    meter.add(result)
                     return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
                 text = tailor_with_checks(ask, resume_text, jd, supplement, identity,
@@ -392,7 +368,7 @@ def build_llm_callbacks(state) -> tuple:
                 return "" if "NO_DOCUMENT" in text[:40] else text
 
             tailor_fn = Tailor(rewrite=rewrite, read_pdf=read_pdf)
-    return relevance_fn, answer_fn, tailor_fn, usage_acc
+    return relevance_fn, answer_fn, tailor_fn, meter.total
 
 
 class GreenhouseApplyState(BaseModel):

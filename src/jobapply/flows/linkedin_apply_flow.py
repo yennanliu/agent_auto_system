@@ -4,7 +4,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage, kickoff_crew, parse_verdict
+from src.automation.flows.utils import UsageMeter, kickoff_crew, parse_verdict
 from src.automation.progress import append_log
 from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.crews.linkedin_keyword_crew.crew import LinkedInKeywordCrew
@@ -94,7 +94,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
 
     @listen(validate_payload)
     def execute_apply(self, _):
-        usage_acc = {"prompt_tokens": 0, "completion_tokens": 0}
+        meter = UsageMeter()
 
         # The LLM (whichever provider/model the run selected) powers two optional
         # steps: keyword expansion and the relevance gate. It's resolved lazily,
@@ -114,18 +114,13 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
                 except Exception as exc:  # noqa: BLE001
                     llm_box["error"] = exc
                     append_log(self.state.run_id, f"No LLM available ({exc}).")
-                llm_box["llm"] = llm
+                llm_box["llm"] = meter.track(llm)
             return llm_box["llm"]
-
-        def _acc_usage(result) -> None:
-            u = extract_usage(result)
-            usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
-            usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
 
         # ── Search terms: the user's own (split on , 、 ; newline) + optional LLM expansion ──
         terms = split_keywords(self.state.keywords)
         if self.state.expand_keywords:
-            terms = self._expand_terms(terms, _get_llm(), _acc_usage)
+            terms = self._expand_terms(terms, _get_llm(), meter.add)
         append_log(self.state.run_id,
                    f"Search terms ({len(terms)}): " + ", ".join(f"'{t}'" for t in terms))
 
@@ -145,7 +140,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
                     "job_title": title,
                     "job_meta": meta,
                 })
-                _acc_usage(result)
+                meter.add(result)
                 return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
             relevance_fn = RelevanceGate(
@@ -175,7 +170,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             resolve_external(result, log=lambda m: append_log(self.state.run_id, m))
 
         report_gate(result, relevance_fn)
-        self.state.usage = usage_acc
+        self.state.usage = meter.total
         append_log(self.state.run_id, "LinkedIn apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)
 
