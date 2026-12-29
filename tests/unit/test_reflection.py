@@ -1,5 +1,6 @@
 """Run reflections: what is written, where, and that it never breaks a run. No network."""
 import json
+import os
 from datetime import datetime
 
 import httpx
@@ -50,6 +51,16 @@ def test_outcome_and_needs_review(status, result, outcome, review):
     assert entry["result"] == outcome and rf.needs_review(entry) is review
 
 
+def test_unconfirmed_submits_make_a_run_partial():
+    # Run #1324: 44 submits never confirmed, reported as "完成".
+    jobs = [{"status": "unconfirmed"}, {"status": "needs_verification"}, {"status": "skipped"}]
+    for result in ({"unconfirmed_count": 2, "skipped": jobs}, {"skipped": jobs}):   # greenhouse_apply has no count
+        entry = _entry(result={**result, "warnings": ["w"] * 9})
+        assert entry["result"] == rf.PARTIAL and rf.needs_review(entry)
+        assert entry["items"]["pitfall"][0] == "送出後沒有看到確認：2 筆（雇主可能已收到，要人工確認）"
+    assert _entry(result={"unconfirmed_count": 0, "skipped": [{"status": "skipped"}]})["result"] == rf.DONE
+
+
 def test_lines_are_cut_emails_masked_and_secrets_refused():
     entry = _entry("failed", {"error": "x" * 900 + " mail a.b@example.com", "warnings": ["write to me@x.io " + "y" * 400]})
     lines = [x for found in entry["items"].values() for x in found]
@@ -64,6 +75,17 @@ def test_off_unless_a_repo_is_configured(monkeypatch):
     assert rf.config() is None and rf.record_run(1, "ats_apply", "success", {}) is None
     monkeypatch.setenv("REFLECT_REPO", "not a repo")
     assert rf.config() is None
+
+
+def test_the_test_suite_never_sees_the_developers_env_file(tmp_path):
+    # A real .env's REFLECT_REPO once made executor tests post to the real repo.
+    import crewai  # noqa: F401 — loads .env on import
+    from dotenv import load_dotenv
+
+    assert rf.config() is None
+    env = tmp_path / ".env"
+    env.write_text("AAS_TEST_LEAK=1\n")
+    assert load_dotenv(env) is False and "AAS_TEST_LEAK" not in os.environ
 
 
 class _GitHub:

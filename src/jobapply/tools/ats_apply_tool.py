@@ -76,6 +76,10 @@ USER_AGENT = "agent-auto-system/ats-apply"
 # Applications per board reached through a careers page (``expand_career_pages``)
 # when the run sets no ``max_per_board`` of its own.
 EXPANDED_BOARD_CAP = 3
+# A platform that asks for an e-mailed code this many times in a row is throttling us: stop
+# there for the rest of the run. 3 would have avoided 35 of the 65 codes seen up to
+# 2026-12-29 without losing one confirmed application; 2 would have lost four.
+CODE_STREAK_LIMIT = 3
 
 
 def job_ref(job: dict) -> str:
@@ -759,6 +763,8 @@ def run_ats_apply(
         scanned = filtered = 0
         per_board: dict[str, int] = {}
         scans: dict[str, int] = {}
+        code_streak: dict[str, int] = {}      # platform → e-mailed codes in a row
+        not_tried: dict[str, int] = {}        # platform → jobs left alone after the streak
         max_per_board = max(0, int(max_per_board or 0))
         max_scans_per_board = max(0, int(max_scans_per_board or 0))
         headless = os.getenv("ATS_HEADLESS", os.getenv("GREENHOUSE_HEADLESS", "0")) == "1"
@@ -782,6 +788,11 @@ def run_ats_apply(
                         # Listed even after the cap: they cost nothing to report.
                         manual.append({**job, "status": "manual",
                                        "reason": f"{adapter.label}: {why_manual}"})
+                        continue
+                    if code_streak.get(job["platform"], 0) >= CODE_STREAK_LIMIT:
+                        # Every further Submit would only leave one more job "pending".
+                        if not adapter.ledger_status(job, ledger):
+                            not_tried[job["platform"]] = not_tried.get(job["platform"], 0) + 1
                         continue
                     # Unconfirmed submissions may have reached the employer, so
                     # they use up the cap like confirmed ones.
@@ -863,6 +874,13 @@ def run_ats_apply(
                             entry = adapter.apply(_page(), job, answers, dry_run, log)
                         if job.get("resume"):
                             entry.setdefault("resume", job["resume"])
+                        if entry.get("status") == "needs_verification":
+                            code_streak[job["platform"]] = code_streak.get(job["platform"], 0) + 1
+                            if code_streak[job["platform"]] == CODE_STREAK_LIMIT:
+                                log(f"⚠ {adapter.label} asked for an e-mailed code {CODE_STREAK_LIMIT} "
+                                    f"times in a row — no more {adapter.label} jobs in this run")
+                        elif entry.get("submitted"):
+                            code_streak[job["platform"]] = 0
                         if entry.get("status") in ("prepared", "submitted"):
                             applied.append(entry)
                             per_board[board] = per_board.get(board, 0) + 1
@@ -890,6 +908,10 @@ def run_ats_apply(
                 if browser is not None:
                     close_quietly(browser)
 
+        for platform, n in not_tried.items():
+            # First: the list is cut, and this is why matching jobs were left out.
+            warnings.insert(0, f"{adapters[platform].label}: stopped after {CODE_STREAK_LIMIT} e-mailed "
+                               f"security codes in a row; {n} job(s) not tried — run again in a few hours")
         submitted_n = sum(1 for e in applied if e.get("submitted"))
         verb = "prepared (dry-run)" if dry_run else "submitted & confirmed"
         summary = (f"{scanned} matching job(s) scanned on {len(refs)} board(s)"

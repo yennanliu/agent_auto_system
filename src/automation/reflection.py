@@ -90,6 +90,15 @@ def _unanswered(result: dict) -> list[str]:
     return [f"必填題答不出來（{n} 個職缺）：{clean(q, 160)}" for q, n in seen.most_common(MAX_ITEMS)]
 
 
+def _unconfirmed(result: dict) -> int:
+    """Submits the site never confirmed: counted by the tool, or read off its rows."""
+    count = result.get("unconfirmed_count")
+    if isinstance(count, int):
+        return count
+    return sum(1 for job in result.get("skipped") or []
+               if isinstance(job, dict) and job.get("status") in ("unconfirmed", "needs_verification"))
+
+
 def make_entry(*, job_type: str, run_id: int, status: str, result: dict | None,
                job_name: str = "", metrics: dict | None = None, now: datetime | None = None) -> dict:
     """What one finished run is worth writing down, from its stored result and metrics."""
@@ -97,15 +106,18 @@ def make_entry(*, job_type: str, run_id: int, status: str, result: dict | None,
     metrics = metrics or {}
     warnings = [w for w in (result.get("warnings") or []) if isinstance(w, str)]
     error = result.get("error")
+    unconfirmed = _unconfirmed(result)
     if status != "success":
         outcome = FAILED
     else:
-        outcome = PARTIAL if warnings or error else DONE
+        outcome = PARTIAL if warnings or error or unconfirmed else DONE
     items: dict[str, list[str]] = {k: [] for k in KINDS}
     if error:
         items["incident"].append(f"錯誤：{clean(error, 300)}")
     if status != "success" and metrics.get("validation_reason"):
         items["incident"].append(f"驗證沒過：{clean(metrics['validation_reason'], 300)}")
+    if unconfirmed:
+        items["pitfall"].append(f"送出後沒有看到確認：{unconfirmed} 筆（雇主可能已收到，要人工確認）")
     items["pitfall"] += [clean(w, 200) for w in warnings[:MAX_ITEMS]]
     if len(warnings) > MAX_ITEMS:
         items["pitfall"].append(f"另外還有 {len(warnings) - MAX_ITEMS} 則警告")

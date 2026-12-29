@@ -147,6 +147,7 @@ All of these run in `uv run pytest tests/unit`, locally and in CI.
 |---|---|
 | Answer what a form question asks, never its fine print: rules read `core/asked.asked_text(label)`, saved `keyword: answer` lines are looked up with `saved_answer` / `saved_answers` | `rule_answer` strips the note before any rule runs; `tests/unit/test_asked.py` (notes never change an answer; no private `kw in label` lookup) |
 | "No such board" is raised only when the platform said so: `core/board.board_response(resp, name)` → `BoardMissing`. A throttle, 5xx or timeout is raised as itself and never remembered, reported or cached as missing, empty, closed or drift; "refused for now" statuses are `src/http_status.TRANSIENT_STATUSES` | callers catch the `BoardMissing` type; `tests/unit/test_board_answers.py` (every registered adapter × 429/500/503/timeout; no hand-raised "no such …", no message matching, no second status list) |
+| Tests never see the developer's `.env` (crewai loads it on import, in a worktree too): a unit run once posted 15 made-up reflections to the real repo | `tests/conftest.py` sets `PYTHON_DOTENV_DISABLED`; `test_reflection.py::test_the_test_suite_never_sees_the_developers_env_file` |
 
 ## Adding a New Job Type
 
