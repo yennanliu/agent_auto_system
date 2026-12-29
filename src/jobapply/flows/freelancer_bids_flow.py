@@ -15,7 +15,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, kickoff_crew
 from src.automation.progress import append_log
 from src.jobapply.crews.freelancer_proposal_crew.crew import FreelancerProposalCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
@@ -105,7 +105,7 @@ class FreelancerBidsFlow(FlowMixin, Flow[FreelancerBidsState]):
             log(f"No LLM available ({exc}).")
 
         def _kick(crew_cls, inputs):
-            result = crew_cls(llm=llm).crew().kickoff(inputs=inputs)
+            result = kickoff_crew(crew_cls(llm=llm).crew(), inputs)
             u = extract_usage(result)
             usage["prompt_tokens"] += u.get("prompt_tokens", 0)
             usage["completion_tokens"] += u.get("completion_tokens", 0)

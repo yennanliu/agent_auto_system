@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from src.automation.crews.profit_health_crew.crew import ProfitHealthCrew
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, kickoff_crew
 from src.automation.progress import append_log
 from src.automation.report_render import REPORTS_ROOT, render_report_pdf
 from src.automation.tools.profit_calc_tool import validate_upload
@@ -89,12 +89,13 @@ class ProfitHealthFlow(FlowMixin, Flow[ProfitHealthState]):
         )
         append_log(self.state.run_id, "驗證 → 修正 → 分析 → 建議 (4-agent crew)...")
         crew = ProfitHealthCrew(llm=llm, run_id=self.state.run_id)
-        result = crew.crew().kickoff(inputs={
+        result = kickoff_crew(crew.crew(), {
             "upload_id": self.state.upload_id,
             "validation": self.state.validation,
             "previous_error": self.state.previous_error,
         })
         self.state.usage = extract_usage(result)
+        self._log_tool_failures(result)
         append_log(self.state.run_id, "健檢報告產生完成，整理結果中...")
         return result.raw if hasattr(result, "raw") else str(result)
 

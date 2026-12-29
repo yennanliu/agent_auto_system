@@ -254,20 +254,17 @@ def test_resolve_routes_claude_to_native_anthropic_client(monkeypatch, model, te
 _ONE_TOOL = [{"name": "fetch", "description": "Fetch stories", "input_schema": {"type": "object", "properties": {}}}]
 
 
-@pytest.mark.parametrize("model,choice", [
-    ("claude-sonnet-4-6", "tool"),   # older models keep crewai's forced choice
-    ("claude-haiku-5-5", "tool"),
-    ("claude-sonnet-5-5", "auto"),   # 400 on forced tool_choice
-    ("claude-opus-5-5", "auto"),
-])
-def test_single_tool_forced_choice_relaxed_only_where_rejected(monkeypatch, model, choice):
+@pytest.mark.parametrize("model", [
+    "claude-sonnet-4-6", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"])
+def test_single_tool_is_never_forced(monkeypatch, model):
+    # Newer Claude models 400 on a forced tool_choice; crewai < 1.15 forced it.
     from src.automation.harness.provider import resolve
     _fake_key(monkeypatch)
     llm, _, _ = resolve("anthropic", model)
     params = llm._prepare_completion_params(
         [{"role": "user", "content": "hi"}], tools=_ONE_TOOL, available_functions={"fetch": lambda: None},
     )
-    assert params["tool_choice"]["type"] == choice
+    assert params["tool_choice"]["type"] == "auto"
     assert "temperature" not in params or model == "claude-sonnet-4-6"
 
 

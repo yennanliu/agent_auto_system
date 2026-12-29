@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from src.automation import checkpoint
 from src.automation.crews.email_collect_crew.crew import EmailCollectCrew
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, kickoff_crew
 from src.automation.progress import append_log
 from src.automation.tools.contact_harvest import (
     merge_by_keys,
@@ -476,7 +476,7 @@ class EmailCollectFlow(FlowMixin, Flow[EmailCollectState]):
         append_log(self.state.run_id,
                    f"Qualifying {len(subset)} lead(s) with LLM (ICP fit + hook)...")
         try:
-            result = EmailCollectCrew(llm=llm).crew().kickoff(inputs={
+            result = kickoff_crew(EmailCollectCrew(llm=llm).crew(), {
                 "offer": offer,
                 "region": self.state.region or "anywhere",
                 "leads_json": leads_json,

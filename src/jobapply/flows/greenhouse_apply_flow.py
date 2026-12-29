@@ -6,7 +6,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, kickoff_crew
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
 from src.jobapply.core.planning import is_sensitive
@@ -228,7 +228,7 @@ def build_llm_callbacks(state) -> tuple:
 
             def relevance_fn(title: str, meta: str) -> tuple[bool, str]:  # noqa: F811
                 try:
-                    result = GreenhouseRelevanceCrew(llm=llm).crew().kickoff(inputs={
+                    result = kickoff_crew(GreenhouseRelevanceCrew(llm=llm).crew(), {
                         "task_filter": task_filter,
                         "job_title": title,
                         "job_meta": meta,
@@ -276,8 +276,9 @@ def build_llm_callbacks(state) -> tuple:
                 if checker_box["llm"] is None:
                     return False, "no model available to check the answer"
                 try:
-                    result = AnswerCheckCrew(llm=checker_box["llm"]).crew().kickoff(
-                        inputs={**inputs, "answer": answer, "evidence": evidence})
+                    result = kickoff_crew(
+                        AnswerCheckCrew(llm=checker_box["llm"]).crew(),
+                        {**inputs, "answer": answer, "evidence": evidence})
                     _acc_usage(result)
                     return _parse_check((result.raw if hasattr(result, "raw") else str(result)) or "")
                 except Exception as exc:  # noqa: BLE001
@@ -324,7 +325,7 @@ def build_llm_callbacks(state) -> tuple:
                         "candidate_profile": profile_txt,
                         "candidate_background": facts,
                     }
-                    result = GreenhouseAnswerCrew(llm=llm).crew().kickoff(inputs=inputs)
+                    result = kickoff_crew(GreenhouseAnswerCrew(llm=llm).crew(), inputs)
                     _acc_usage(result)
                     answer, evidence = _parse_grounded(
                         (result.raw if hasattr(result, "raw") else str(result)) or "")
@@ -372,7 +373,7 @@ def build_llm_callbacks(state) -> tuple:
                     return ""
 
                 def ask(plan, feedback: str) -> str:
-                    result = ResumeTailorCrew(llm=llm).crew().kickoff(inputs={
+                    result = kickoff_crew(ResumeTailorCrew(llm=llm).crew(), {
                         "job_title": title, "company": job_data.get("company_name") or "",
                         "job_description": jd, "resume": resume_text,
                         "supplement": supplement or "(none)",

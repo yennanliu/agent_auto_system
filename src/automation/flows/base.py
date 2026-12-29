@@ -1,4 +1,4 @@
-from src.automation.flows.utils import extract_usage
+from src.automation.flows.utils import extract_usage, kickoff_crew, tool_failure_messages
 from src.automation.progress import append_log
 
 
@@ -12,6 +12,11 @@ class FlowMixin:
 
     def _log(self, message: str) -> None:
         append_log(self.state.run_id, message)
+
+    def _log_tool_failures(self, result) -> None:
+        """Show tool calls that failed inside a crew that still finished."""
+        for msg in tool_failure_messages(result):
+            self._log(f"⚠ {msg}")
 
     def _run_crew(
         self,
@@ -42,13 +47,14 @@ class FlowMixin:
         )
         if working_log:
             self._log(working_log)
-        result = crew_cls(llm=llm).crew().kickoff(inputs={
+        result = kickoff_crew(crew_cls(llm=llm).crew(), {
             **inputs,
             # Defensive: a single-crew flow's state normally declares previous_error
             # (retry self-correction), but default to "" so a flow without it still runs.
             "previous_error": getattr(self.state, "previous_error", ""),
         })
         self.state.usage = extract_usage(result)
+        self._log_tool_failures(result)
         if done_log:
             self._log(done_log)
         return result.raw if hasattr(result, "raw") else str(result)

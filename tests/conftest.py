@@ -1,6 +1,7 @@
 import os
 
 os.environ.setdefault("OTEL_ENABLED", "false")
+os.environ["CREWAI_DISABLE_TELEMETRY"] = "true"  # forced: real crew kickoffs must never phone home
 # Never load the developer's .env: importing crewai does (from the venv's parent folder, so
 # in a worktree too), and its REFLECT_REPO made a unit run post 15 made-up reflections to the
 # real repo (2026-12-29). Same switch for its LLM, Langfuse and mail credentials.

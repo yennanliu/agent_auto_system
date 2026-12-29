@@ -4,7 +4,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage, parse_verdict
+from src.automation.flows.utils import extract_usage, kickoff_crew, parse_verdict
 from src.automation.progress import append_log
 from src.jobapply.crews.linkedin_keyword_crew.crew import LinkedInKeywordCrew
 from src.jobapply.crews.linkedin_relevance_crew.crew import LinkedInRelevanceCrew
@@ -142,7 +142,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
 
                 def relevance_fn(title: str, meta: str) -> tuple[bool, str]:  # noqa: F811
                     try:
-                        result = LinkedInRelevanceCrew(llm=llm).crew().kickoff(inputs={
+                        result = kickoff_crew(LinkedInRelevanceCrew(llm=llm).crew(), {
                             "task_filter": task_filter,
                             "job_title": title,
                             "job_meta": meta,
@@ -200,7 +200,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
         if room <= 0:
             return terms
         try:
-            result = LinkedInKeywordCrew(llm=llm).crew().kickoff(inputs={
+            result = kickoff_crew(LinkedInKeywordCrew(llm=llm).crew(), {
                 "keywords": ", ".join(terms),
                 "location": self.state.location or "any",
                 "task_filter": (self.state.task_filter or "").strip() or "(none)",
