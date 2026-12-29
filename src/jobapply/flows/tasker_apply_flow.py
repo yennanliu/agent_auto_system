@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage, kickoff_crew, parse_verdict
 from src.automation.progress import append_log
-from src.jobapply.core.gate import RelevanceGate, report_gate
+from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.crews.tasker_apply_crew.crew import TaskerProposalCrew
 from src.jobapply.crews.tasker_relevance_crew.crew import TaskerRelevanceCrew
 from src.jobapply.tools.tasker_apply_tool import (
@@ -63,6 +63,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
         # provider is available we fall back to the static template so the run
         # still works without an LLM.
         llm = None
+        llm_error = ""
         try:
             from src.automation.harness.provider import resolve as resolve_llm
             llm, _p, _m = resolve_llm(
@@ -71,6 +72,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
                 temperature=0.5,
             )
         except Exception as exc:  # noqa: BLE001
+            llm_error = str(exc)
             append_log(self.state.run_id,
                        f"No LLM available ({exc}); using default proposal template.")
 
@@ -112,10 +114,8 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
         task_filter = (self.state.task_filter or "").strip()
         relevance_fn = None
         if task_filter and llm is None:
-            append_log(self.state.run_id,
-                       "task_filter is set but no LLM is available; skipping the "
-                       "relevance gate (applying to all eligible cases).")
-        elif task_filter:
+            raise NoJudge(llm_error)
+        if task_filter:
             append_log(self.state.run_id,
                        "Second gate active: filtering cases by task_filter before proposing.")
 

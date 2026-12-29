@@ -337,17 +337,20 @@ def test_flow_no_relevance_fn_without_task_filter(mocker):
     assert captured["relevance_fn"] is None
 
 
-def test_flow_skips_gate_when_task_filter_set_but_no_llm(mocker):
+def test_flow_fails_when_task_filter_set_but_no_llm(mocker):
+    # It used to apply to every case unfiltered.
+    from src.jobapply.core.gate import NoJudge
     captured = {}
     _patch_run(mocker, captured)
     mocker.patch("src.automation.harness.provider.resolve", side_effect=OSError("no key"))
 
     from src.jobapply.flows.tasker_apply_flow import TaskerApplyFlow
 
-    TaskerApplyFlow().kickoff(inputs={
-        "category_ids": "110", "min_charge": 1000, "max_charge": 2000,
-        "task_filter": "只接後端"})
-    assert captured["relevance_fn"] is None
+    with pytest.raises(NoJudge, match="no key"):
+        TaskerApplyFlow().kickoff(inputs={
+            "category_ids": "110", "min_charge": 1000, "max_charge": 2000,
+            "task_filter": "只接後端"})
+    assert captured == {}       # the site was never opened
 
 
 def test_flow_builds_relevance_fn_and_judges(mocker):

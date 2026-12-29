@@ -4,11 +4,24 @@ One bad reply from the judge must not drop a good posting, so a failure keeps th
 posting (fail-open). A judge that keeps failing is an outage, and keeping then
 means applying to everything unfiltered: from ``MAX_FAILURES`` failures in a row
 the gate holds postings back instead, until the judge answers again.
+With no judge at all (no API key, say) waiting can't help: the flow raises ``NoJudge``
+before it opens a site.
 Pure: no LLM, no browser; the flow supplies ``ask`` and ``parse``.
 """
 from collections.abc import Callable
 
 MAX_FAILURES = 3
+
+
+class NoJudge(RuntimeError):
+    """``task_filter`` is set but no LLM could be loaded, so nothing can be filtered."""
+
+    def __init__(self, reason: object = ""):
+        super().__init__(
+            "task_filter is set but the LLM that applies it could not be loaded"
+            + (f" ({reason})" if reason else "")
+            + ". Nothing was applied to. Fix the LLM setup, or clear task_filter to apply "
+              "without filtering.")
 
 
 class RelevanceGate:
