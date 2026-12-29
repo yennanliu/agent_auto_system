@@ -5,7 +5,7 @@ import pytest
 
 from src.automation.flows.utils import parse_verdict
 from src.jobapply.core.funnel import Tally
-from src.jobapply.core.gate import MAX_FAILURES, RelevanceGate, report_gate
+from src.jobapply.core.gate import MAX_FAILURES, NoJudge, RelevanceGate, report_gate
 
 YES, NO, JUNK = '{"relevant": true}', '{"relevant": false, "reason": "sales"}', "sorry, no idea"
 DOWN = RuntimeError("503 overloaded")
@@ -104,3 +104,34 @@ def test_each_flow_stops_applying_and_reports_it_when_the_judge_is_down(
 
     assert kept == [True, True, False, False, False]
     assert "3 " in json.loads(raw)["warnings"][0]
+
+
+ALL_FLOWS = [*FLOWS,
+             ("ats", "", "run_ats_apply",
+              {"boards": "lever:acme", "first_name": "A", "last_name": "B", "email": "a@example.com"}),
+             ("seek", "", "run_seek_apply", {"keywords": "python"})]
+
+
+@pytest.mark.parametrize("name,_crew,runner,inputs", ALL_FLOWS, ids=[f[0] for f in ALL_FLOWS])
+def test_a_filtered_run_fails_before_opening_a_site_when_no_llm_loads(
+        mocker, name, _crew, runner, inputs):
+    import importlib
+    module = importlib.import_module(f"src.jobapply.flows.{name}_apply_flow")
+    flow_cls = next(v for k, v in vars(module).items() if k.lower() == f"{name}applyflow")
+    mocker.patch("src.automation.harness.provider.resolve",
+                 side_effect=OSError("API key for provider 'openai' is not set."))
+    run = mocker.patch.object(module, runner,
+                              return_value={"applied": [], "skipped": [], "warnings": []})
+
+    with pytest.raises(NoJudge, match="API key for provider 'openai' is not set"):
+        flow_cls().kickoff(inputs={**inputs, "task_filter": "backend only"})
+    run.assert_not_called()
+
+    flow_cls().kickoff(inputs=inputs)       # without a filter the LLM stays optional
+    run.assert_called_once()
+
+
+def test_no_judge_is_not_mistaken_for_a_model_outage():
+    # The executor would retry the same missing key across every fallback model.
+    from src.automation.harness.provider import _is_retriable
+    assert not _is_retriable(NoJudge("API key for provider 'openai' is not set."))

@@ -9,7 +9,7 @@ from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage, kickoff_crew
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
-from src.jobapply.core.gate import RelevanceGate, report_gate
+from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.core.planning import is_sensitive
 from src.jobapply.core.profile import default_answers, parse_extra_answers
 from src.jobapply.crews.greenhouse_answer_crew.crew import AnswerCheckCrew, GreenhouseAnswerCrew
@@ -195,6 +195,7 @@ def build_llm_callbacks(state) -> tuple:
                     temperature=0.2,
                 )
             except Exception as exc:  # noqa: BLE001
+                llm_box["error"] = exc
                 append_log(state.run_id, f"No LLM available ({exc}).")
             llm_box["llm"] = llm
             used_llms.append(llm)
@@ -220,24 +221,21 @@ def build_llm_callbacks(state) -> tuple:
     if task_filter:
         llm = _get_llm()
         if llm is None:
-            append_log(state.run_id,
-                       "task_filter is set but no LLM is available; "
-                       "applying to all matching jobs.")
-        else:
-            append_log(state.run_id,
-                       "Second gate active: filtering jobs by task_filter before applying.")
+            raise NoJudge(llm_box.get("error"))
+        append_log(state.run_id,
+                   "Second gate active: filtering jobs by task_filter before applying.")
 
-            def ask_judge(title: str, meta: str) -> str:
-                result = kickoff_crew(GreenhouseRelevanceCrew(llm=llm).crew(), {
-                    "task_filter": task_filter,
-                    "job_title": title,
-                    "job_meta": meta,
-                })
-                _acc_usage(result)
-                return (result.raw if hasattr(result, "raw") else str(result)) or ""
+        def ask_judge(title: str, meta: str) -> str:
+            result = kickoff_crew(GreenhouseRelevanceCrew(llm=llm).crew(), {
+                "task_filter": task_filter,
+                "job_title": title,
+                "job_meta": meta,
+            })
+            _acc_usage(result)
+            return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
-            relevance_fn = RelevanceGate(
-                ask_judge, _parse_verdict, lambda m: append_log(state.run_id, m))
+        relevance_fn = RelevanceGate(
+            ask_judge, _parse_verdict, lambda m: append_log(state.run_id, m))
 
     # ── Screening answers (only with the candidate's own background) ──
     # Without background text the model could only invent facts, so the
