@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage, kickoff_crew, parse_verdict
 from src.automation.progress import append_log
+from src.jobapply.core.gate import RelevanceGate, report_gate
 from src.jobapply.crews.linkedin_keyword_crew.crew import LinkedInKeywordCrew
 from src.jobapply.crews.linkedin_relevance_crew.crew import LinkedInRelevanceCrew
 from src.jobapply.tools.linkedin_apply_tool import (
@@ -140,26 +141,17 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
                 append_log(self.state.run_id,
                            "Second gate active: filtering jobs by task_filter before applying.")
 
-                def relevance_fn(title: str, meta: str) -> tuple[bool, str]:  # noqa: F811
-                    try:
-                        result = kickoff_crew(LinkedInRelevanceCrew(llm=llm).crew(), {
-                            "task_filter": task_filter,
-                            "job_title": title,
-                            "job_meta": meta,
-                        })
-                        _acc_usage(result)
-                        text = (result.raw if hasattr(result, "raw") else str(result)) or ""
-                        verdict = _parse_verdict(text)
-                        if verdict is None:
-                            append_log(self.state.run_id,
-                                       f"Relevance verdict unparseable ({text[:80]!r}); "
-                                       "keeping job (fail-open).")
-                            return True, ""
-                        return bool(verdict.get("relevant")), str(verdict.get("reason") or "")
-                    except Exception as exc:  # noqa: BLE001 — never fail a job on the gate
-                        append_log(self.state.run_id,
-                                   f"Relevance judge failed ({exc}); keeping job (fail-open).")
-                        return True, ""
+                def ask_judge(title: str, meta: str) -> str:
+                    result = kickoff_crew(LinkedInRelevanceCrew(llm=llm).crew(), {
+                        "task_filter": task_filter,
+                        "job_title": title,
+                        "job_meta": meta,
+                    })
+                    _acc_usage(result)
+                    return (result.raw if hasattr(result, "raw") else str(result)) or ""
+
+                relevance_fn = RelevanceGate(
+                    ask_judge, _parse_verdict, lambda m: append_log(self.state.run_id, m))
 
         append_log(self.state.run_id, "Loading LinkedIn session and scanning jobs...")
         result = run_linkedin_apply(
@@ -184,6 +176,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             from src.jobapply.tools.apply_target import resolve_external
             resolve_external(result, log=lambda m: append_log(self.state.run_id, m))
 
+        report_gate(result, relevance_fn)
         self.state.usage = usage_acc
         append_log(self.state.run_id, "LinkedIn apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

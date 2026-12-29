@@ -12,6 +12,7 @@ from crewai.flow.flow import Flow, listen, start
 
 from src.automation.flows.base import FlowMixin
 from src.automation.progress import append_log
+from src.jobapply.core.gate import report_gate
 from src.jobapply.flows.greenhouse_apply_flow import (
     GreenhouseApplyState,
     attach_llm_answers,
@@ -94,6 +95,7 @@ class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
             relevance_fn=relevance_fn, answer_fn=answer_fn, ats_apply_fn=ats_apply_fn, log=log,
         )
         attach_llm_answers(result, answer_fn)
+        report_gate(result, relevance_fn)
         self.state.usage = usage_acc
         append_log(st.run_id, "Seek apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)
