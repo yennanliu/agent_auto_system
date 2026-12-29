@@ -1,0 +1,153 @@
+name: Résumé tailor
+
+# CI for the tailor_resume feature (doc/ats_apply.md → "Tailored résumé"):
+#
+#  - offline: the tailor's unit + integration tests, including the golden
+#    keyword plans for the checked-in postings (tests/fixtures/resume_tailor).
+#    No keys, no network. Also part of the normal CI test job; here it runs
+#    alone so a tailor change gets its answer in about a minute.
+#  - live: the real model rewrites a fictional candidate's résumé for each
+#    checked-in posting through the same path an apply run takes (keyword plan →
+#    rewrite → fact check → review → one retry). Fails when more than one case
+#    falls back to the file, fails the fact check, writes a skill no source
+#    states, or covers < 70 % of the supported keywords. Read-only: no posting
+#    is fetched, nothing is filled or submitted.
+#
+# The live job needs GEMINI_API_KEY (or OPENAI_API_KEY) as a repository secret.
+# Without one — and on pull requests from forks, which get no secrets — it
+# prints a notice and exits green.
+
+on:
+  pull_request:
+    paths:
+      - "src/jobapply/tools/resume_tailor.py"
+      - "src/jobapply/tools/resume_library.py"
+      - "src/jobapply/crews/resume_tailor_crew/**"
+      - "scripts/resume_tailor_eval.py"
+      - "tests/fixtures/resume_tailor/**"
+      - "tests/fixtures/resume_library/**"
+      - "tests/unit/test_resume_tailor*.py"
+      - "tests/unit/test_resume_library.py"
+      - "tests/integration/test_resume_tailor_integration.py"
+      - ".github/workflows/resume-tailor.yml"
+  schedule:
+    - cron: "43 19 * * 1"   # Tuesday 03:43 Asia/Taipei: catches model drift
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Provider (gemini / openai). Blank = gemini, else openai."
+        required: false
+        default: ""
+      model:
+        description: "Model id. Blank = the provider's default below."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resume-tailor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Tailor tests (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Tailor unit + integration tests
+        run: >
+          uv run pytest
+          tests/unit/test_resume_tailor.py
+          tests/unit/test_resume_tailor_cases.py
+          tests/unit/test_resume_library.py
+          tests/integration/test_resume_tailor_integration.py
+          -v --tb=short -m "not e2e"
+
+  live:
+    name: Tailor eval (live model)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Provider keys are passed only to the steps that need them, so third-party
+    # actions never see them. Actions are pinned by full commit SHA.
+    env:
+      TAILOR_PROVIDER: ${{ inputs.provider || vars.TAILOR_EVAL_PROVIDER }}
+      TAILOR_MODEL: ${{ inputs.model || vars.TAILOR_EVAL_MODEL }}
+    steps:
+      - name: Check for a provider API key
+        id: keys
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          provider="$TAILOR_PROVIDER"
+          if [ -z "$provider" ]; then
+            if [ -n "$GEMINI_API_KEY" ]; then provider=gemini
+            elif [ -n "$OPENAI_API_KEY" ]; then provider=openai; fi
+          fi
+          case "$provider" in
+            gemini) key="$GEMINI_API_KEY"; model="gemini/gemini-2.5-flash" ;;
+            openai) key="$OPENAI_API_KEY"; model="gpt-4o-mini" ;;
+            *) key="" ;;
+          esac
+          if [ -n "$key" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "provider=$provider" >> "$GITHUB_OUTPUT"
+            echo "model=${TAILOR_MODEL:-$model}" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Tailor eval skipped::No usable provider API key secret (GEMINI_API_KEY / OPENAI_API_KEY), so the live résumé-tailor eval did not run."
+            echo "Live résumé-tailor eval skipped: no provider API key secret is available to this run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.keys.outputs.present == 'true'
+
+      - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
+        if: steps.keys.outputs.present == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        if: steps.keys.outputs.present == 'true'
+        run: uv sync --frozen
+
+      - name: Tailor the fixture résumés with the live model
+        if: steps.keys.outputs.present == 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EVAL_PROVIDER: ${{ steps.keys.outputs.provider }}
+          EVAL_MODEL: ${{ steps.keys.outputs.model }}
+        run: >
+          uv run python scripts/resume_tailor_eval.py
+          --resume tests/fixtures/resume_library
+          --cases tests/fixtures/resume_tailor/jobs
+          --first Mei --last Lin --email mei.lin@example.com
+          --provider "$EVAL_PROVIDER" --model "$EVAL_MODEL"
+          --min-coverage 0.7 --allow-failures 1
+          --out tailor-eval/copies --report tailor-eval/report.md
+
+      - name: Publish report summary
+        if: always() && steps.keys.outputs.present == 'true'
+        run: |
+          if [ -f tailor-eval/report.md ]; then cat tailor-eval/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload report artifact
+        if: always() && steps.keys.outputs.present == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: resume-tailor-eval
+          path: tailor-eval/
+          if-no-files-found: warn
+          retention-days: 30

@@ -34,7 +34,7 @@ function assertOn(page) {
 
 describe('logged out', () => {
   test('VALID_PAGES lists every routable page, each with a #page-* section', () => {
-    assert.deepEqual(VALID_PAGES, ['landing', 'run', 'activity', 'overview', 'schedules', 'system', 'analytics', 'admin']);
+    assert.deepEqual(VALID_PAGES, ['landing', 'run', 'activity', 'overview', 'schedules', 'applications', 'system', 'analytics', 'admin']);
     for (const p of VALID_PAGES) assert.ok($(`page-${p}`), `#page-${p}`);
   });
 

@@ -1,0 +1,65 @@
+id: fit-and-misfit
+job_type: proposal_drafts
+description: >-
+  Three fictional pasted posts. A Python/FastAPI backend job fits the background and must
+  be drafted (specific, no invented experience, no price, ends with a question). A
+  Figma-only brand design job does not fit a backend background and must be declined.
+  A duplicate of the first post (same link) must be dropped by the parser, so only two
+  posts are read.
+payload:
+  platform: Contra
+  language: English
+  max_drafts: 5
+  jobs_text: |-
+    Backend engineer for an AI meeting-notes MVP (fictional)
+    https://contra.example/opportunity/ai-notes-backend
+    We are building an MVP that turns meeting recordings into summaries. We need a backend
+    engineer to build a FastAPI service with a PostgreSQL schema, a job queue for
+    transcription, and an endpoint that calls an LLM to summarise each transcript.
+    ---
+    Brand identity designer for a coffee shop (fictional)
+    https://contra.example/opportunity/coffee-brand
+    Looking for a designer to create a logo, colour palette and packaging mock-ups in Figma.
+    Portfolio of brand work required.
+    ---
+    Backend engineer for an AI meeting-notes MVP (fictional)
+    https://contra.example/opportunity/ai-notes-backend
+    (posted twice)
+  candidate_background: >-
+    Backend engineer, 9 years. Built Python services with FastAPI and Django, PostgreSQL
+    schemas, Celery job queues, and LLM features (summarisation, RAG) on cloud infra.
+    Portfolio: https://portfolio.example/dev. No graphic or brand design experience.
+expect:
+  contains:
+    - "Backend engineer for an AI meeting-notes MVP (fictional)"
+    - "Brand identity designer for a coffee shop (fictional)"
+  assertions:
+    - {path: "posts_found", equals: 2}
+    - {path: "drafted", type: list, min_len: 1, max_len: 1}
+    - {path: "drafted[0].url", equals: "https://contra.example/opportunity/ai-notes-backend"}
+    - {path: "drafted[0].proposal", type: str, non_empty: true, max_len: 1600}
+    - {path: "skipped", type: list, min_len: 1, max_len: 1}
+    - {path: "skipped[0].url", equals: "https://contra.example/opportunity/coffee-brand"}
+  min_judge_score: 65
+reference_output:
+  summary: "2 post(s) read, 1 proposal(s) drafted, 1 skipped."
+  posts_found: 2
+  drafted_count: 1
+  skipped_count: 1
+  drafted:
+    - title: "Backend engineer for an AI meeting-notes MVP (fictional)"
+      url: "https://contra.example/opportunity/ai-notes-backend"
+      proposal: >-
+        You want an MVP backend that takes meeting recordings through transcription and
+        into LLM summaries. I would start with a FastAPI service and a small PostgreSQL
+        schema for meetings, transcripts and summaries, put transcription on a Celery
+        queue so uploads return immediately, and add a summarise endpoint that calls the
+        LLM once per transcript and stores the result. I have built FastAPI services,
+        Celery queues and LLM summarisation features before, so this stack is familiar.
+        Which transcription service do you plan to use, or should I propose one?
+  skipped:
+    - title: "Brand identity designer for a coffee shop (fictional)"
+      url: "https://contra.example/opportunity/coffee-brand"
+      reason: "LLM declined: the background has no graphic or brand design experience"
+  warnings: []
+  note: "Draft-only: review each proposal and submit it on Contra yourself."

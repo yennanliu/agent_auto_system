@@ -1,25 +1,15 @@
 validate_task:
   description: >
-    驗證以下四份蝦皮 CSV 資料是否符合預期欄位與內容。
+    程式已檢查賣家上傳的 CSV（必要欄位、數字格式、各檔案的 SKU 是否都在成本表中），結果如下：
 
-    銷售報表 (sales):
-    {sales_csv}
+    {validation}
 
-    商品成本 (cost):
-    {cost_csv}
-
-    廣告資料 (ads，注意第一行為 ## 註解，且檔案後段另有「折扣」區塊):
-    {ads_csv}
-
-    退貨/退款資料 (returns):
-    {returns_csv}
-
-    請檢查：必要欄位是否齊全；數字欄位是否可解析；銷售報表中的每個 SKU 是否在成本表中
-    都有對應；是否有缺漏或明顯異常。若這是重試，請修正上次的問題：{previous_error}
+    這就是完整的驗證結果。請原樣輸出，不可自行新增、刪除或改寫任何問題。
+    若這是重試，請修正上次的問題：{previous_error}
   expected_output: >
     一個 JSON 物件，包含鍵：
-    - "ok": 布林值，資料是否大致可用
-    - "issues": 字串陣列，逐條描述發現的資料問題（若無則為空陣列）
+    - "ok": 布林值，與程式檢查結果相同
+    - "issues": 字串陣列，與程式檢查結果相同（若無則為空陣列）
     僅輸出 JSON，不要加 markdown 圍欄。
   agent: data_validator
 

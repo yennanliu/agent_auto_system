@@ -5,12 +5,12 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import delete, func, text
 from sqlmodel import Session, select
 
-from src.auth import assert_can_run, require_user
+from src.auth import assert_can_run, request_token, require_user
 from src.auth import assert_job_visible as _assert_job_visible
 from src.auth import assert_run_visible as _assert_run_visible
 from src.automation.concurrency import ACTIVE_STATUSES
@@ -27,6 +27,7 @@ router = APIRouter()
 @router.post("/jobs/{job_id}/run", status_code=202)
 async def trigger_run(
     job_id: int,
+    request: Request,
     session: Session = Depends(get_session),
     user: User = Depends(require_user),
 ):
@@ -37,8 +38,36 @@ async def trigger_run(
     assert_can_run(user, job.job_type)
 
     payload = json.loads(job.payload)
-    run_id = launch_run(job_id, job.job_type, payload, user_id=user.id, trigger="manual")
-    logger.info("Triggered run_id=%d for job_id=%d (%s)", run_id, job_id, job.job_type)
+    token = request_token(request)
+    if token is not None:
+        # The job may have been created in the UI with real-submit settings: the
+        # token path re-checks here, at the point of no return.
+        from src import rate_limit
+        from src.api_tokens import may_submit
+        from src.side_effects import ALLOW, decide
+
+        # run:external is the owner's explicit grant of real submits to this token.
+        decision = ALLOW if may_submit(token) else decide(job.job_type, payload)
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=403, detail={"code": decision.code, "message": decision.reason}
+            )
+        retry_after = rate_limit.check(token.id)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limited: too many runs for this API token; retry in {int(retry_after)} s",
+                headers={"Retry-After": str(int(retry_after))},
+            )
+    run_id = launch_run(
+        job_id, job.job_type, payload, user_id=user.id,
+        trigger="api" if token else "manual",
+        api_token_id=token.id if token else None,
+    )
+    logger.info(
+        "Triggered run_id=%d for job_id=%d (%s)%s", run_id, job_id, job.job_type,
+        f" via API token {token.prefix}…" if token else "",
+    )
 
     return {"run_id": run_id, "status": "pending"}
 
@@ -136,6 +165,7 @@ def list_runs(
             "job_type": job.job_type if job else "unknown",
             "owner": owners.get(run.user_id),
             "status": run.status,
+            "trigger": run.trigger,
             "result": run.result,
             "log": run.log,
             "started_at": run.started_at,
@@ -187,6 +217,25 @@ def get_run(
         raise HTTPException(status_code=404, detail="Run not found")
     _assert_run_visible(run, user)
     return run
+
+
+@router.get("/runs/{run_id}/summary")
+def get_run_summary(
+    run_id: int,
+    log_tail: int = Query(20, ge=0, le=100),
+    items: int = Query(10, ge=0, le=50),
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    """A bounded (< 8 KB) view of a run for API / MCP callers: status, quality
+    signals, cost, a log tail and a trimmed result. See src/run_summary.py."""
+    from src.run_summary import summarize
+
+    run = session.get(Run, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    _assert_run_visible(run, user)
+    return summarize(run, session.get(Job, run.job_id), log_tail=log_tail, items=items)
 
 
 @router.get("/runs/{run_id}/report.pdf")

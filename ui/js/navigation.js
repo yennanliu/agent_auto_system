@@ -3,6 +3,7 @@
 import { ALL_TYPES, TYPE_META, AUTO_CATALOG } from './catalog.js';
 import { loadOverviewPage } from './overview.js';
 import { loadSchedulesPage } from './schedules.js';
+import { loadApplicationsPage } from './applications.js';
 import { CURRENT_USER } from './auth.js';
 import { loadAdminPage } from './admin.js';
 import { openModal } from './run-modal.js';
@@ -25,6 +26,7 @@ export function navigate(page) {
   if (page === 'analytics') loadPerformancePage();
   if (page === 'overview')  loadOverviewPage();
   if (page === 'schedules') loadSchedulesPage();
+  if (page === 'applications') loadApplicationsPage();
   if (page === 'admin')     loadAdminPage();
   if (page === 'landing')   window.scrollTo({ top: 0 });
 }
@@ -63,7 +65,7 @@ document.getElementById('lp-cta-run').addEventListener('click', () => openModal(
 document.getElementById('lp-cta-dash').addEventListener('click', () => navigate('activity'));
 
 // Navigate to the page in the hash on load, defaulting to the landing page
-export const VALID_PAGES = ['landing','run','activity','overview','schedules','system','analytics','admin'];
+export const VALID_PAGES = ['landing','run','activity','overview','schedules','applications','system','analytics','admin'];
 
 // Automations the current user may see/launch (admins see all; others get the
 // intersection of globally-enabled and their personal allowlist).

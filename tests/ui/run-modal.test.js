@@ -351,3 +351,18 @@ test('picking profit-health CSVs renders the classification preview', () => {
   assert.match($('ph-classified').textContent, /sales\.csv→ 銷售/);
   delete input.files;
 });
+
+test('a textarea field keeps one pasted link per line; the job name is one short line', async () => {
+  const { collectGenericPayload } = await import('../../ui/js/run-modal.js');
+  const host = document.getElementById('generic-fields');
+  const before = host.innerHTML;
+  host.innerHTML = '<textarea data-field="boards"></textarea>';
+  const links = Array.from({ length: 5 }, (_, i) => `https://careers.example.com/jobs/${i}`).join('\n');
+  host.querySelector('textarea').value = links;
+  const { payload, jobName } = collectGenericPayload({
+    fields: [{ name: 'boards', type: 'textarea' }], name_template: 'ATS: {boards}',
+  });
+  assert.equal(payload.boards, links);
+  assert.ok(!jobName.includes('\n') && jobName.length === 120 && jobName.endsWith('…'));
+  host.innerHTML = before;
+});

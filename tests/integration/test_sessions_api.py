@@ -94,3 +94,15 @@ async def test_refresh_conflict_when_running(client, monkeypatch):
         assert second.status_code == 409
     finally:
         release["go"] = True
+
+
+@pytest.mark.parametrize("query,expected", [("", "refresh"), ("?switch=true", "switch")])
+async def test_login_picks_refresh_or_switch(client, monkeypatch, query, expected):
+    monkeypatch.setenv("BROWSER_LOGIN_ENABLED", "1")
+    monkeypatch.setattr(bs, "_browser_login", lambda *a: {"ok": True, "message": "refresh"})
+    monkeypatch.setattr(bs, "_browser_switch_login", lambda *a: {"ok": True, "message": "switch"})
+    assert (await client.post(f"/api/sessions/linkedin/login{query}")).status_code == 202
+    deadline = time.time() + 3
+    while bs.login_status("linkedin")["status"] == "running" and time.time() < deadline:
+        time.sleep(0.02)
+    assert bs.login_status("linkedin")["message"] == expected

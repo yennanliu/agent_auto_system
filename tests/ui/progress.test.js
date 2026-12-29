@@ -180,7 +180,7 @@ test('an event for a run not in the table reloads history instead of patching a 
   assert.equal(statusBadge(42).textContent, 'running', 'other rows untouched');
 });
 
-test('the in-place update targets the status badge, not the admin owner badge', { todo: 'progress.js:79 row.querySelector(".badge") hits the "@owner" badge-admin span (rendered before the status badge for admins), overwriting it with the status' }, async () => {
+test('the in-place update targets the status badge, not the admin owner badge', async () => {
   const auth = await importUi('auth.js');
   auth.onAuthenticated({ username: 'root', is_admin: true });
   runsData = [run({ owner: 'alice' })];
@@ -194,6 +194,16 @@ test('the in-place update targets the status badge, not the admin owner badge', 
   } finally {
     auth.showLogin();
   }
+});
+
+test('the in-place update leaves the API badge alone', async () => {
+  runsData = [run({ trigger: 'api' })];
+  await runs.loadHistory();
+  await flush();
+  startSSE(42);
+  lastES().emit({ status: 'running', result: { answer: 'x' } });
+  assert.equal(row().querySelector('.badge-api')?.textContent, 'API');
+  assert.equal(statusBadge().textContent, 'running');
 });
 
 test('a server {error} event (run deleted mid-stream) does not blank the status badge', { todo: 'progress.js:80 sets badge text/class from data.status even when absent → empty "badge badge-undefined"' }, () => {

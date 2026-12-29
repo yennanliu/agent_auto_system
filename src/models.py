@@ -54,6 +54,28 @@ class Job(SQLModel, table=True):
     schedule: str | None = None  # cron expression, e.g. "0 8 * * *"; None = manual only
     created_by: int | None = Field(default=None, foreign_key="user.id")  # owner (scheduled-run attribution)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    # "ui" (browser session) | "api" (created with a personal API token, e.g. by the MCP
+    # server). API jobs are hidden from GET /api/jobs unless include_api=1.
+    source: str = Field(default="ui", sa_column_kwargs={"server_default": "ui"})
+
+
+class ApiToken(SQLModel, table=True):
+    """A personal API token (``Authorization: Bearer aas_…``) — see src/api_tokens.py.
+
+    Only the sha256 of the token is stored; the plain value is shown once at creation.
+    A token never has more rights than its user; ``scopes`` narrow it further.
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="user.id", index=True)
+    name: str
+    token_hash: str = Field(index=True, unique=True)
+    prefix: str  # first chars of the plain token, to recognise it in lists/logs
+    scopes: str = "[]"  # JSON list, subset of api_tokens.SCOPES
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_used_at: datetime | None = None
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
 
 
 class Run(SQLModel, table=True):
@@ -87,6 +109,9 @@ class Run(SQLModel, table=True):
     # Resumable runs (src/automation/checkpoint.py, resume.py)
     checkpoint: str | None = None           # JSON {step_key: data}; cleared when the run ends
     resume_count: int = 0                   # times re-launched after a restart (capped)
+    # Audit: how the run was started. "manual" (UI) | "schedule" | "api" (API token)
+    trigger: str = Field(default="manual", sa_column_kwargs={"server_default": "manual"})
+    api_token_id: int | None = Field(default=None, foreign_key="apitoken.id")
 
 
 class CanaryResult(SQLModel, table=True):
@@ -100,3 +125,33 @@ class CanaryResult(SQLModel, table=True):
     duration_ms: int = 0
     alert: str | None = None  # failing | failure_rate | recovered, when this probe raised one
     checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
+
+
+class Application(SQLModel, table=True):
+    """One posting on one channel, and how far applying to it got (issue #208).
+
+    A **read model**: rows are derived from run results and the per-site ledger
+    files by ``src/jobapply/tracker.py``. The ledgers stay the only thing an apply
+    tool consults before submitting — nothing here decides whether to apply.
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    channel: str = Field(index=True)        # job_type that reached it, e.g. "ats_apply"
+    # Normalised "company|title" — the same posting has the same key on every channel
+    # (and so do two openings of one role in different cities: not unique).
+    posting_key: str = Field(index=True)
+    company: str = ""
+    title: str = ""
+    location: str = ""
+    url: str = ""
+    # The site's own job id (a result's job_id, the last part of a ledger key). What
+    # makes a row one job: tracker.py matches on it before posting_key.
+    ext_ref: str = Field(default="", index=True)
+    # applied | pending | drafted | manual | needs_answer | failed | dry_run
+    status: str = Field(index=True)
+    reason: str = ""                        # why it is not "applied" (unanswered questions, error…)
+    run_id: int | None = Field(default=None, foreign_key="run.id")  # last run that changed it
+    user_id: int | None = Field(default=None, foreign_key="user.id", index=True)
+    applied_at: datetime | None = None      # when it became applied / pending / drafted
+    first_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)

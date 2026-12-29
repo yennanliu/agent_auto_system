@@ -58,6 +58,25 @@ async def test_execute_run_success(test_engine, seeded_run, mocker):
     assert run.duration_secs is not None
 
 
+async def test_execute_run_writes_a_reflection_on_success_and_on_failure(test_engine, seeded_run, mocker):
+    from src.automation import executor
+    mocker.patch("src.automation.executor.get_engine", return_value=test_engine)
+    mocker.patch("src.automation.progress.append_log")
+    record = mocker.patch.object(executor.reflection, "record_run")
+    mocker.patch("src.automation.executor._run_flow", new=AsyncMock(return_value=(
+        {"digest": "Top HN stories today about AI and Rust", "stories": [1, 2, 3]},
+        {"prompt_tokens": 100, "completion_tokens": 50}, _SERVE)))
+    await executor.execute_run(seeded_run, "hacker_news_digest", {"limit": 3})
+    run_id, job_type, status, result, metrics = record.call_args.args
+    assert (run_id, job_type, status) == (seeded_run, "hacker_news_digest", "success")
+    assert result["stories"] == [1, 2, 3] and metrics["tokens_in"] == 100
+
+    mocker.patch("src.automation.executor._run_flow", new=AsyncMock(side_effect=RuntimeError("boom")))
+    await executor.execute_run(seeded_run, "hacker_news_digest", {"limit": 3, "max_retries": 0})
+    assert record.call_count == 2
+    assert record.call_args.args[2:4] == ("failed", {"error": "boom"})
+
+
 async def test_execute_run_validation_fail_then_retry_success(test_engine, seeded_run, mocker):
     mocker.patch("src.automation.executor.get_engine", return_value=test_engine)
     mocker.patch("src.automation.progress.append_log")

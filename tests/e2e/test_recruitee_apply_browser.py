@@ -21,8 +21,8 @@ from urllib.parse import urlparse
 
 import pytest
 
-from src.automation.tools import ats_recruitee as rc
-from src.automation.tools.ats_common import build_profile
+from src.jobapply.tools import ats_recruitee as rc
+from src.jobapply.tools.ats_common import build_profile
 
 pytestmark = pytest.mark.e2e
 

@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 
 from src.automation.browser_session import _seek_logged_in
 from src.automation.terminal_login import terminal_login
-from src.automation.tools.seek_apply_tool import SITES, resolve_site, site_info
+from src.jobapply.tools.seek_apply_tool import SITES, resolve_site, site_info
 
 load_dotenv()
 

@@ -1,0 +1,54 @@
+Amazon | Embedded Senior Software Engineer, Project Leo Customer Terminals | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10628867/embedded-senior-software-engineer-project-leo-customer-terminals
+Amazon | Forward Deployed Engineer (Model Customization and Optimization), AWS Forward Deployed Engineering | London, GB | https://www.amazon.jobs/en/jobs/10628617/forward-deployed-engineer-model-customization-and-optimization-aws-forward-deployed-engineering
+Amazon | SDE I Intern, Amazon University Talent Acquisition | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10627794/sde-i-intern-amazon-university-talent-acquisition
+Amazon | SDE II, AFFS, Amazon | Pune, MH, IN | https://www.amazon.jobs/en/jobs/10626634/sde-ii-affs-amazon
+Amazon | Senior Software Development Engineer, Amazon Leo Commerce | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10628250/senior-software-development-engineer-amazon-leo-commerce
+Amazon | Senior Software Development Engineer, AWS Network Product Developme | Raleigh, NC, US | https://www.amazon.jobs/en/jobs/10628805/senior-software-development-engineer-aws-network-product-developme
+Amazon | Senior Software Development Engineer, Route 53 Propagation | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10628397/senior-software-development-engineer-route-53-propagation
+Amazon | Software Development Engineer - Lambda, AWS Lambda Control Plane | Dublin, D, IE | https://www.amazon.jobs/en/jobs/10627787/software-development-engineer-lambda-aws-lambda-control-plane
+Amazon | Software Development Engineer - Lambda, AWS Lambda Control Plane | Dublin, D, IE | https://www.amazon.jobs/en/jobs/10627782/software-development-engineer-lambda-aws-lambda-control-plane
+Amazon | Software Development Engineer II | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10628058/software-development-engineer-ii
+Amazon | Software Development Engineer II, Amazon Foundational Security Services | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10628821/software-development-engineer-ii-amazon-foundational-security-services
+Amazon | Software Development Engineer II, AWS GuardDuty | New York, NY, US | https://www.amazon.jobs/en/jobs/10628219/software-development-engineer-ii-aws-guardduty
+Amazon | Software Development Engineer II, CLS Infrastructure and Product Security | Austin, TX, US | https://www.amazon.jobs/en/jobs/10628469/software-development-engineer-ii-cls-infrastructure-and-product-security
+Amazon | Software Development Engineer II, CLS Infrastructure and Product Security | Austin, TX, US | https://www.amazon.jobs/en/jobs/10628471/software-development-engineer-ii-cls-infrastructure-and-product-security
+Amazon | Software Development Engineer II, Last Mile - UTX | Austin, TX, US | https://www.amazon.jobs/en/jobs/10628705/software-development-engineer-ii-last-mile-utx
+Amazon | Software Development Engineer, Ads AI Core Infra | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10627529/software-development-engineer-ads-ai-core-infra
+Amazon | Software Development Engineer, Amazon Quick Suite | Bellevue, WA, US | https://www.amazon.jobs/en/jobs/10627376/software-development-engineer-amazon-quick-suite
+Amazon | Software Development Engineer, AWS Neuron, Annapurna Labs | Cupertino, CA, US | https://www.amazon.jobs/en/jobs/10628697/software-development-engineer-aws-neuron-annapurna-labs
+Amazon | Software Development Engineer, Central Tracking OTA | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10628145/software-development-engineer-central-tracking-ota
+Amazon | Software Development Engineer, CloudTrail | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10628771/software-development-engineer-cloudtrail
+Amazon | Software Development Engineer, EGSE | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10628846/software-development-engineer-egse
+Amazon | Software Development Engineer, EGSE | Redmond, WA, US | https://www.amazon.jobs/en/jobs/10628847/software-development-engineer-egse
+Amazon | Software Development Engineer, Fauna | New York, NY, US | https://www.amazon.jobs/en/jobs/10628748/software-development-engineer-fauna
+Amazon | Software Development Engineer, Intelligent Cloud Hosting | Dublin, D, IE | https://www.amazon.jobs/en/jobs/10628424/software-development-engineer-intelligent-cloud-hosting
+Amazon | Software Development Engineer, Promotion Analytics and Optimization Services (PAOS) | Vancouver, BC, CA | https://www.amazon.jobs/en/jobs/10628914/software-development-engineer-promotion-analytics-and-optimization-services-paos
+Amazon | Software Development Engineer, Quick | Santa Clara, CA, US | https://www.amazon.jobs/en/jobs/10628810/software-development-engineer-quick
+Amazon | Software Development Engineer, Tax and Account Compliance Tech | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10628909/software-development-engineer-tax-and-account-compliance-tech
+Amazon | Software Engineer | Sydney, NSW, AU | https://www.amazon.jobs/en/jobs/10628978/software-engineer
+Cloudflare | Forward Deployed Engineer, Professional Services - App Services & Dev | Distributed | https://boards.greenhouse.io/cloudflare/jobs/8472824?gh_jid=8472824
+Cloudflare | Forward Deployed Engineer, Professional Services - App Services & Dev - Hebrew speaking | Distributed | https://boards.greenhouse.io/cloudflare/jobs/8473256?gh_jid=8473256
+Cloudflare | Forward Deployed Engineer, Professional Services - Zero Trust/CF1 | Distributed | https://boards.greenhouse.io/cloudflare/jobs/8473213?gh_jid=8473213
+CoreWeave | Senior Software Engineer I, CoreUX | San Francisco, CA | https://coreweave.com/careers/job?4735607006&board=coreweave&gh_jid=4735607006
+Databricks | AI Engineer – Forward Deployed Engineering (AI FDE) | United States | https://databricks.com/company/careers/open-positions/job?gh_jid=8410762002
+Databricks | Forward Deployed Engineer | London, United Kingdom | https://databricks.com/company/careers/open-positions/job?gh_jid=8969769002
+Databricks | Forward Deployed Engineer- Montreal, CA | Montréal, Canada | https://databricks.com/company/careers/open-positions/job?gh_jid=8980152002
+Databricks | Forward Deployed Engineer- Toronto, CA | Toronto, Canada | https://databricks.com/company/careers/open-positions/job?gh_jid=8980150002
+ElevenLabs | Full-Stack Engineer (Frontend Leaning) - ElevenAI | United Kingdom; Dublin; Hungary (+10 more) | https://jobs.ashbyhq.com/ElevenLabs/5f83c6ff-bc79-4199-ba59-6abab6d69567
+Figma | AI Engineer | San Francisco, CA • New York, NY • United States | https://boards.greenhouse.io/figma/jobs/6283943004?gh_jid=6283943004
+Harvey | Staff Software Engineer, Applied AI | New York | https://jobs.ashbyhq.com/harvey/00e4fffc-b066-4f5b-a829-2aa0b1061614
+Instacart | Senior Software Engineer II - Core Experience, Page Builder | United States - Remote | https://instacart.careers/job/?gh_jid=8477668
+Instacart | Senior Software Engineer II - Enterprise AI | United States - Remote | https://instacart.careers/job/?gh_jid=8477852
+Instacart | Senior Software Engineer II - Enterprise AI | Canada - Remote (ON, AB, BC, or NS Only) | https://instacart.careers/job/?gh_jid=8477637
+Lyft | Software Engineer, Risk - Accident Reporting | Toronto, Canada | https://app.careerpuck.com/job-board/lyft/job/8982346002?gh_jid=8982346002
+OpenAI | Forward Deployed Engineer (FDE), Physical Engineering - NYC | New York City; San Francisco | https://jobs.ashbyhq.com/openai/d2389bb3-5c37-46cb-b171-855193b7f149
+OpenAI | Forward Deployed Engineer (FDE), Physical Engineering - SF | New York City; San Francisco | https://jobs.ashbyhq.com/openai/e0064896-6918-4b6c-8e85-13f13fecbde8
+OpenAI | Software Engineer, Delivery / CD | San Francisco; New York City; Seattle | https://jobs.ashbyhq.com/openai/e14fc37c-7ae5-4a6b-ba0d-a36860cf9bb2
+OpenAI | Software Engineer, Model Serving Platform (Performance) | San Francisco | https://jobs.ashbyhq.com/openai/afbb911e-31db-4cfc-959a-87bbe8912f09
+Palantir | Full Stack Software Engineer - Sovereign AI Platform | New York, NY | https://jobs.lever.co/palantir/8ed92b23-7e85-4659-84fb-87229d35632c
+Ramp | Software Engineer, Backend, Billing | New York, NY (HQ) | https://jobs.ashbyhq.com/ramp/8fda0ec7-e19f-4407-94b8-e1d2cfabdff1
+Rocket Lab | Flight Analysis Software Engineer | Auckland, NZ | https://job-boards.greenhouse.io/rocketlab/jobs/8234904003
+Salesforce | Lead Forward Deployed Engineer | Spain - Madrid | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Spain---Madrid/Lead-Forward-Deployed-Engineer_JR361108
+Salesforce | Lead Software Engineer, Agentforce Observability | Israel - Tel Aviv | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Israel---Tel-Aviv/Lead-Software-Engineer--Agentforce-Observability_JR371605
+Salesforce | Principal Software Engineer - NetSec DDoS | California - San Francisco | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Principal-Software-Engineer---NetSec-DDoS_JR371709-1
+Salesforce | Senior Software Engineer ( Managed Release Team) | California - San Francisco | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Senior-Software-Engineer---Managed-Releases-Team-_JR371290

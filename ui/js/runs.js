@@ -6,7 +6,7 @@ import { extractResultText, escHtml, showToast } from './helpers.js';
 import { confirmDialog } from './confirm.js';
 import { renderStepGraph } from './steps.js';
 import { CURRENT_USER } from './auth.js';
-import { rerun } from './jobs.js';
+import { rerun, openAtsApplyFromLinkedIn } from './jobs.js';
 import { activeEventSource } from './progress.js';
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -159,6 +159,7 @@ document.getElementById('history-tbody').addEventListener('click', (e) => {
       case 'delete': deleteRun(runId);      return;
       case 'abort':  abortRun(runId, actionEl); return;
       case 'copy':   copyResult(runId);     return;
+      case 'ats-apply': openAtsApplyFromLinkedIn(runId, runResult(runId)?.ats_boards); return;
     }
     return;
   }
@@ -168,6 +169,12 @@ document.getElementById('history-tbody').addEventListener('click', (e) => {
   const row = e.target.closest('tr.data-row');
   if (row) toggleDetail(parseInt(row.dataset.runId, 10));
 });
+
+// Parsed result JSON of a cached run (null when absent or not JSON).
+function runResult(runId) {
+  const run = cachedRuns.find(r => r.id === runId);
+  try { return run && run.result ? JSON.parse(run.result) : null; } catch { return null; }
+}
 
 // ── Scroll to & highlight new row ─────────────────────────────────────────────
 
@@ -317,6 +324,8 @@ function renderHistory(runs) {
     // Admins see everyone's runs; tag each with its owner.
     const ownerBadge = (CURRENT_USER && CURRENT_USER.is_admin && run.owner)
       ? `<span class="badge badge-admin" title="Run by ${escHtml(run.owner)}">@${escHtml(run.owner)}</span>` : '';
+    const apiBadge = run.trigger === 'api'
+      ? '<span class="badge badge-api" title="Started with an API token (e.g. the MCP server)">API</span>' : '';
 
     return `
       <tr class="data-row ${rowSel}" data-run-id="${run.id}">
@@ -329,11 +338,11 @@ function renderHistory(runs) {
             <span class="job-name-text">${escHtml(run.job_name)}</span>
             <div style="display:flex;gap:0.3rem;align-items:center;flex-wrap:wrap">
               <span class="type-chip ${meta.cls}">${meta.chip}</span>
-              ${ownerBadge}${llmBadge}${retryBadge}${evalBadge}
+              ${ownerBadge}${apiBadge}${llmBadge}${retryBadge}${evalBadge}
             </div>
           </div>
         </td>
-        <td><span class="badge badge-${run.status}">${run.status}</span></td>
+        <td><span class="badge badge-${run.status}" data-role="status">${run.status}</span></td>
         <td style="color:var(--text-muted);font-size:0.8rem">${started}</td>
         <td style="color:var(--text-muted)">${durCell}</td>
         <td class="result-cell" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.82rem;color:var(--text-muted)">
@@ -362,8 +371,10 @@ function renderHistory(runs) {
               <button class="btn-copy" data-action="copy" data-run-id="${run.id}">Copy JSON</button>
               ${resultJson && resultJson.pdf_url ? `<a class="btn-copy" href="/api/runs/${run.id}/report.pdf" target="_blank" rel="noopener">📄 下載 PDF 報告</a>` : ''}
               ${run.job_type === 'email_collect' && resultJson ? `<a class="btn-copy" href="/api/runs/${run.id}/leads.csv">⬇ Download CSV</a>` : ''}
+              ${run.job_type === 'linkedin_apply' && resultJson && resultJson.ats_boards ? `<button class="btn-copy" data-action="ats-apply" data-run-id="${run.id}" title="Open ATS Apply with this run's external-apply jobs (dry-run first)">🧭 Apply with ATS Apply (${String(resultJson.ats_boards).split(',').filter(Boolean).length})</button>` : ''}
             </div>
             ${run.job_type === 'email_collect' && resultJson ? renderLeadsTable(resultJson) : ''}
+            ${run.job_type === 'linkedin_apply' && resultJson ? renderExternalJobs(resultJson) : ''}
             <pre>${escHtml(resultJson ? JSON.stringify(resultJson, null, 2) : (run.result || ''))}</pre>
           </div>
           ${flowPane}
@@ -487,6 +498,32 @@ function renderLeadsTable(rj) {
   return summary + `<div class="leads-table-wrap"><table class="leads-table">
       <thead><tr><th>Company</th><th>Email</th><th>Conf.</th><th>ICP</th><th>Hook</th><th>Site</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
+}
+
+// linkedin_apply: where each external job is really applied to (apply_target.py).
+const EXTERNAL_STATUS = [
+  ['auto', '✅ Ready for ATS Apply'],
+  ['needs_account', '🔑 Needs a Workday account'],
+  ['manual', '✋ Apply by hand'],
+];
+
+function renderExternalJobs(rj) {
+  const jobs = Array.isArray(rj.external) ? rj.external : [];
+  if (!rj.external_by_status || !jobs.length) return '';   // runs from before the verdicts
+  const link = j => (/^https?:\/\//i.test(j.apply_url || '')
+    ? `<a href="${escHtml(j.apply_url)}" target="_blank" rel="noopener">${escHtml(j.title || 'job')}</a>`
+    : escHtml(j.title || ''));
+  return EXTERNAL_STATUS.map(([status, label]) => {
+    const group = jobs.filter(j => j.status === status);
+    if (!group.length) return '';
+    const rows = group.map(j => `<tr><td>${escHtml(j.company || '')}</td><td>${link(j)}</td>
+      <td>${escHtml(j.location || '')}</td><td>${escHtml(j.ats || '—')}</td><td>${escHtml(j.reason || j.via || '')}</td></tr>`).join('');
+    return `<details class="external-jobs" data-status="${status}"${status === 'manual' ? '' : ' open'}>
+      <summary class="leads-summary">${label} · <b>${group.length}</b></summary>
+      <div class="leads-table-wrap"><table class="leads-table">
+      <thead><tr><th>Company</th><th>Job</th><th>Location</th><th>ATS</th><th>Why</th></tr></thead>
+      <tbody>${rows}</tbody></table></div></details>`;
+  }).join('');
 }
 
 // ── Copy result JSON ──────────────────────────────────────────────────────────

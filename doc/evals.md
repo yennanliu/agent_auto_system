@@ -54,7 +54,7 @@ Fixtures per covered automation (the *adapter* in `evalset._ADAPTERS` defines th
 | Job type | Fixture | What runs for real |
 |---|---|---|
 | `hacker_news_digest`, `web_scraper`, `google_sheet_reader` | `tools.<tool_name>` — the tool's return value | the flow + crew; the tool's `_run` is stubbed |
-| `profit_health_check` | `upload` — `sales.csv`/`cost.csv`(/`ads.csv`/`returns.csv`) as text | the flow, the 4-agent crew and the real `profit_calc` (PDF render stubbed). The report's numbers and flags must equal `profit_calc`'s for the fixture, offline and live |
+| `profit_health_check` | `upload` — `sales.csv`/`cost.csv`(/`ads.csv`/`returns.csv`) as text | the flow, the 4-agent crew and the real `profit_calc` (PDF render stubbed). The report's numbers and flags must equal `profit_calc`'s, and its `validation` must equal `validate_upload`'s, for the fixture, offline and live |
 | `email_collect` | `businesses` — discovered rows, each with its `emails` | the funnel and the qualify crew; discovery, site extraction and email verification are stubbed |
 | `custom:<slug>` | `custom` — `{name, instructions, output_hint, temperature}` | the same no-tools `DynamicCrew` the executor uses (the definition comes from the case, not the DB) |
 
@@ -86,11 +86,20 @@ A new `AutomationSpec` with no case and no skip fails `tests/unit/test_evalset.p
 
 - **Run model**: `--provider/--model`, else `EVAL_RUN_PROVIDER`/`EVAL_RUN_MODEL`, else the
   first of openai → gemini → anthropic with a key, at that provider's default model.
-- **Judge**: `evaluator.evaluate()`, unchanged — so the independence rule holds (configured
+- **Judge**: `evaluator.evaluate()`, the one production runs use — so the independence rule holds (configured
   judge → a sibling model in the run's provider → the run's own model as a last resort).
   Pin one with `EVAL_JUDGE_PROVIDER`/`EVAL_JUDGE_MODEL`. A result that could only be scored
   heuristically or by the run model itself is reported **unscored**: it fails the run and is
   never compared with, or written to, the baseline.
+- **Source material**: for `hacker_news_digest`, `web_scraper` and `google_sheet_reader` the
+  judge also gets the fixture's tool output (up to 6,000 characters, any cut is stated) and
+  must score an invented record or a wrong link low. Without it the judge could only guess
+  whether a story was real. An adapter opts in with `Adapter.source`, and only when the
+  fixture is everything the agent was given. Not included: `email_collect` and
+  `freelancer_bids` (the output also holds stubbed or converted values and payload facts),
+  `profit_health_check` (raw CSVs; the numbers are already checked exactly), and
+  `custom:<slug>` and `proposal_drafts` (their input is the payload). Production runs have no
+  stored source, so their judge prompt has no such section.
 - **Settings**: the live tier uses a throwaway settings DB, so keys and the judge come from
   the environment (`.env` included), not from Admin → Settings.
 - **A case fails** when the run raises, the validator or an expectation fails, the score is
@@ -108,6 +117,11 @@ with. A case with no entry is reported as `new` and cannot regress — only its
 `min_judge_score` floor applies — so the file starts empty and the gate tightens once a
 baseline is committed. A baseline recorded with a different run model or judge is not
 compared (`skipped: …` in the report).
+
+The file's `version` (`BASELINE_VERSION` in `evalset.py`) changes when the judge prompt does.
+**Scores from version 1 (nightly reports before the judge saw source material) and version 2
+are not comparable**; a version 1 baseline is skipped, so do not commit a
+`baseline.candidate.json` from those older runs.
 
 > **First recording.** The committed `evals/baseline.json` is empty (`"scores": {}`). Record
 > it with `--update-baseline` only **after PR #88 (new default models) merges** — a baseline

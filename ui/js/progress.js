@@ -76,7 +76,9 @@ function updateRow(runId, data) {
   const row = document.querySelector(`tr[data-run-id="${runId}"]`);
   if (!row) { loadHistory(); return; }
 
-  const badge = row.querySelector('.badge');
+  // The status badge specifically: the job cell renders other .badge spans first
+  // (admin "@owner", "API").
+  const badge = row.querySelector('[data-role="status"]');
   if (badge) { badge.textContent = data.status; badge.className = `badge badge-${data.status}`; }
 
   if (data.result) {

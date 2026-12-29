@@ -6,7 +6,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from src.automation.tools.ats_router import parse_board_ref
+from src.jobapply.core.board import BoardMissing
+from src.jobapply.tools.ats_router import parse_board_ref
 
 _PATH = Path(__file__).resolve().parents[2] / "scripts" / "ats_country_boards.py"
 _spec = importlib.util.spec_from_file_location("ats_country_boards", _PATH)
@@ -80,7 +81,7 @@ def test_live_board_keeps_title_location_url(adapters):
         "live", [{"title": "SWE", "location": "Taipei", "url": "u"}])
 
 
-@pytest.mark.parametrize("error", [RuntimeError("no such Lever site"), _status_error(404)])
+@pytest.mark.parametrize("error", [BoardMissing("no such Lever site"), _status_error(404)])
 def test_404_is_dead(adapters, error):
     adapters["lever"] = _Adapter(error)
     assert acb.check_board(None, "lever", "x", acb.Gate(0)) == ("dead", None)

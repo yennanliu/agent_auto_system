@@ -1,0 +1,25 @@
+MEI LIN
+AI Engineer | (+886) 900000000
+mei.lin@example.com | linkedin.com/in/meilin-example
+
+SUMMARY
+AI engineer with 7+ years of backend experience, building LLM agents and RAG systems.
+
+SKILLS
+- AI: LLM agents, RAG, LangGraph, prompt evaluation
+- Programming: Python, Java, SQL
+- Cloud: AWS, Docker
+
+EXPERIENCE
+Senior Backend Engineer | Shoply | Taiwan | Jan 2021 - present
+- Built a RAG support assistant (LangGraph, Python) answering 12k+ tickets/month, cutting handling time by 30%
+- Added LLM evaluation to CI, reducing bad answers in production by 25%
+- Built Python and Java microservices on AWS serving 3M users
+
+Backend Engineer | Rideon | Taiwan | Mar 2018 - Dec 2020
+- REST APIs for the payments team handling 2M requests/day
+
+Data Analyst | Infotech | Taiwan | Jul 2016 - Feb 2018
+
+EDUCATION
+National Taiwan University | MSc Computer Science | 2016

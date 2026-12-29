@@ -8,8 +8,8 @@ job-platform plan.
 | | |
 |---|---|
 | Spec | `seek_apply` in `src/automation/spec.py` (manifest form, `dry_run` on by default) |
-| Flow | `src/automation/flows/seek_apply_flow.py` (deterministic funnel) |
-| Tool | `src/automation/tools/seek_apply_tool.py` |
+| Flow | `src/jobapply/flows/seek_apply_flow.py` (deterministic funnel) |
+| Tool | `src/jobapply/tools/seek_apply_tool.py` |
 | Login | `uv run python scripts/seek_login.py --site au` (or Admin → Sessions → *Seek* / *JobStreet*) |
 | Sessions | `data/seek_state.json` (AU / NZ), `data/jobstreet_state.json` (SG / MY / PH / ID) — git-ignored |
 | Ledger | `data/seek_applied.json`, key `seek:<job id>` (one id space across all markets) |
@@ -34,7 +34,7 @@ job-platform plan.
      else "Don't include a cover letter".
    * *Employer questions* — read from the page (select / radio / checkbox group / text), planned
      with `ats_common` (the same answer rules as Greenhouse / ATS Apply, `extra_answers`, the saved
-     `data/default_answers.txt`, and the LLM only with `candidate_background`), with Seek's own
+     `data/default_answers.txt`, and the LLM only with `candidate_background`, under the rules in [ats_apply.md](ats_apply.md#llm-answers-to-required-questions-optional)), with Seek's own
      rules first:
      * **Right to work** ("Which statement best describes your right to work in Australia?") is
        answered only from your Extra Answers, or — when the market's country is not in

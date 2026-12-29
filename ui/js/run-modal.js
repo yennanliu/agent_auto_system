@@ -129,7 +129,8 @@ export function collectGenericPayload(entry) {
   }
   let jobName = entry.name;
   if (entry.name_template) {
-    jobName = entry.name_template.replace(/\{(\w+)\}/g, (_, k) => String(payload[k] ?? '')).trim();
+    jobName = entry.name_template.replace(/\{(\w+)\}/g, (_, k) => String(payload[k] ?? '')).replace(/\s+/g, ' ').trim();
+    if (jobName.length > 120) jobName = `${jobName.slice(0, 119)}…`;  // a long list of pasted links
   }
   return { payload, jobName };
 }

@@ -1,0 +1,25 @@
+MEI LIN
+Infrastructure Engineer | (+886) 900000000
+mei.lin@example.com | linkedin.com/in/meilin-example
+
+SUMMARY
+Platform engineer with 7+ years running Kubernetes and AWS infrastructure.
+
+SKILLS
+- Cloud: AWS (EKS, CDK), Kubernetes, Terraform, Docker
+- Observability: Prometheus, Grafana, OpenSearch
+- Programming: Python, Java
+
+EXPERIENCE
+Senior Backend Engineer | Shoply | Taiwan | Jan 2021 - present
+- Migrated 20+ services to Kubernetes (EKS) with Terraform, cutting deploy time by 40%
+- Built a Prometheus and Grafana monitoring stack for 20+ services, cutting incident detection time by 50%
+- Wrote the on-call runbooks, reducing pages by 30%
+
+Backend Engineer | Rideon | Taiwan | Mar 2018 - Dec 2020
+- Containerised 15 services with Docker
+
+Data Analyst | Infotech | Taiwan | Jul 2016 - Feb 2018
+
+EDUCATION
+National Taiwan University | MSc Computer Science | 2016

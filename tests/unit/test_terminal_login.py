@@ -196,7 +196,7 @@ def test_tasker_email_accounts_use_the_legacy_login(monkeypatch):
 
 def test_linkedin_requires_a_positive_marker_before_saving():
     mod = _load("linkedin_login")
-    from src.automation.tools.linkedin_apply_tool import _AUTHED_SELECTORS
+    from src.jobapply.tools.linkedin_apply_tool import _AUTHED_SELECTORS
     assert mod._looks_logged_in(_Page(fields={_AUTHED_SELECTORS[0]})) is True
     assert mod._looks_logged_in(_Page()) is False
 

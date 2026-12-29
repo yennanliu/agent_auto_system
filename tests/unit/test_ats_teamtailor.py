@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_teamtailor as tt
-from src.automation.tools.ats_common import build_profile, rule_answer
-from src.automation.tools.ats_router import BoardRef, detect_ats, parse_board_ref
+from src.jobapply.tools import ats_teamtailor as tt
+from src.jobapply.tools.ats_common import build_profile, rule_answer
+from src.jobapply.tools.ats_router import BoardRef, detect_ats, parse_board_ref
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 FEED = json.loads((FIX / "teamtailor_jobs.json").read_text(encoding="utf-8"))
@@ -154,3 +154,23 @@ def test_number_questions_keep_the_value(answer, want):
         assert answers == [] and unanswered == ["What is your salary expectation?"]
     else:
         assert answers[0]["value"] == want and unanswered == []
+
+
+# ── Address autocomplete (Bluprintx, 2026-12-22) ─────────────────────────────
+
+def _address(required=True):
+    mark = "<sup>*</sup><span>Required</span>" if required else ""
+    return (f'<label for="candidate_location">Address {mark}</label>'
+            '<input id="candidate_location" name="candidate[location][query]" type="text">')
+
+
+@pytest.mark.parametrize("html, where, want", [
+    (_address(), "Taipei, Taiwan", (["Taipei, Taiwan"], [])),
+    (_address(), "", ([], ["Address"])),                # required and unknown: the job is skipped
+    (_address(required=False), "Taipei, Taiwan", ([], [])),
+    ("", "Taipei, Taiwan", ([], [])),
+])
+def test_address_is_answered_only_when_required(html, where, want):
+    profile = build_profile(first_name="Ada", last_name="L", email="a@b.c", current_location=where)
+    answers, unanswered = tt.TeamtailorAdapter().plan(tt.parse_form(html), {"location": "London"}, profile, None)
+    assert ([a["value"] for a in answers if a["kind"] == "location"], unanswered) == want

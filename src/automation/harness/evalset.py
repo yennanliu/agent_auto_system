@@ -43,6 +43,9 @@ SKIP_FILE = "skip.yaml"
 BASELINE_FILE = "baseline.json"
 CUSTOM_DIR = "custom"          # directory for `custom:<slug>` cases
 CUSTOM_PREFIX = "custom:"
+# Bump when the judge is asked something different: scores from another version are
+# not comparable. 2 = the judge sees the source material of tool-replay cases.
+BASELINE_VERSION = 2
 DEFAULT_TOLERANCE = 10.0       # judge points a case may drop below its baseline
 _MIN_SKIP_REASON = 20          # a skip needs an actual justification, not "n/a"
 _RUN_ATTEMPTS = 3              # live: tries per case on a transient provider error
@@ -330,6 +333,10 @@ class Adapter:
     fixture_problems: Callable[[Case], list[str]]
     run: Callable[[Case, str, str], object]            # (case, provider, model) → raw output
     consistency: Callable[[Case, dict], list[str]] | None = None
+    # What the judge checks the output against. Set it only when the fixture is
+    # everything the agent was given; otherwise the judge would call facts from
+    # elsewhere (the payload, computed or stubbed values) invented.
+    source: Callable[[Case], object] | None = None
 
 
 def _kickoff(job_type: str, payload: dict, provider: str, model: str) -> object:
@@ -358,7 +365,7 @@ def _tool_flow(tool_module: str, tool_class: str, tool_name: str) -> Adapter:
         with mock.patch.object(tool_cls, "_run", lambda self, *a, **k: canned):
             return _kickoff(case.job_type, case.payload, provider, model)
 
-    return Adapter(fixture_problems, run)
+    return Adapter(fixture_problems, run, source=lambda case: case.fixtures["tools"][tool_name])
 
 
 # profit_health_check — the fixture is a small synthetic upload. profit_calc is
@@ -402,11 +409,11 @@ def _profit_run(case: Case, provider: str, model: str) -> object:
 def _profit_consistency(case: Case, output: dict) -> list[str]:
     """The report's numbers must be profit_calc's numbers for the fixture CSVs —
     the automation's core contract ("all arithmetic is deterministic")."""
-    from src.automation.tools.profit_calc_tool import compute_profit
+    from src.automation.tools.profit_calc_tool import compute_profit, validate_upload
 
     upload = case.fixtures.get("upload") or {}
-    truth = compute_profit(upload.get("sales.csv", ""), upload.get("cost.csv", ""),
-                           upload.get("ads.csv", ""), upload.get("returns.csv", ""))
+    csvs = [upload.get(n, "") for n in ("sales.csv", "cost.csv", "ads.csv", "returns.csv")]
+    truth = compute_profit(*csvs)
     rows = output.get("skus")
     by_sku = {r.get("sku"): r for r in rows if isinstance(r, dict)} if isinstance(rows, list) else {}
     out: list[str] = []
@@ -425,6 +432,9 @@ def _profit_consistency(case: Case, output: dict) -> list[str]:
         got_list = flags.get(group)
         if not isinstance(got_list, list) or set(got_list) != want_set:
             out.append(f"profit_calc: flags.{group} is {got_list!r}, tool computed {sorted(want_set)}")
+    checked = validate_upload(*csvs).model_dump()
+    if output.get("validation") != checked:
+        out.append(f"validate_upload: validation is {output.get('validation')!r}, computed {checked}")
     return out
 
 
@@ -474,7 +484,7 @@ def _no_bids(*_a, **_k):
 
 
 def _freelancer_run(case: Case, provider: str, model: str) -> object:
-    from src.automation.tools import freelancer_tool as ft
+    from src.jobapply.tools import freelancer_tool as ft
     projects = [ft.normalize(p) for p in case.fixtures["projects"]]
     # Evals judge drafting only: bidding is forced off whatever the case says,
     # and the bid endpoints are stubbed to fail loudly as a second guard.
@@ -484,6 +494,16 @@ def _freelancer_run(case: Case, provider: str, model: str) -> object:
             mock.patch.object(ft, "record_drafted", lambda path, project, status="drafted": None), \
             mock.patch.object(ft, "whoami", _no_bids), mock.patch.object(ft, "place_bid", _no_bids):
         return _kickoff(case.job_type, payload, provider, model)
+
+
+# proposal_drafts — the pasted posts live in the payload and nothing is fetched,
+# so the case needs no fixtures: the real flow + crews run on the payload alone.
+def _proposal_fixture_problems(case: Case) -> list[str]:
+    return [] if not case.fixtures else ["proposal_drafts takes no fixtures (the posts are in the payload)"]
+
+
+def _proposal_run(case: Case, provider: str, model: str) -> object:
+    return _kickoff(case.job_type, case.payload, provider, model)
 
 
 # custom:<slug> — the definition normally lives in the DB; a case carries it in
@@ -516,6 +536,7 @@ _ADAPTERS: dict[str, Adapter] = {
     "profit_health_check": Adapter(_profit_fixture_problems, _profit_run, _profit_consistency),
     "email_collect": Adapter(_email_fixture_problems, _email_run),
     "freelancer_bids": Adapter(_freelancer_fixture_problems, _freelancer_run),
+    "proposal_drafts": Adapter(_proposal_fixture_problems, _proposal_run),
 }
 _CUSTOM_ADAPTER = Adapter(_custom_fixture_problems, _custom_run)
 
@@ -585,6 +606,9 @@ def compare_to_baseline(result: CaseResult, baseline: dict, run_model: str, tole
     if not isinstance(entry, dict) or not isinstance(entry.get("score"), (int, float)):
         result.comparison = "new"
         return
+    if baseline.get("version", BASELINE_VERSION) != BASELINE_VERSION:
+        result.comparison = f"skipped: baseline version {baseline['version']}, scored with another judge prompt"
+        return
     if baseline.get("run_model") and baseline["run_model"] != run_model:
         result.comparison = f"skipped: baseline recorded with {baseline['run_model']}"
         return
@@ -634,7 +658,8 @@ def run_case(case: Case, provider: str, model: str, baseline: dict,
     if res.failures:
         res.status = "fail"
 
-    ev = evaluate(case.job_type, output, provider, model)
+    source = _adapter(case.job_type).source
+    ev = evaluate(case.job_type, output, provider, model, source=source(case) if source else None)
     res.judge, res.judge_notes = ev.judge_model, ev.notes
     if ev.method != "llm" or ev.judge_model == _label(provider, model):
         # No independent judge → the number is not a quality measurement. Report
@@ -691,15 +716,17 @@ def run_live(provider: str, model: str, *, root: Path | None = None, only: list[
 def baseline_from(report: dict, previous: dict | None = None) -> dict:
     """Baseline file content for ``report``. Only independently judged scores are
     recorded; entries for cases this run didn't touch are kept when the run
-    model is unchanged (so ``--only`` can refresh a subset)."""
+    model and version are unchanged (so ``--only`` can refresh a subset)."""
     previous = previous or {}
-    keep = previous.get("scores", {}) if previous.get("run_model") == report["run_model"] else {}
+    comparable = (previous.get("run_model") == report["run_model"]
+                  and previous.get("version", BASELINE_VERSION) == BASELINE_VERSION)
+    keep = previous.get("scores", {}) if comparable else {}
     scores = {k: v for k, v in keep.items() if isinstance(v, dict)}
     for r in report["results"]:
         if r["score"] is not None:
             scores[r["key"]] = {"score": r["score"], "judge": r["judge"]}
     return {
-        "version": 1,
+        "version": BASELINE_VERSION,
         "recorded_at": report["generated_at"],
         "run_model": report["run_model"],
         "scores": dict(sorted(scores.items())),

@@ -9,9 +9,9 @@ local page (``page.set_content`` — nothing leaves this machine).
 """
 import pytest
 
-from src.automation.tools import ats_common
-from src.automation.tools import linkedin_apply_tool as li
-from src.automation.tools import tw104_apply_tool as tw
+from src.jobapply.tools import ats_common
+from src.jobapply.tools import linkedin_funnel as li_funnel
+from src.jobapply.tools import tw104_apply_tool as tw
 
 pytestmark = pytest.mark.e2e
 
@@ -59,7 +59,7 @@ def test_launch_browser_is_usable(page):
     assert page.evaluate("navigator.webdriver") in (False, None)
 
 
-@pytest.mark.parametrize("finder", [li._first_visible, tw._first_visible, ats_common.first_visible],
+@pytest.mark.parametrize("finder", [li_funnel._first_visible, tw._first_visible, ats_common.first_visible],
                          ids=["linkedin", "tw104", "ats_common"])
 def test_first_visible_skips_hidden_candidates(page, finder):
     loc = finder(page, ["#hidden-btn", "#zero-btn", "#missing", "#visible-btn", "#second-visible"])
@@ -67,7 +67,7 @@ def test_first_visible_skips_hidden_candidates(page, finder):
     assert loc.get_attribute("id") == "visible-btn"
 
 
-@pytest.mark.parametrize("finder", [li._first_visible, tw._first_visible],
+@pytest.mark.parametrize("finder", [li_funnel._first_visible, tw._first_visible],
                          ids=["linkedin", "tw104"])
 def test_first_visible_none_when_nothing_visible(page, finder):
     assert finder(page, ["#hidden-btn", "#zero-btn", "#missing"]) is None
@@ -75,10 +75,10 @@ def test_first_visible_none_when_nothing_visible(page, finder):
 
 def test_first_visible_tolerates_bad_selector(page):
     # An invalid selector is skipped rather than raising.
-    loc = li._first_visible(page, ["::::not-a-selector", "#visible-btn"])
+    loc = li_funnel._first_visible(page, ["::::not-a-selector", "#visible-btn"])
     assert loc is not None and loc.get_attribute("id") == "visible-btn"
 
 
 def test_tools_share_the_ats_common_helpers():
-    assert li._first_visible is ats_common.first_visible
+    assert li_funnel._first_visible is ats_common.first_visible
     assert tw._first_visible is ats_common.first_visible

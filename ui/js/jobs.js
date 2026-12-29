@@ -16,6 +16,7 @@ import { classifyCsv } from './forms/profit-health.js';
 import { addPipelineStep, collectPipelineSteps } from './forms/pipeline.js';
 import { cachedRuns, scrollToRun, loadHistory } from './runs.js';
 import { showProgress, startSSE } from './progress.js';
+import { CURRENT_USER } from './auth.js';
 
 // ── Form submit ───────────────────────────────────────────────────────────────
 
@@ -143,6 +144,7 @@ runForm.addEventListener('submit', async (e) => {
     const nationality = document.getElementById('li-nationality').value.trim();
     const phone = document.getElementById('li-phone').value.trim();
     const taskFilter = document.getElementById('li-filter').value.trim();
+    const liJobTypes = document.getElementById('li-job-types').value.trim();
     const liYears = parseInt(document.getElementById('li-years').value, 10);
     payload = {
       keywords,
@@ -151,11 +153,14 @@ runForm.addEventListener('submit', async (e) => {
       max_pages: parseInt(document.getElementById('li-max-pages').value, 10) || 10,
       remote: document.getElementById('li-remote').checked,
       expand_keywords: document.getElementById('li-expand').checked,
+      include_external: document.getElementById('li-include-external').checked,
+      external_only: document.getElementById('li-external-only').checked,
       dry_run: document.getElementById('li-dry-run').checked,
       ...(location ? { location } : {}),
       ...(nationality ? { nationality } : {}),
       ...(phone ? { phone } : {}),
       ...(taskFilter ? { task_filter: taskFilter } : {}),
+      ...(liJobTypes ? { job_types: liJobTypes } : {}),
     };
     jobName = `LinkedIn 應徵: ${keywords}${payload.dry_run ? ' (dry-run)' : ''}`;
 
@@ -224,6 +229,10 @@ runForm.addEventListener('submit', async (e) => {
   // Form-owned keys always win, so a field the user cleared stays cleared.
   if (rerunCtx && rerunCtx.jobType === jobType && rerunCtx.extras) {
     payload = { ...rerunCtx.extras, ...payload };
+  }
+  // A hand-off form (e.g. LinkedIn → ATS Apply) names the job after its source.
+  if (rerunCtx && rerunCtx.jobType === jobType && rerunCtx.nameBase) {
+    jobName = `${rerunCtx.nameBase}${payload.dry_run ? ' (dry-run)' : ''}`;
   }
 
   // Attach LLM config to payload
@@ -322,7 +331,8 @@ const RERUN_FIELD_MAP = {
     keywords: 'li-keywords', location: 'li-location', nationality: 'li-nationality',
     phone: 'li-phone', years_experience: 'li-years', max_applications: 'li-max',
     max_pages: 'li-max-pages', remote: 'li-remote', dry_run: 'li-dry-run', task_filter: 'li-filter',
-    expand_keywords: 'li-expand',
+    expand_keywords: 'li-expand', job_types: 'li-job-types', include_external: 'li-include-external',
+    external_only: 'li-external-only',
   },
   email_collect: {
     query: 'lead-query', region: 'lead-region', industry: 'lead-industry', offer: 'lead-offer',
@@ -346,9 +356,10 @@ export function setRerunMode(ctx) {
   const submit = document.getElementById('run-submit-btn');
   document.getElementById('type-grid').classList.toggle('hidden', !!ctx);
   if (ctx) {
-    title.textContent = 'Re-run Automation';
+    title.textContent = ctx.title || 'Re-run Automation';
     submit.textContent = 'Execute ▶';
-    banner.innerHTML = `Settings copied from <strong>${escHtml(ctx.jobName)}</strong>. `
+    banner.innerHTML = ctx.bannerHtml
+      || `Settings copied from <strong>${escHtml(ctx.jobName)}</strong>. `
       + 'Review or edit them, then click <strong>Execute</strong>. '
       + 'The original job is left unchanged.';
     banner.classList.remove('hidden');
@@ -458,6 +469,60 @@ export async function rerun(jobId) {
   selectJobType(job.job_type);
   const extras = prefillRunForm(job.job_type, payload);
   setRerunMode({ jobId, jobName: job.name, jobType: job.job_type, extras });
+  modal.classList.remove('hidden');
+}
+
+// ── LinkedIn → ATS Apply hand-off ─────────────────────────────────────────────
+// A linkedin_apply run with include_external / external_only returns
+// `ats_boards`: the external-apply job URLs ats_apply supports. This opens the
+// ATS Apply form with those URLs as its boards and the candidate profile copied
+// from the user's most recent ats_apply job (blank form if there is none).
+// Search-scope keys of that job (sources, keywords, location…) are cleared so
+// it applies to exactly these jobs, and dry-run is always ticked: a real submit
+// stays an explicit choice in the form.
+const ATS_HANDOFF_CLEARED = ['sources', 'keywords', 'location', 'task_filter',
+  'employment_types', 'remote_scope', 'site', 'max_pages'];
+
+export async function openAtsApplyFromLinkedIn(runId, atsBoards) {
+  const boards = String(atsBoards || '').trim();
+  if (!boards) { showToast('This run found no external jobs ATS Apply supports', 'error'); return; }
+  if (!visibleTypeSet().has('ats_apply')) {
+    showToast('ATS Apply is not enabled for your account', 'error');
+    return;
+  }
+  let base = null;
+  try {
+    const resp = await fetch('/api/jobs');
+    // Admins get every user's jobs here: only ever copy the caller's own profile.
+    const me = CURRENT_USER ? CURRENT_USER.id : undefined;
+    if (resp.ok && me != null) {
+      base = (await resp.json()).find(j => j.job_type === 'ats_apply' && j.created_by === me) || null;
+    }
+  } catch { base = null; }  // no profile to copy: open the form blank
+  let prev = {};
+  try { prev = base ? (typeof base.payload === 'string' ? JSON.parse(base.payload) : (base.payload || {})) : {}; }
+  catch { prev = {}; }
+  const nJobs = boards.split(',').filter(Boolean).length;
+  // create_workday_accounts registers real accounts even in a dry run (it is one
+  // of ats_apply's safe_overrides): never inherit it into a hand-off.
+  const payload = { ...prev, boards, max_applications: nJobs, dry_run: true,
+    create_workday_accounts: false };
+  ATS_HANDOFF_CLEARED.forEach(k => { delete payload[k]; });
+
+  runForm.reset();
+  document.getElementById('pipeline-steps-list').innerHTML = '';
+  selectJobType('ats_apply');
+  const extras = prefillRunForm('ats_apply', payload);
+  const profile = base
+    ? `Profile copied from <strong>${escHtml(base.name)}</strong>.`
+    : 'No earlier ATS Apply job to copy a profile from — fill in your details.';
+  setRerunMode({
+    jobId: base ? base.id : null, jobName: base ? base.name : '', jobType: 'ats_apply', extras,
+    title: 'Apply with ATS Apply',
+    nameBase: `LinkedIn → ATS: run #${runId} (${nJobs} job${nJobs !== 1 ? 's' : ''})`,
+    bannerHtml: `<strong>${nJobs}</strong> external job${nJobs !== 1 ? 's' : ''} from LinkedIn run `
+      + `<strong>#${runId}</strong>. ${profile} Dry-run is on: untick it to really submit.`,
+  });
   modal.classList.remove('hidden');
 }
 

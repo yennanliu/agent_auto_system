@@ -271,3 +271,14 @@ def test_init_db_runs_migrations_on_the_app_engine(engine, mocker):
 
     assert _revision(engine) == HEAD
     assert db.reconcile_stale_runs() == 0
+
+
+def test_0002_existing_rows_get_ui_source_and_manual_trigger(engine):
+    """A legacy database upgraded to head: old jobs/runs get the audit defaults."""
+    _exec(engine, *_ORIGINAL_SCHEMA)
+    run_migrations(engine)
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT source FROM job WHERE id = 1")).scalar() == "ui"
+        assert conn.execute(sa.text("SELECT trigger FROM run WHERE id = 1")).scalar() == "manual"
+        assert conn.execute(sa.text("SELECT api_token_id FROM run WHERE id = 1")).scalar() is None
+    assert "apitoken" in _tables(engine)

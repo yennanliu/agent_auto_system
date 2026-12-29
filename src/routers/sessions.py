@@ -28,11 +28,13 @@ def get_session(name: str) -> dict:
 
 
 @router.post("/sessions/{name}/login", status_code=202)
-def refresh_session(name: str) -> dict:
+def refresh_session(name: str, switch: bool = False) -> dict:
     """Start a headed-browser login for the given automation (background task).
-    Poll GET /sessions/{name} for progress and the final result."""
+    Poll GET /sessions/{name} for progress and the final result.
+    ``?switch=true`` signs in to a different account in a blank browser profile;
+    the current session is replaced only if that login succeeds."""
     try:
-        return bs.start_login(name)
+        return bs.start_login(name, switch=switch)
     except bs.LoginError as exc:
         # LoginError carries the status: 404 unknown / 403 disabled / 409 running.
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

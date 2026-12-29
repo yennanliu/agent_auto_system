@@ -7,8 +7,8 @@ diversity question.
 """
 import pytest
 
-from src.automation.tools import ats_smartrecruiters as sr
-from src.automation.tools.ats_common import build_profile
+from src.jobapply.tools import ats_smartrecruiters as sr
+from src.jobapply.tools.ats_common import build_profile
 
 PROFILE = build_profile(first_name="Ada", last_name="Lovelace", email="ada@example.com",
                         phone="+44 7700 900123", current_location="London, United Kingdom",
@@ -128,3 +128,73 @@ def test_human_check_wait_only_in_a_headed_run(monkeypatch):
     assert sr.human_check_wait() == 900                                 # capped
     monkeypatch.setenv("ATS_HUMAN_CHECK_WAIT", "soon")
     assert sr.human_check_wait() == 0
+
+
+def test_textarea_question_is_answered_like_text():
+    q = {"type": "TEXTAREA", "label": "What is your annual gross salary expectation?",
+         "required": True, "options": [], "multiple": False}
+    profile = {"extra_answers": [("annual gross salary", "90000 SGD per year")]}
+    assert sr.plan_question(q, profile) == {"value": "90000 SGD per year"}
+
+
+def test_unlisted_posting_maps_to_the_listed_one_by_reference_number():
+    from src.jobapply.tools.ats_router import BoardRef
+    from src.jobapply.tools.ats_smartrecruiters import SmartRecruitersAdapter
+
+    class _R:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"refNumber": "JR1", "name": "Backend Engineer"}
+
+    class _C:
+        def get(self, url, params=None):
+            assert url.endswith("/DeliveryHero/postings/111")
+            return _R()
+
+    ref = BoardRef("smartrecruiters", "DeliveryHero", "111")
+    job = lambda jid, num, title="Backend Engineer": {"job_id": jid, "ref_number": num, "title": title}  # noqa: E731
+    find = lambda jobs: SmartRecruitersAdapter().listed_job_id(_C(), ref, jobs)  # noqa: E731
+    assert find([job("222", "JR1"), job("333", "JR2")]) == "222"
+    assert find([job("222", "JR1"), job("333", "JR1")]) == ""        # ambiguous: no guess
+    assert find([job("222", "JR1", "Another job")]) == ""
+
+
+@pytest.mark.parametrize("saved, typed", [
+    ("9,393 GBP per year", "9393"),
+    ("£9,393 a year", "9393"),
+    ("12,000 USD per year", None),                    # another currency: never converted
+    ("9393", None),                                   # no currency stated
+    ("$12,000 per year", None),                       # whose dollars?
+    ("800 GBP per month", None),                      # the question asks for a year
+    ("9,393 GBP", None),                              # no period stated
+    ("9,000 - 10,000 GBP per year", None),            # a range
+    ("9,393 GBP (12,000 USD) per year", None),
+    ("50k GBP per year", None),                       # would be typed as 50
+])
+def test_currency_box_takes_only_a_saved_amount_in_its_currency_and_period(saved, typed):
+    # ASOS, live 2026-12-28: a required number box "Salary in GBP".
+    q = {**_q("What is your current annual salary?", "CURRENCY"), "units": "GBP"}
+    plan = sr.plan_question(q, {"extra_answers": [("current annual salary", saved)]})
+    assert plan == ({"value": typed} if typed else None)
+
+
+def test_currency_box_is_never_put_to_the_llm():
+    q = {**_q("What is your current annual salary?", "CURRENCY"), "units": "GBP"}
+    asked = []  # recorded, not raised: call_answer_fn swallows exceptions
+
+    def llm(*a):
+        asked.append(a)
+        return "9,393 GBP per year"
+    assert sr.plan_question(q, PROFILE, llm) is None
+    assert asked == []
+
+
+def test_currency_box_period_ignores_the_employers_note():
+    label = "What is your current annual salary? Note: we pay salaries every month"
+    q = {**_q(label, "CURRENCY"), "units": "GBP"}
+    plan = sr.plan_question(q, {"extra_answers": [("current annual salary", "9,393 GBP per year")]})
+    assert plan == {"value": "9393"}

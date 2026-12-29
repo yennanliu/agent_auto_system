@@ -1,0 +1,41 @@
+Airbnb | Senior Backend Engineer, GraphQL | United States - Remote | https://careers.airbnb.com/positions/8502470?gh_jid=8502470
+Airbnb | Senior Staff Software Engineer, Services & Experiences | San Francisco, CA | https://careers.airbnb.com/positions/8507536?gh_jid=8507536
+Airbnb | Staff Software Engineer, Services and Experiences | San Francisco, CA | https://careers.airbnb.com/positions/8506464?gh_jid=8506464
+Amazon | Senior Software Development Engineer, AGI Content Acquisition team | El Segundo, CA, US | https://www.amazon.jobs/en/jobs/10632021/senior-software-development-engineer-agi-content-acquisition-team
+Amazon | SLAM Software Engineer, RIVR | Zurich, CH | https://www.amazon.jobs/en/jobs/10632964/slam-software-engineer-rivr
+Amazon | Software Development Engineer - Amazon MSK, Managed Streaming for Kafka | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10634672/software-development-engineer-amazon-msk-managed-streaming-for-kafka
+Amazon | Software Development Engineer II | Wilmington, MA, US | https://www.amazon.jobs/en/jobs/10634370/software-development-engineer-ii
+Amazon | Software Development Engineer II, Prime Benefits | Bengaluru, KA, IN | https://www.amazon.jobs/en/jobs/10634086/software-development-engineer-ii-prime-benefits
+Amazon | Software Development Engineer II, RIVR | Zurich, CH | https://www.amazon.jobs/en/jobs/10634384/software-development-engineer-ii-rivr
+Amazon | Software Development Engineer,  Forecast and Build at GOES TECH | Cairo, EG | https://www.amazon.jobs/en/jobs/10634866/software-development-engineer-forecast-and-build-at-goes-tech
+Amazon | Software Development Engineer, Ads AI Core Infra | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10634297/software-development-engineer-ads-ai-core-infra
+Amazon | Software Development Engineer, Amazon Brand Stores | New York, NY, US | https://www.amazon.jobs/en/jobs/10634416/software-development-engineer-amazon-brand-stores
+Amazon | Software Development Engineer, Amazon Privacy | Iasi, RO | https://www.amazon.jobs/en/jobs/10634530/software-development-engineer-amazon-privacy
+Amazon | Software Development Engineer, Glacier | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10630224/software-development-engineer-glacier
+Amazon | Sr. Software Development Engineer - Amazon Redshift, Query Processing | East Palo Alto, CA, US | https://www.amazon.jobs/en/jobs/10634811/sr-software-development-engineer-amazon-redshift-query-processing
+Amazon | Sr. Software Development Engineer, Alexa Personal Agents | Irvine, CA, US | https://www.amazon.jobs/en/jobs/10633881/sr-software-development-engineer-alexa-personal-agents
+Amazon | Sr. Software Development Engineer, Provisioning and Monitoring, Trainium Systems | Austin, TX, US | https://www.amazon.jobs/en/jobs/10634062/sr-software-development-engineer-provisioning-and-monitoring-trainium-systems
+Cloudflare | Principal Software Engineer | Hybrid | https://boards.greenhouse.io/cloudflare/jobs/8456893?gh_jid=8456893
+Cloudflare | Senior Software Engineer | Hybrid | https://boards.greenhouse.io/cloudflare/jobs/8476153?gh_jid=8476153
+Cohere | Forward Deployed Engineer, Agentic Platform Japan | Japan; Tokyo | https://jobs.ashbyhq.com/cohere/5fbbddd8-3eb1-484e-8bf5-9c2a3f42606d
+Microsoft | Consultant - Dotnet Fullstack & AI | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557131679
+Microsoft | Principal Research Software Development Engineer | São Paulo, SP, BR; BR | https://apply.careers.microsoft.com/careers/job/1970393557139493
+Microsoft | Principal Software Engineer- Agentic AI | Hyderabad, TS, IN; Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557097581
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557140515
+Microsoft | Senior Software Engineer | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557037550
+Microsoft | Senior Software Engineer - Disrtibuted System | Hyderabad, TS, IN; Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557139697
+Microsoft | Senior Software Engineer - Full Stack | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557038655
+Microsoft | Senior Software Engineer - Microsoft Security/ Zero Trust | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557047820
+Microsoft | Senior Software Engineer--M365 Substrate Reliability Team | Suzhou, Jiangsu, CN; Shanghai, Shanghai, CN; Beijing, Beijing, CN | https://apply.careers.microsoft.com/careers/job/1970393557140177
+Microsoft | Software Engineer 2 | Hyderabad, TS, IN | https://apply.careers.microsoft.com/careers/job/1970393557054138
+Microsoft | Software Engineer II - AI Infrastructure | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557076034
+MongoDB | Senior Software Engineer | Dublin, Ireland | https://www.mongodb.com/careers/job/?gh_jid=8306655
+Rocket Lab | Ground Software Engineer II | Littleton, CO | https://job-boards.greenhouse.io/rocketlab/jobs/8238774003
+Rocket Lab | Senior Ground Software Engineer I | Littleton, CO | https://job-boards.greenhouse.io/rocketlab/jobs/8239247003
+Rocket Lab | Senior Ground Software Engineer I | Long Beach, CA | https://job-boards.greenhouse.io/rocketlab/jobs/8241021003
+Rocket Lab | Senior Ground Software Engineer II | Long Beach, CA | https://job-boards.greenhouse.io/rocketlab/jobs/8241008003
+Rocket Lab | Senior Ground Software Engineer II | Littleton, CO | https://job-boards.greenhouse.io/rocketlab/jobs/8239173003
+SpaceX | Sr. Security Software Engineer (Falcon, Dragon, Starfall) | Hawthorne, CA | https://boards.greenhouse.io/spacex/jobs/8995803002?gh_jid=8995803002
+Stripe | Backend Engineer, Datalake | Dublin | https://stripe.com/jobs/search?gh_jid=8318745
+Waymo | Senior Software Engineer, Fleet Optimization | Mountain View, CA, USA; San Francisco, CA, USA | https://careers.withwaymo.com/jobs?gh_jid=8347361
+Waymo | Software Engineer, Motion Control | Mountain View, CA, USA | https://careers.withwaymo.com/jobs?gh_jid=8504748

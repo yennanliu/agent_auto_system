@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_apply_tool as ats
-from src.automation.tools.ats_bamboohr import BambooHRAdapter
-from src.automation.tools.ats_personio import PersonioAdapter, parse_feed
-from src.automation.tools.ats_router import BoardRef, parse_board_ref
+from src.jobapply.tools import ats_apply_tool as ats
+from src.jobapply.tools.ats_bamboohr import BambooHRAdapter
+from src.jobapply.tools.ats_personio import PersonioAdapter, parse_feed
+from src.jobapply.tools.ats_router import BoardRef, parse_board_ref
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 FEED = (FIX / "personio_feed.xml").read_bytes()

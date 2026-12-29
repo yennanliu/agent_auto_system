@@ -99,6 +99,13 @@ _SENSITIVE_KEY = re.compile(
     re.IGNORECASE,
 )
 _REDACTED = "[redacted]"
+# A personal API token (src/api_tokens.py) anywhere in message text keeps only its
+# display prefix, e.g. "aas_AbC1…[redacted]".
+_API_TOKEN = re.compile(r"(aas_[A-Za-z0-9_-]{4})[A-Za-z0-9_-]{8,}")
+
+
+def redact_tokens(text: str) -> str:
+    return _API_TOKEN.sub(r"\1…" + _REDACTED, text)
 
 
 def _scrub(value: Any, depth: int = 0) -> Any:
@@ -112,6 +119,8 @@ def _scrub(value: Any, depth: int = 0) -> Any:
         }
     if isinstance(value, list | tuple | set | frozenset):
         return [_scrub(v, depth + 1) for v in value]
+    if isinstance(value, str):
+        return redact_tokens(value)
     return value
 
 
@@ -123,7 +132,7 @@ class JsonFormatter(logging.Formatter):
             "ts": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_tokens(record.getMessage()),
         }
 
         # uvicorn access line: emit structured fields and drop the query string.
@@ -145,7 +154,7 @@ class JsonFormatter(logging.Formatter):
             out[key] = _REDACTED if _SENSITIVE_KEY.search(key) else _scrub(value)
 
         if record.exc_info:
-            out["exc_info"] = self.formatException(record.exc_info)
+            out["exc_info"] = redact_tokens(self.formatException(record.exc_info))
         if record.stack_info:
             out["stack_info"] = self.formatStack(record.stack_info)
         return json.dumps(out, ensure_ascii=False, default=str)

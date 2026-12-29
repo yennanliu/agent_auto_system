@@ -22,6 +22,7 @@ crew, and (until Phase 2 wires the UI from a manifest) the UI form. See
 """
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 from collections.abc import Callable
@@ -124,9 +125,39 @@ class AutomationSpec:
     # `canary_skip` says why a browser automation deliberately has none.
     canary: Canary | None = None
     canary_skip: str = ""
+    # Run summary (GET /api/runs/{id}/summary, run_summary.py): the result lists
+    # whose items matter most, in order. Items come from these first; a list named
+    # "skipped" is reduced to title + reason. () = the largest list (generic).
+    summary_lists: tuple[str, ...] = ()
+    # Called after a run of this type is stored, as "module:function" (resolved
+    # lazily, like flow_module): fn(job_type, run_id, result). Derived data only —
+    # it must not raise and cannot change the run. See run_result_hook().
+    result_hook: str | None = None
+    # Outward side effects (doc/mcp-server-design.md §4.3). "external" = the run can
+    # act on the world (submit an application, place a bid, send an email, submit a
+    # form). API-token requests for an external type must carry every
+    # `safe_overrides` value explicitly (a dry run); None = no safe mode, so the type
+    # is UI-only for tokens. Enforced in src/side_effects.py.
+    side_effects: str = "none"  # "none" | "external"
+    safe_overrides: dict | None = field(default=None, hash=False, compare=False)
 
 
 REGISTRY: dict[str, AutomationSpec] = {}
+
+# The apply types fold their results into the applications read model.
+_TRACK_APPLICATIONS = "src.jobapply.tracker:record_result"
+
+
+def run_result_hook(job_type: str, run_id: int, result: dict) -> None:
+    """Call the spec's ``result_hook`` for a stored run. Never raises."""
+    hook = getattr(REGISTRY.get(job_type), "result_hook", None)
+    if not hook:
+        return
+    try:
+        module, _, fn = hook.partition(":")
+        getattr(importlib.import_module(module), fn)(job_type, run_id, result)
+    except Exception:  # noqa: BLE001 — a hook is derived data; the run already succeeded
+        logger.exception("result hook %s failed for run %s", hook, run_id)
 
 
 def register(spec: AutomationSpec) -> AutomationSpec:
@@ -203,6 +234,13 @@ def is_resumable(job_type: str) -> bool:
     return bool(s and s.resumable)
 
 
+def has_side_effects(job_type: str) -> bool:
+    """Whether a run of this type can act on the outside world (§4.3)."""
+    ensure_plugins_loaded()
+    s = REGISTRY.get(job_type)
+    return bool(s and s.side_effects == "external")
+
+
 def flow_map() -> dict[str, tuple[str, str, str]]:
     """job_type → (flow_module, flow_class, start_log) for flow-backed types."""
     ensure_plugins_loaded()
@@ -254,6 +292,8 @@ def manifest() -> list[dict]:
             "desc": s.desc,
             "browser": s.browser,
             "custom_ui": s.custom_ui,
+            "side_effects": s.side_effects,
+            "safe_overrides": s.safe_overrides,
             "name_template": s.name_template,
             "help_note": s.help_note,
             "steps": [[label, trigger] for label, trigger in s.steps],
@@ -310,6 +350,12 @@ def validate_registry() -> list[str]:
         # A flow-backed type needs both module and class.
         if bool(s.flow_module) != bool(s.flow_class):
             problems.append(f"{jt}: flow_module/flow_class must be set together")
+        if s.side_effects not in ("none", "external"):
+            problems.append(f"{jt}: side_effects must be 'none' or 'external'")
+        if s.side_effects == "external" and s.resumable:
+            problems.append(f"{jt}: an external (side-effecting) type cannot be resumable")
+        if s.safe_overrides is not None and s.side_effects != "external":
+            problems.append(f"{jt}: safe_overrides only make sense for external types")
         problems.extend(f"{jt}: {p}" for p in _canary_problems(s))
     return problems
 
@@ -319,7 +365,7 @@ def validate_registry() -> list[str]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 register(AutomationSpec(
-    job_type="google_form_fill", desc='Auto-fill any Google Form', custom_ui=True, name="Form Fill", icon="📋",
+    job_type="google_form_fill", side_effects="external", desc='Auto-fill any Google Form', custom_ui=True, name="Form Fill", icon="📋",
     flow_module="src.automation.flows.form_fill_flow", flow_class="FormFillFlow",
     start_log="Launching form fill agent...", temperature=0.0, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
@@ -391,7 +437,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="email_sender", desc='Send email to multiple recipients', custom_ui=True, name="Email Sender", icon="✉️",
+    job_type="email_sender", side_effects="external", desc='Send email to multiple recipients', custom_ui=True, name="Email Sender", icon="✉️",
     flow_module="src.automation.flows.email_sender_flow", flow_class="EmailSenderFlow",
     start_log="Preparing email delivery...", temperature=0.7,
     steps=(("Start", "Starting"), ("Validate", "Sending to"),
@@ -464,8 +510,8 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="tasker_apply", desc='Auto-apply to tasker.com.tw cases', custom_ui=True, name="Tasker 自動提案", icon="🧰",
-    flow_module="src.automation.flows.tasker_apply_flow", flow_class="TaskerApplyFlow",
+    job_type="tasker_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to tasker.com.tw cases', custom_ui=True, name="Tasker 自動提案", icon="🧰",
+    flow_module="src.jobapply.flows.tasker_apply_flow", flow_class="TaskerApplyFlow",
     start_log="Loading tasker.com.tw session...", temperature=0.5, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Login", "Loading tasker.com.tw session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -480,13 +526,13 @@ register(AutomationSpec(
         kind="browser", session="tasker",
         url="https://www.tasker.com.tw/cases",
         expect=('a[href*="/cases/"]',),
-        source="src.automation.tools.tasker_apply_tool",
+        source="src.jobapply.tools.tasker_apply_tool",
     ),
 ))
 
 register(AutomationSpec(
-    job_type="tw104_apply", desc='Auto-apply to 104.com.tw job openings', custom_ui=True, name="104 自動應徵", icon="💼",
-    flow_module="src.automation.flows.tw104_apply_flow", flow_class="TW104ApplyFlow",
+    job_type="tw104_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to 104.com.tw job openings', custom_ui=True, name="104 自動應徵", icon="💼",
+    flow_module="src.jobapply.flows.tw104_apply_flow", flow_class="TW104ApplyFlow",
     start_log="Loading 104.com.tw session...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Login", "Loading 104.com.tw session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -505,13 +551,13 @@ register(AutomationSpec(
         kind="browser", headed=True,
         url="https://www.104.com.tw/jobs/search/?keyword=python&order=1&page=1",
         expect=("a[href*='/job/']",),
-        source="src.automation.tools.tw104_apply_tool",
+        source="src.jobapply.tools.tw104_listing",
     ),
 ))
 
 register(AutomationSpec(
-    job_type="linkedin_apply", desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
-    flow_module="src.automation.flows.linkedin_apply_flow", flow_class="LinkedInApplyFlow",
+    job_type="linkedin_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "external", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
+    flow_module="src.jobapply.flows.linkedin_apply_flow", flow_class="LinkedInApplyFlow",
     start_log="Loading LinkedIn session...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Login", "Loading LinkedIn session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -521,8 +567,11 @@ register(AutomationSpec(
     ),
     rubric=("Jobs were found and an accurate applied[] list reflects real applications "
             "(a submission counts only when LinkedIn confirmed the 'application was sent' "
-            "banner); jobs skipped as already-applied or 'filtered out' with a reason are "
-            "correct behavior, not failures."),
+            "banner); jobs skipped as already-applied, 'filtered out', or for a job type "
+            "not requested, with a reason, are correct behavior, not failures. With "
+            "include_external, external-apply jobs are listed in external[] (not applied "
+            "to here) — that is correct behavior too. With external_only, no Easy Apply "
+            "job is opened: applied[] is empty and Easy Apply jobs are skipped by design."),
     # TODO(verify live): the /jobs/search-results/ "AI search" UI may hydrate
     # its card list over POST (server-driven UI / RSC actions), which the
     # read-only guard aborts — the probe would then report `failed` every night.
@@ -535,13 +584,13 @@ register(AutomationSpec(
         kind="browser", session="linkedin", headed=True,
         url="https://www.linkedin.com/jobs/search-results/?keywords=software+engineer&f_AL=true",
         expect=("[componentkey^='job-card-component-ref-'], [data-job-id]",),
-        source="src.automation.tools.linkedin_apply_tool",
+        source="src.jobapply.tools.linkedin_listing",
     ),
 ))
 
 register(AutomationSpec(
-    job_type="greenhouse_apply", desc='Auto-apply to jobs on Greenhouse boards', name="Greenhouse Apply", icon="🌱",
-    flow_module="src.automation.flows.greenhouse_apply_flow", flow_class="GreenhouseApplyFlow",
+    job_type="greenhouse_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to jobs on Greenhouse boards', name="Greenhouse Apply", icon="🌱",
+    flow_module="src.jobapply.flows.greenhouse_apply_flow", flow_class="GreenhouseApplyFlow",
     start_log="Discovering Greenhouse jobs...", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Discover", "Discovering Greenhouse jobs"), ("Apply", "run complete"), *_QA, _DONE),
@@ -563,7 +612,7 @@ register(AutomationSpec(
         expect=("[id='first_name']",
                 "button[type='submit']:has-text('Submit'), "
                 "button:has-text('Submit application'), input[type='submit']"),
-        source="src.automation.tools.greenhouse_apply_tool",
+        source="src.jobapply.tools.greenhouse_apply_tool",
     ),
     name_template="Greenhouse: {boards}",
     fields=(
@@ -580,7 +629,9 @@ register(AutomationSpec(
         Field("email", "text", "Email", required=True),
         Field("phone", "text", "Phone", placeholder="+886 912 345 678"),
         Field("resume_path", "text", "Resume Path (on server)", placeholder="/path/to/resume.pdf",
-              help="Blank = GREENHOUSE_RESUME_PATH from .env."),
+              help="Blank = GREENHOUSE_RESUME_PATH from .env. A folder (or comma-separated "
+                   "files) of role variants — e.g. swe / ai / infra — picks the one matching "
+                   "each job title."),
         Field("current_location", "text", "Where You Are Based", placeholder="Taipei, Taiwan"),
         Field("linkedin_url", "url", "LinkedIn URL"),
         Field("github_url", "url", "GitHub URL"),
@@ -609,6 +660,10 @@ register(AutomationSpec(
         Field("authorized_countries", "text", "Authorized To Work In", placeholder="Taiwan",
               help="Countries you may work in. A question naming another country "
                    "(e.g. 'authorized to work in the US?') is answered No / needs sponsorship."),
+        Field("citizen_countries", "text", "Citizen / Permanent Resident Of", placeholder="Taiwan",
+              help="Countries where you never need visa sponsorship. A sponsorship question for a job "
+                   "there, or for a worldwide-remote job you would do from there, is answered No even "
+                   "with 'Needs visa sponsorship' on. Leave blank if you are there on a temporary visa."),
         Field("school", "text", "School (highest degree)", placeholder="National Taiwan University",
               help="Used by boards that require an Education section."),
         Field("degree", "text", "Degree", placeholder="Master's Degree"),
@@ -627,7 +682,23 @@ register(AutomationSpec(
               help="Uploaded as a .txt where the form has a cover-letter field."),
         Field("candidate_background", "textarea", "Candidate Background (for LLM answers)",
               help="Your own summary. When set, the LLM answers required screening questions "
-                   "from it — and abstains (job skipped) when it can't answer truthfully."),
+                   "from it — and abstains (job skipped) when it can't answer truthfully. "
+                   "Every answer must quote its evidence from your own text (checked). The run "
+                   "lists what it wrote in llm_answered, and what it couldn't answer in "
+                   "llm_declined."),
+        Field("answer_from_resume", "checkbox", "LLM answers may also use your résumé text",
+              default=False,
+              help="Lets the screening answerer read the résumé at Resume Path (and your saved "
+                   "default answers), and turns it on even without a Candidate Background."),
+        Field("llm_answer_scope", "select", "LLM May Answer", default="all",
+              options=(("all", "Choice and free-text questions"),
+                       ("select", "Choice questions only (never writes text)"))),
+        Field("llm_sensitive", "select", "Sensitive Questions (authorization, pay, dates, licences…)",
+              default="answer",
+              options=(("answer", "LLM answers from your facts, flagged for review"),
+                       ("skip", "Never ask the LLM (job skipped, question reported)")),
+              help="Either way the answer must quote evidence found in your own text. Check "
+                   "llm_answered on a dry run before submitting."),
         Field("task_filter", "textarea", "Relevance Filter (LLM)",
               placeholder="Only backend / platform roles; no management"),
         Field("tailor_resume", "checkbox", "Tailor résumé to each job (LLM, plain-text paste)",
@@ -635,8 +706,9 @@ register(AutomationSpec(
               help="Where a form lets you paste the résumé as text (Greenhouse's 'Enter manually'), "
                    "the LLM rewrites your résumé toward that job's description — reordering and "
                    "rewording only, never adding facts — and pastes it. Reads the résumé file's text "
-                   "(.pdf / .txt / .md; a scanned PDF is read by the LLM). Any problem falls back to "
-                   "uploading the file."),
+                   "(.pdf / .txt / .md; a scanned PDF is read by the LLM). With a folder of role "
+                   "variants, the picked one is the base and the others may lend it a bullet. "
+                   "Any problem falls back to uploading the file."),
         Field("max_applications", "number", "Max Applications (1–200)", default=5, min=1, max=200),
         Field("max_per_board", "number", "Max Applications Per Company (0 = no cap)", default=0, min=0, max=50),
         Field("max_scans_per_board", "number", "Max Jobs Examined Per Company (0 = no cap)", default=0, min=0, max=500,
@@ -657,9 +729,9 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="freelancer_bids", desc="Find Freelancer.com projects and draft bid proposals",
+    job_type="freelancer_bids", side_effects="external", safe_overrides={"submit_bids": False}, result_hook=_TRACK_APPLICATIONS, summary_lists=("drafted", "skipped"), desc="Find Freelancer.com projects and draft bid proposals",
     name="Freelancer Bids", icon="🪙",
-    flow_module="src.automation.flows.freelancer_bids_flow", flow_class="FreelancerBidsFlow",
+    flow_module="src.jobapply.flows.freelancer_bids_flow", flow_class="FreelancerBidsFlow",
     start_log="Searching Freelancer.com projects", temperature=0.5,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Search", "Searching Freelancer.com projects"), ("Draft", "drafting complete"), *_QA, _DONE),
@@ -678,7 +750,7 @@ register(AutomationSpec(
         kind="http",
         url="https://www.freelancer.com/api/projects/0.1/projects/active/?query=python&limit=1&compact=true",
         expect=('"success"', '"projects"'),
-        source="src.automation.tools.freelancer_tool",
+        source="src.jobapply.tools.freelancer_tool",
     ),
     name_template="Freelancer: {keywords}",
     fields=(
@@ -716,9 +788,57 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="ats_apply", desc="Auto-apply on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
+    job_type="proposal_drafts", result_hook=_TRACK_APPLICATIONS, summary_lists=("drafted", "skipped"),
+    desc="Paste freelance job posts (Contra, Lancers, Wishket…) and get a tailored proposal for each",
+    name="Proposal Drafts", icon="✍️",
+    flow_module="src.jobapply.flows.proposal_drafts_flow", flow_class="ProposalDraftsFlow",
+    start_log="Reading pasted job posts", temperature=0.5,
+    steps=(("Start", "Starting"), ("Validate", "Payload validated"),
+           ("Draft", "drafting complete"), *_QA, _DONE),
+    validate=lambda r: (
+        isinstance(r.get("drafted"), list) and r.get("posts_found"),
+        "no job posts parsed",
+    ),
+    rubric=("Each drafted proposal is specific to its pasted job post, is written in the requested "
+            "language, uses only facts from the candidate background (no invented experience, clients "
+            "or links), contains no price or placeholders, and ends with a question. Posts the "
+            "background doesn't fit are declined (skipped with a reason), not drafted."),
+    name_template="Proposals: {platform}",
+    fields=(
+        Field("platform", "text", "Platform", default="Contra", placeholder="Contra",
+              help="Where the posts come from; used only in the wording. Nothing is sent to the site."),
+        Field("jobs_text", "textarea", "Job Posts", required=True,
+              placeholder="Senior Python engineer for an AI agent MVP\nhttps://contra.com/opportunity/…\n"
+                          "We need…\n---\nNext post title\n…",
+              help="Paste up to 25 posts, separated by a line of three dashes (---). The first line of "
+                   "each post is its title; a link anywhere in it is kept with the draft."),
+        Field("candidate_background", "textarea", "Your Background",
+              placeholder="Leave empty to use data/candidate_background.txt",
+              help="Skills, experience and links the proposals may use — the only facts about you the "
+                   "LLM is allowed to state. Posts your background doesn't fit are declined, not drafted. "
+                   "Empty = the saved data/candidate_background.txt on the server (git-ignored)."),
+        Field("language", "select", "Proposal Language", default="English",
+              options=(("English", "English"), ("Japanese", "日本語"), ("Korean", "한국어"),
+                       ("Traditional Chinese", "繁體中文"))),
+        Field("max_drafts", "number", "Proposals To Draft (1–25)", default=10, min=1, max=25),
+        Field("proposal_template", "textarea", "Proposal Template (optional)",
+              help="Reusable text (portfolio links, sign-off) kept verbatim; the rest is tailored."),
+        Field("task_filter", "textarea", "Relevance Filter (LLM, optional)",
+              placeholder="Only backend / AI / full-stack work; no design-only jobs"),
+    ),
+    help_note=(
+        "For sites whose terms forbid bots (e.g. Contra): copy the posts yourself and paste them here. "
+        "This never opens or logs in to the site — review each draft and submit it there yourself."
+    ),
+))
+
+register(AutomationSpec(
+    job_type="ats_apply", side_effects="external",
+    # Even a dry run registers a candidate account at each Workday employer when
+    # create_workday_accounts is on, so the safe mode pins that off too.
+    safe_overrides={"dry_run": True, "create_workday_accounts": False}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "manual", "skipped"), desc="Auto-apply on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters and Workday boards",
     name="ATS Apply", icon="🧭",
-    flow_module="src.automation.flows.ats_apply_flow", flow_class="ATSApplyFlow",
+    flow_module="src.jobapply.flows.ats_apply_flow", flow_class="ATSApplyFlow",
     start_log="Discovering jobs via each ATS", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Discover", "Discovering jobs via each ATS"), ("Apply", "run complete"), *_QA, _DONE),
@@ -738,29 +858,67 @@ register(AutomationSpec(
         seed_url="https://api.lever.co/v0/postings/palantir?mode=json&limit=1", seed_path="0.id",
         url="https://jobs.lever.co/palantir/{seed}/apply",
         expect=("input[name='name']", "#btn-submit"),
-        source="src.automation.tools.ats_lever",
+        source="src.jobapply.tools.ats_lever",
     ),
     name_template="ATS: {boards} {sources}",
     fields=tuple(
         g
         for f in REGISTRY["greenhouse_apply"].fields
         for g in (
-            (Field("boards", "text", "Job Boards",
+            (Field("boards", "textarea", "Job Boards / Job Links",
                    placeholder="lever:palantir, https://jobs.ashbyhq.com/openai, workable:huggingface",
-                   help="Board or job URLs on Greenhouse, Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
-                        "Personio / BambooHR (listed for manual apply: CAPTCHA-protected forms) or "
+                   help="One per line or comma-separated. Browsing Indeed yourself? Click through to the "
+                        "employer's site and paste that link: a careers page is checked for the one ATS "
+                        "job behind it, else listed for manual apply. Indeed links are never opened. "
+                        "Takes board or job URLs on Greenhouse, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters, "
+                        "Lever / Personio / BambooHR (listed for manual apply: CAPTCHA-protected forms) or "
                         "Workday, or platform:token (greenhouse:figma). A job URL applies to that one job. "
                         "SmartRecruiters' apply page needs headed Chrome (its bot wall blocks headless). Optional when "
                         "Discovery Sources are set."),
              Field("sources", "text", "Discovery Sources", placeholder="hn, remoteok, jobstreet_sg, seek_au",
                    help="Also find jobs here: hn (this month's HN 'Who is hiring?'), remoteok, "
-                        "remotive, weworkremotely, seek_au, seek_nz, jobstreet_sg, jobstreet_my, "
+                        "remotive, weworkremotely, himalayas, jobicy, arbeitnow, workingnomads, seek_au, seek_nz, jobstreet_sg, jobstreet_my, "
                         "jobstreet_ph, jobstreet_id. Links to a supported ATS are applied to (still "
                         "filtered by keywords / location); everything else — careers pages, e-mails, "
-                        "board listings — is returned as manual leads."))
+                        "board listings — is returned as manual leads."),
+             Field("exclude_keywords", "text", "Exclude Titles", placeholder="manager, director, intern",
+                   help="Comma-separated; a job whose title contains every word of a phrase (whole "
+                        "words) is left out, whatever Role / Title Keywords says. A job link you "
+                        "paste is never excluded."),
+             Field("employment_types", "text", "Job Types (discovery sources)",
+                   placeholder="contract, part_time, freelance",
+                   help="Keep only source listings of these types: full_time, part_time, contract, "
+                        "freelance, internship, temporary. Read from the board's own label and the "
+                        "title ('… (Contract)'). Blank = any. Boards you paste are not filtered."),
+             Field("remote_scope", "text", "Remote: Can Hire In (discovery sources)",
+                   placeholder="worldwide, asia, taiwan",
+                   help="Keep only remote listings that may hire where you are. A listing marked "
+                        "worldwide / anywhere, or that doesn't say, always matches; asia also "
+                        "matches APAC, europe matches EU / EMEA. Onsite listings are dropped. "
+                        "Blank = don't check."),
+             Field("include_unknown_type", "checkbox", "Keep listings whose job type is unknown",
+                   default=True,
+                   help="Some boards (Remote OK, We Work Remotely) don't label the type. Off = "
+                        "drop them when Job Types is set."),
+             Field("resolve_employers", "checkbox", "Find board leads on the employer's own ATS",
+                   default=True,
+                   help="Remote boards rarely link the employer's form. When on, a lead is looked "
+                        "up on the employer's Greenhouse / Lever / Ashby / Workable / Recruitee / "
+                        "Teamtailor board (read-only) and applied to only if that board lists the "
+                        "same job title; otherwise it stays a manual lead."),
+             Field("expand_career_pages", "checkbox", "Apply across a careers page's whole board",
+                   default=False,
+                   help="A pasted careers page that lists several jobs (or links the employer's "
+                        "whole ATS board) normally stays a manual lead. When on, and Role / Title "
+                        "Keywords are set, that one board is searched with your keyword and "
+                        "location filters, capped at 3 applications per company unless Max "
+                        "Applications Per Company says otherwise. A page naming more than one "
+                        "company's board stays manual."))
             if f.name == "boards" else
             (Field("resume_path", "text", "Resume Path (on server)", placeholder="/path/to/resume.pdf",
-                   help="Blank = ATS_RESUME_PATH (or GREENHOUSE_RESUME_PATH) from .env."),)
+                   help="Blank = ATS_RESUME_PATH (or GREENHOUSE_RESUME_PATH) from .env. A folder "
+                        "(or comma-separated files) of role variants — e.g. swe / ai / infra — "
+                        "picks the one matching each job title."),)
             if f.name == "resume_path" else (f,)
         )
     ),
@@ -779,9 +937,9 @@ _SEEK_CANARY_QUERY = quote(
     safe="").replace("SEED", "{seed}")
 
 register(AutomationSpec(
-    job_type="seek_apply", desc="Quick Apply to Seek (AU/NZ) and JobStreet (SG/MY/PH/ID) jobs",
+    job_type="seek_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc="Quick Apply to Seek (AU/NZ) and JobStreet (SG/MY/PH/ID) jobs",
     name="Seek Quick Apply", icon="🦘",
-    flow_module="src.automation.flows.seek_apply_flow", flow_class="SeekApplyFlow",
+    flow_module="src.jobapply.flows.seek_apply_flow", flow_class="SeekApplyFlow",
     start_log="Loading Seek session", temperature=0.2, browser=True,
     steps=(("Start", "Starting"), ("Validate", "Payload validated"),
            ("Search", "Loading Seek session"), ("Apply", "run complete"), *_QA, _DONE),
@@ -802,7 +960,7 @@ register(AutomationSpec(
         seed_path="data.0.id",
         url=f"https://au.seek.com/graphql?query={_SEEK_CANARY_QUERY}",
         expect=('"isLinkOut"', '"questionnaire"'),
-        source="src.automation.tools.seek_apply_tool",
+        source="src.jobapply.tools.seek_answers",
     ),
     name_template="Seek ({site}): {keywords}",
     fields=(

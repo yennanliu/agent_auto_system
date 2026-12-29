@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from src.automation.tools import ats_recruitee as rc
-from src.automation.tools.ats_common import build_profile
-from src.automation.tools.ats_router import BoardRef, detect_ats, parse_board_ref
+from src.jobapply.tools import ats_recruitee as rc
+from src.jobapply.tools.ats_common import build_profile
+from src.jobapply.tools.ats_router import BoardRef, detect_ats, parse_board_ref
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "ats"
 OFFERS = json.loads((FIX / "recruitee_offers.json").read_text(encoding="utf-8"))
@@ -186,7 +186,7 @@ def test_duplicate_question_texts_are_ambiguous_not_collapsed():
 
 
 def test_required_cover_letter_is_a_file_answer_reported_by_name():
-    from src.automation.tools.ats_apply_tool import entry_for
+    from src.jobapply.tools.ats_apply_tool import entry_for
     form = {**OFFER["offer"], "open_questions": [], "options_cover_letter": "required"}
     profile = {**_profile(), "cover_letter_path": "/srv/tmp/cover_letter_abc.txt"}
     answers, unanswered = rc.RecruiteeAdapter().plan(form, _job(), profile, None)
