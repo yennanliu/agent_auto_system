@@ -15,7 +15,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage, kickoff_crew
+from src.automation.flows.utils import UsageMeter, kickoff_crew
 from src.automation.progress import append_log
 from src.jobapply.crews.freelancer_proposal_crew.crew import FreelancerProposalCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
@@ -94,7 +94,7 @@ class FreelancerBidsFlow(FlowMixin, Flow[FreelancerBidsState]):
                                  max_bids=st.max_bids, log=log)
         skipped, warnings = list(found["skipped"]), list(found["warnings"])
         drafted: list[dict] = []
-        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        meter = UsageMeter()
 
         from src.automation.harness.provider import resolve as resolve_llm
         try:
@@ -104,11 +104,11 @@ class FreelancerBidsFlow(FlowMixin, Flow[FreelancerBidsState]):
             warnings.append(f"no LLM available ({exc}); nothing drafted")
             log(f"No LLM available ({exc}).")
 
+        meter.track(llm)
+
         def _kick(crew_cls, inputs):
             result = kickoff_crew(crew_cls(llm=llm).crew(), inputs)
-            u = extract_usage(result)
-            usage["prompt_tokens"] += u.get("prompt_tokens", 0)
-            usage["completion_tokens"] += u.get("completion_tokens", 0)
+            meter.add(result)
             return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
         max_drafts = max(1, min(int(st.max_drafts or 5), 25))
@@ -187,7 +187,7 @@ class FreelancerBidsFlow(FlowMixin, Flow[FreelancerBidsState]):
 
         if bid_client is not None:
             bid_client.close()
-        st.usage = usage
+        st.usage = meter.total
         placed = sum(1 for d in drafted if (d.get("bid") or {}).get("status") == "placed")
         sent = f"{placed} bid(s) placed" if st.submit_bids else "not submitted"
         summary = (f"{found['projects_found']} project(s) found, {len(found['candidates'])} passed "

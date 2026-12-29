@@ -15,7 +15,12 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.tools import BaseTool
 
 from src.automation.crews.dynamic_crew import DynamicCrew
-from src.automation.flows.utils import extract_usage, kickoff_crew, tool_failure_messages
+from src.automation.flows.utils import (
+    UsageMeter,
+    extract_usage,
+    kickoff_crew,
+    tool_failure_messages,
+)
 
 
 class ScriptedLLM(BaseLLM):
@@ -139,3 +144,37 @@ async def test_apply_relevance_gate_still_filters_inside_running_loop(mocker):
     # Totals are read from the LLM's running count, not summed per kickoff.
     assert usage == {"prompt_tokens": 22, "completion_tokens": 14}
     assert "fail-open" not in str(log.call_args_list)
+
+
+def test_usage_meter_matches_real_crewai_totals():
+    llm = ScriptedLLM(["Thought: x\nFinal Answer: ok"] * 3)
+    meter = UsageMeter()
+    meter.track(llm)
+    for _ in range(3):
+        agent = Agent(role="r", goal="g", backstory="b", llm=llm)
+        meter.add(Crew(agents=[agent], tasks=[
+            Task(description="d", expected_output="e", agent=agent)]).kickoff())
+    assert meter.total == {"prompt_tokens": 33, "completion_tokens": 21}
+
+
+@pytest.mark.parametrize("name,runner,inputs", [
+    ("tw104", "run_tw104_apply", {"keyword": "python"}),
+    ("linkedin", "run_linkedin_apply", {"keywords": "python"}),
+    ("tasker", "run_tasker_apply", {"category_ids": "110", "min_charge": 1000, "max_charge": 2000}),
+])
+def test_apply_flows_report_real_token_usage(mocker, name, runner, inputs):
+    import importlib
+    module = importlib.import_module(f"src.jobapply.flows.{name}_apply_flow")
+    flow_cls = next(v for k, v in vars(module).items() if k.lower() == f"{name}applyflow")
+    llm = ScriptedLLM(['Thought: x\nFinal Answer: {"relevant": true, "reason": "ok"}'] * 4)
+    mocker.patch("src.automation.harness.provider.resolve", return_value=(llm, "p", "m"))
+
+    def run(**kwargs):
+        for _ in range(4):
+            assert kwargs["relevance_fn"]("t", "m") == (True, "ok")
+        return {"applied": [], "skipped": [], "warnings": []}
+
+    mocker.patch.object(module, runner, side_effect=run)
+    flow = flow_cls()
+    flow.kickoff(inputs={**inputs, "task_filter": "backend only"})
+    assert flow.state.usage == {"prompt_tokens": 44, "completion_tokens": 28}

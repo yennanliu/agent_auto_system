@@ -18,7 +18,12 @@ from crewai.tools.tool_failure import ToolFailure, ToolFailureReason, ToolFailur
 from crewai.types.usage_metrics import UsageMetrics
 
 from src.automation.cancellation import RunCancelled
-from src.automation.flows.utils import extract_usage, kickoff_crew, tool_failure_messages
+from src.automation.flows.utils import (
+    UsageMeter,
+    extract_usage,
+    kickoff_crew,
+    tool_failure_messages,
+)
 
 
 def _crew_output(prompt=0, completion=0, failures=()):
@@ -164,3 +169,45 @@ def test_flows_never_call_crew_kickoff_directly():
     direct = [str(p.relative_to(root)) for p in files
               if re.search(r"\.crew\(\)\s*\.kickoff\(", p.read_text(encoding="utf-8"))]
     assert direct == [], "use flows.utils.kickoff_crew(crew, inputs)"
+
+
+# ── UsageMeter ───────────────────────────────────────────────────────────────
+
+class _LLM:
+    def __init__(self):
+        self.p = self.c = 0
+
+    def use(self, p, c):
+        """One kickoff: the result carries this LLM's running total, as crewai's does."""
+        self.p, self.c = self.p + p, self.c + c
+        return _crew_output(self.p, self.c)
+
+    def get_token_usage_summary(self):
+        return UsageMetrics(prompt_tokens=self.p, completion_tokens=self.c)
+
+
+def test_usage_meter_does_not_count_running_totals_twice():
+    meter = UsageMeter()
+    a, b = meter.track(_LLM()), meter.track(_LLM())
+    meter.track(a)          # tracked once
+    meter.track(None)
+    for llm in (a, a, a, b):
+        meter.add(llm.use(100, 10))
+    assert meter.total == {"prompt_tokens": 400, "completion_tokens": 40}
+
+
+def test_usage_meter_adds_results_when_the_llm_keeps_no_count():
+    meter = UsageMeter()
+    meter.track(MagicMock())
+    meter.track(object())
+    meter.add(_crew_output(5, 1))
+    meter.add("plain string")
+    meter.add(_crew_output(7, 2))
+    assert meter.total == {"prompt_tokens": 12, "completion_tokens": 3}
+
+
+def test_flows_never_add_up_kickoff_usage_themselves():
+    root = Path(__file__).resolve().parents[2] / "src"
+    offenders = [str(p.relative_to(root)) for p in (root / "jobapply/flows").glob("*.py")
+                 if re.search(r"_tokens[\"']\]\s*\+=", p.read_text(encoding="utf-8"))]
+    assert offenders == [], "use flows.utils.UsageMeter"

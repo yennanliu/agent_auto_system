@@ -293,7 +293,6 @@ def test_parse_verdict_null_reason_is_empty_not_none_string(mocker):
     _patch_run(mocker, captured)
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(mocker.MagicMock(), "openai", "gpt-4o-mini"))
-    mocker.patch("src.jobapply.flows.tasker_apply_flow.extract_usage", return_value={})
     fake_crew = mocker.patch("src.jobapply.flows.tasker_apply_flow.TaskerRelevanceCrew")
     verdict = mocker.MagicMock()
     verdict.raw = '{"relevant": false, "reason": null}'
@@ -358,7 +357,6 @@ def test_flow_builds_relevance_fn_and_judges(mocker):
     _patch_run(mocker, captured)
     mocker.patch("src.automation.harness.provider.resolve",
                  return_value=(mocker.MagicMock(), "openai", "gpt-4o-mini"))
-    mocker.patch("src.jobapply.flows.tasker_apply_flow.extract_usage", return_value={})
     fake_crew = mocker.patch("src.jobapply.flows.tasker_apply_flow.TaskerRelevanceCrew")
     verdict = mocker.MagicMock()
     verdict.raw = '{"relevant": false, "reason": "屬於美編，已排除"}'

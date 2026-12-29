@@ -16,7 +16,7 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import extract_usage, kickoff_crew
+from src.automation.flows.utils import UsageMeter, kickoff_crew
 from src.automation.progress import append_log
 from src.jobapply.crews.freelancer_proposal_crew.crew import FreelancerProposalCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
@@ -120,16 +120,16 @@ class ProposalDraftsFlow(FlowMixin, Flow[ProposalDraftsState]):
         log(f"Parsed {len(posts)} job post(s)")
         drafted: list[dict] = []
         skipped: list[dict] = []
-        usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        meter = UsageMeter()
 
         from src.automation.harness.provider import resolve as resolve_llm
         llm, _p, _m = resolve_llm(st.llm_provider or None, st.llm_model or None, temperature=0.5)
 
+        meter.track(llm)
+
         def _kick(crew_cls, inputs):
             result = kickoff_crew(crew_cls(llm=llm).crew(), inputs)
-            u = extract_usage(result)
-            usage["prompt_tokens"] += u.get("prompt_tokens", 0)
-            usage["completion_tokens"] += u.get("completion_tokens", 0)
+            meter.add(result)
             return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
         max_drafts = max(1, min(int(st.max_drafts or 10), MAX_POSTS))
@@ -173,7 +173,7 @@ class ProposalDraftsFlow(FlowMixin, Flow[ProposalDraftsState]):
             drafted.append({**_brief(post), "proposal": proposal})
             log(f"✓ drafted: {post['title'][:60]}")
 
-        st.usage = usage
+        st.usage = meter.total
         summary = (f"{len(posts)} post(s) read, {len(drafted)} proposal(s) drafted, "
                    f"{len(skipped)} skipped.")
         log("Proposal drafting complete, formatting result...")
