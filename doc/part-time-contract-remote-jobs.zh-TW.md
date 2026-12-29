@@ -117,7 +117,7 @@
 | 網站 | 地區 | 篩選 | 讀取方式 | 適合度 | 備註 |
 |---|---|---|---|---|---|
 | [LinkedIn Jobs](https://www.linkedin.com/jobs) | 全球 | `f_JT`（F/P/C/T/I…）、`f_WT=2` 遠端 | 🔴 需登入（session） | **A ✅ 已實作** | `job_types` 已完成：搜尋頁會丟掉 `f_JT`／`f_WT`，改成逐一檢查職缺（§6.3） |
-| [Indeed](https://www.indeed.com) | 60 多個國家 | `jt=parttime/contract`、遠端 | 🔴 機器人防護（Cloudflare） | C | Indeed Apply 需要登入。只能謹慎地用來找職缺 |
+| [Indeed](https://www.indeed.com) | 60 多個國家 | `jt=parttime/contract`、遠端 | 🔴 機器人防護（Cloudflare） | C | 條款禁止自動存取與自動應徵，見[評估](indeed-automation-evaluation.zh-TW.md) |
 | [Glassdoor](https://www.glassdoor.com) | 全球 | 職務類型、遠端 | 🔴 需登入 | C | |
 | [Wellfound (AngelList)](https://wellfound.com) | 全球新創 | 職務類型、遠端、「contract」 | 🔴 需登入 | B | 很多新創連到 Ashby／Lever 求職頁 → 交給 `ats_apply` |
 | [Welcome to the Jungle（前 Otta）](https://www.welcometothejungle.com) | 歐洲／美國／英國 | 合約類型、遠端 | 🟡／🔴 | B | 常連到 ATS |

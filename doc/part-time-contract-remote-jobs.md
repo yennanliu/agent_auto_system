@@ -122,7 +122,7 @@ the search.
 | Site | Region | Filter | Access | Fit | Notes |
 |---|---|---|---|---|---|
 | [LinkedIn Jobs](https://www.linkedin.com/jobs) | Global | `f_JT` (F/P/C/T/I…), `f_WT=2` remote | 🔴 Login (session) | **A ✅ in repo** | `job_types` done — enforced per posting, since the search UI drops `f_JT`/`f_WT` (§6.3) |
-| [Indeed](https://www.indeed.com) | 60+ countries | `jt=parttime/contract`, remote | 🔴 Bot wall (Cloudflare) | C | Indeed Apply needs login. Discovery only, with care |
+| [Indeed](https://www.indeed.com) | 60+ countries | `jt=parttime/contract`, remote | 🔴 Bot wall (Cloudflare) | C | Terms prohibit automated access and applying: see the [evaluation (zh-TW)](indeed-automation-evaluation.zh-TW.md) |
 | [Glassdoor](https://www.glassdoor.com) | Global | Job type, remote | 🔴 Login wall | C | |
 | [Wellfound (AngelList)](https://wellfound.com) | Global startups | Job type, remote, "contract" | 🔴 Login | B | Many startups link an Ashby / Lever board → `ats_apply` |
 | [Welcome to the Jungle (ex-Otta)](https://www.welcometothejungle.com) | EU / US / UK | Contract type, remote | 🟡 / 🔴 | B | Often links an ATS |
