@@ -1,6 +1,11 @@
 import os
 
 os.environ.setdefault("OTEL_ENABLED", "false")
+# Never load the developer's .env: importing crewai does (from the venv's parent folder, so
+# in a worktree too), and its REFLECT_REPO made a unit run post 15 made-up reflections to the
+# real repo (2026-12-29). Same switch for its LLM, Langfuse and mail credentials.
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ["REFLECT_REPO"] = ""  # also when exported in the shell
 # The dev default only answers this machine (src/app_secret.py); tests use http://test.
 os.environ["APP_SECRET"] = "test-secret"
 # Never read the candidate's real saved answers (data/default_answers.txt) in tests.

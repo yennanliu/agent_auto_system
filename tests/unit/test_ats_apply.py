@@ -900,6 +900,32 @@ def test_only_an_application_that_may_be_sent_is_pending(runner, tmp_path, statu
     assert wday.applied == ["Eng_R1"] * (1 if sent else 2)         # retried only when nothing was sent
 
 
+def test_a_platform_that_keeps_asking_for_a_code_is_left_alone_for_the_run(runner, tmp_path):
+    """Greenhouse, 2026-12-28: 27 codes in a row, each leaving one more job "pending"."""
+    jobs = [(str(n), "Backend", "X") for n in range(1, 7)]
+    gh, lever = (_FakeAdapter(p, jobs, apply_status=s) for p, s in
+                 (("greenhouse", "needs_verification"), ("lever", "submitted")))
+    out = runner({"greenhouse": gh, "lever": lever}, boards="greenhouse:acme, lever:acme",
+                 dry_run=False, max_applications=50)
+    assert gh.applied == ["1", "2", "3"] and len(lever.applied) == 6    # other platforms go on
+    assert "3 job(s) not tried" in out["warnings"][0]
+    ledger = ats.load_ledger(str(tmp_path / "ledger.json"))
+    assert [e["status"] for e in ledger.values()].count("pending") == 3  # the rest can be tried later
+
+
+def test_a_confirmed_application_resets_the_code_streak(runner):
+    gh = _FakeAdapter("greenhouse", [(str(n), "Backend", "X") for n in range(1, 8)])
+    statuses = iter(["needs_verification", "needs_verification", "submitted"] * 3)
+    real = gh.apply
+
+    def apply(*a):
+        gh._status = next(statuses)
+        return real(*a)
+    gh.apply = apply
+    out = runner({"greenhouse": gh}, boards="greenhouse:acme", dry_run=False, max_applications=50)
+    assert len(gh.applied) == 7 and not any("not tried" in w for w in out["warnings"])
+
+
 def test_dry_run_unconfirmed_is_not_ledgered(runner, tmp_path):
     lever = _FakeAdapter("lever", [("1", "Backend", "X")], apply_status="unconfirmed")
     runner({"lever": lever}, boards="lever:acme", dry_run=True)

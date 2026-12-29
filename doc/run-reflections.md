@@ -6,8 +6,8 @@ and the format come from my-manager's `scripts/reflect.py`; both can write to th
 daily issue.
 
 - **One issue per day**, titled `運作回顧 YYYY-MM-DD`, label `reflection`. One comment per run.
-- **A day with a problem** (a run that failed, finished with warnings, or recorded an
-  error) gets the `needs-review` label and stays open until you close it. Other days are
+- **A day with a problem** (a run that failed, finished with warnings, recorded an
+  error, or left submits unconfirmed) gets the `needs-review` label and stays open until you close it. Other days are
   closed when the next day's issue is opened. A closed day is reopened if a later run
   that day goes wrong.
 - **Sections** (only the ones with content): 事件與錯誤 (the error, a failed validation),

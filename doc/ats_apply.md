@@ -638,6 +638,10 @@ a job (`unconfirmed`, or `needs_verification` when the board e-mailed a code):
 - **does** use up `max_applications`, so an uncertain submission can't push a run past
   its cap.
 
+A platform that asks for an e-mailed code **3 times in a row** is throttling: the run stops
+applying there, goes on with the other platforms, and warns how many jobs were not tried.
+Those are not in the ledger, so a run a few hours later picks them up.
+
 Confirmation is matched on the platform's own route (a whole URL path segment such as
 `thanks`, never a substring that a company slug could contain) or on its confirmation
 text.
