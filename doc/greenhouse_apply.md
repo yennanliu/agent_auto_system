@@ -104,6 +104,10 @@ run. A country without a preset: `report --name France --match "france|paris" --
 
 ## Throttling: the e-mailed security code
 
+A headed run keeps the page open for `ATS_CODE_WAIT_S` seconds (default 180) so you can type the
+code yourself; see [ats_apply.md](ats_apply.md#security-code-after-submit-human-in-the-loop).
+What follows is about jobs where nobody did.
+
 After many submissions from one e-mail / IP in a short time (≈60 in an hour on 2026-12-04),
 Greenhouse stops showing the confirmation page and asks for an e-mailed security code on
 **every** Submit. Each such job ends `needs_verification` and is written to the ledger as

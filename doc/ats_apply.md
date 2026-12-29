@@ -624,6 +624,19 @@ never solved or bypassed by code.** Instead, after Submit:
 This covers every adapter that uses `submit_and_confirm` (Ashby, Lever, Workable,
 Recruitee, Teamtailor) and Greenhouse's own submit.
 
+## Security code after Submit (human in the loop)
+
+Some boards e-mail a one-time code after Submit and wait for it on the same page. In a
+headed run the log says `⏸ … security code e-mailed — type it in the browser window and
+submit (waiting up to 180 s)`: the page stays open, you type the code from your mailbox, and
+the job counts as applied once the board's confirmation shows. The run never reads the
+mailbox or types a code itself.
+
+If no confirmation comes before `ATS_CODE_WAIT_S` runs out (default 180; `0` = don't wait),
+the job ends `needs_verification`, as in a headless run, which doesn't wait. The run does
+nothing else while it waits, so set `0` for unattended runs. This covers Greenhouse and every
+adapter that passes `verify_texts` to `submit_and_confirm`.
+
 ## Unconfirmed submissions
 
 If Submit is clicked but no confirmation appears, the employer **may still have
@@ -689,6 +702,7 @@ ATS_RESUME_PATH=/abs/path/resume.pdf   # falls back to GREENHOUSE_RESUME_PATH
 ATS_LEDGER=data/ats_applied.json
 ATS_HEADLESS=0                         # headed real Chrome by default (captchas)
 ATS_CAPTCHA_WAIT_S=180                 # wait for a human to solve a post-Submit CAPTCHA (0 = off)
+ATS_CODE_WAIT_S=180                    # wait for a human to type an e-mailed security code (0 = off)
 ATS_EVIDENCE_DIR=data/screenshots/unconfirmed  # screenshot + text of unconfirmed submits
 ATS_LEVER_AUTO_APPLY=0                 # 1 = fill Lever forms instead of listing them (hCaptcha)
 ```

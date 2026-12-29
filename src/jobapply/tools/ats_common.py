@@ -39,6 +39,7 @@ from src.jobapply.core.browser import (  # noqa: F401
     save_evidence,
     url_path_has,
     visible_text,
+    wait_for_code,
     wait_for_human,
 )
 from src.jobapply.core.geo import (  # noqa: F401
