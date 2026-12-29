@@ -168,7 +168,7 @@ class AshbyAdapter(Adapter):
             return entry
         net = SubmitWatch(page)
         try:
-            failed = fill(page, answers, log)
+            failed = fill(page, answers, log, net)
             if failed:
                 entry.update(status="failed", submitted=False,
                              reason="could not fill: " + "; ".join(f[:60] for f in failed[:3]))
@@ -185,6 +185,9 @@ class AshbyAdapter(Adapter):
 _GRAPHQL_PATH = "/api/non-user-graphql"
 # ApiSubmitSingleApplicationFormAction, or ApiSubmitMultipleFormsAction when the
 # posting carries survey forms (Data Consent) — both seen in Ashby's bundle.
+# Sent last of an upload's three requests (file handle, S3, this one).
+_ATTACH_OP = "ApiSetFormValueToFile"
+UPLOAD_WAIT_MS = 20000
 _SUBMIT_OP = re.compile(r"^ApiSubmit\w*Forms?Action$")
 
 
@@ -196,14 +199,16 @@ class SubmitWatch:
     live on OpenAI / Notion / Cohere / Modal, Dec 2026). ``settle`` waits for
     the autosaves to finish; ``fired`` says whether the submit mutation was
     actually sent, which lets ``submit_and_confirm`` re-click an ignored click
-    without ever sending the application twice."""
+    without ever sending the application twice. ``attached`` counts the files
+    Ashby has accepted."""
 
     def __init__(self, page):
         self.page = page
         self.pending = 0
         self.submitted = False
+        self.attached = 0
         self._handlers = (("request", self._on_request), ("requestfinished", self._on_done),
-                          ("requestfailed", self._on_done))
+                          ("requestfailed", self._on_done), ("response", self._on_response))
         for event, fn in self._handlers:
             page.on(event, fn)
 
@@ -227,6 +232,18 @@ class SubmitWatch:
     def _on_done(self, request) -> None:
         if self._op(request) == "ApiSetFormValue":
             self.pending = max(0, self.pending - 1)
+
+    def _on_response(self, response) -> None:
+        if response.ok and self._op(response.request) == _ATTACH_OP:
+            self.attached += 1
+
+    def wait_attached(self, before: int) -> bool:
+        """True once Ashby accepted a file it had not accepted at ``before``."""
+        waited = 0
+        while self.attached <= before and waited < UPLOAD_WAIT_MS:
+            self.page.wait_for_timeout(250)
+            waited += 250
+        return self.attached > before
 
     def fired(self) -> bool:
         return self.submitted
@@ -298,7 +315,27 @@ def _check_option(scope, text: str) -> None:
         label.click(timeout=5000)
 
 
-def fill(page, answers: list[dict], log) -> list[str]:
+def _attach(page, box, path: str, net: SubmitWatch | None, log) -> bool:
+    """Upload ``path`` and make sure Ashby has it. The file name shows in the form
+    even when the upload fails, and Submit is then rejected with "Missing entry
+    for required field: Resume" (a dropped connection, 2026-12-29), so only
+    Ashby's own answer counts. One retry."""
+    for attempt in range(2):
+        before = net.attached if net else 0
+        file_input = box.locator("input[type='file']").first
+        if attempt:  # choosing the same file again fires no change event
+            file_input.set_input_files([], timeout=15000)
+        file_input.set_input_files(path, timeout=15000)
+        if net is None:
+            page.wait_for_timeout(2500)
+            return True
+        if net.wait_attached(before):
+            return True
+        log("⚠ Ashby did not accept the file" + ("; uploading it again" if attempt == 0 else ""))
+    return False
+
+
+def fill(page, answers: list[dict], log, net: SubmitWatch | None = None) -> list[str]:
     failed: list[str] = []
     for a in answers:
         path, kind, value, label = a["field"], a["kind"], a["value"], a["label"]
@@ -308,8 +345,8 @@ def fill(page, answers: list[dict], log) -> list[str]:
                 failed.append(label)
                 continue
             if kind == "file":
-                box.locator("input[type='file']").first.set_input_files(value, timeout=15000)
-                page.wait_for_timeout(2500)
+                if not _attach(page, box, value, net, log):
+                    failed.append(label)
             elif kind == "yesno":
                 box.locator(f"button[data-option={_q(str(value).lower())}]").first.click(timeout=5000)
             elif kind == "location":
