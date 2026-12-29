@@ -299,3 +299,114 @@ def test_failing_bullets_go_back_to_the_candidates_own_words_at_the_same_employe
     assert got["text"].count("Built a RAG support assistant") == 1       # restored where it belongs
     rideon = got["text"].split("Rideon")[1].split("Data Analyst")[0]
     assert "RAG" not in rideon                                           # never another employer's work
+
+
+def test_a_quote_from_two_places_is_verified_part_by_part():
+    resume = "SKILLS\n- Programming: Python, Java\n- AI: RAG\n- Cloud: GCP, Docker"
+
+    def status(evidence):
+        answer = json.dumps({"fit_score": 70, "requirements": [
+            {"requirement": "r", "status": "met", "evidence": evidence}]})
+        return rr.parse_review(answer, resume)["requirements"][0]["status"]
+    assert status("- Programming: Python, Java\n- Cloud: GCP, Docker") == "met"
+    assert status("Python, Java ... GCP, Docker") == "met"
+    assert status("- Programming: Python, Java\n- Cloud: Azure") == "unverified"
+    assert status("...") == "unverified"
+
+
+def test_asked_for_words_read_as_a_person_would_list_them():
+    jd = "Build/Design automation. We build and design. Frameworks like Lean, Six Sigma, CI/CD, RPA."
+    got = rr.asked_not_stated(["Applied", "Build/Design", "CI/CD", "Lean", "RPA", "Sigma", "Six"],
+                              jd, "Developer Lead - Applied AI")
+    assert sorted(got) == ["CI/CD", "Lean", "RPA", "Six Sigma"]
+
+
+def test_every_draft_is_told_to_keep_the_evidence_a_job_asks_for():
+    seen = []
+
+    def ask(_plan, feedback):
+        seen.append(feedback)
+        return ""
+    rr.tailor(ask, "ANN LEE\nEngineer | 1\na@b.c", "A job", "")
+    assert len(seen) == rr.MAX_ATTEMPTS and all(rr.KEEP_EVIDENCE in f for f in seen)
+
+
+def test_a_mistyped_role_line_goes_back_to_the_bases_own():
+    base = ("ANN LEE\nEngineer (AI) | 123\na@b.c | site.example | li.example/ann\nEXPERIENCE\n"
+            "AI Engineer | Self-Employed | Taiwan | June 2025 - present\n- Built RAG\n"
+            "Engineer | Acme | Japan | 2020 - 2022")
+    draft = (base.replace("Self-Employed", "Self-Exployed").replace("2020 - 2022", "2020 - 2023")
+             .replace("Engineer (AI) | 123", "Engineer (Cloud) | 123"))
+    assert rr.exact_headers(draft, base) == base.replace("Engineer (AI)", "Engineer (Cloud)")
+    assert rr.exact_headers(base, base.replace("Engineer | Acme", "Engineer| Acme")) == base    # spacing only
+    invented = base + "\nCTO | Globex Corporation | Mars | 1999"
+    assert rr.exact_headers(invented, base) == invented      # not ours to fix: the fact check's job
+
+
+def test_either_or_verbs_of_the_posting_are_not_a_skill():
+    jd = "- Build/Design automation. You are designing and building solutions with React/Redux."
+    assert rr.asked_not_stated(["Build/Design", "React/Redux"], jd) == ["React/Redux"]
+
+
+_SOURCE = ("ANN LEE\nEngineer (AI) | 1\na@b.c\n\nSUMMARY\nAI engineer with 8 years building agents\nand full-stack tools.\n\n"
+           "EXPERIENCE\nEngineer | Acme | Japan | 2020 - 2022\n- Built RAG with Python")
+_LEAD_JD = "Define guidelines for new tools. Lead automation initiatives. Coach engineers. Python."
+
+
+def _with_summary(summary):
+    return _SOURCE.replace("AI engineer with 8 years building agents\nand full-stack tools.", summary)
+
+
+def test_a_summary_may_not_claim_the_jobs_title_or_duties():
+    def why(summary):
+        return rr.claimed_from_jd(_with_summary(summary), _SOURCE, _LEAD_JD, "Full Stack Developer Lead")
+    assert "full stack developer" in why("Full Stack Developer with 8 years building agents.")
+    assert "guidelines" in why("AI engineer defining guidelines and leading initiatives.")
+    assert why("AI engineer with 8 years building Python tools and agents.") == ""
+    assert why("AI engineer building agents that lead the field.") == ""       # one shared word is chance
+    outside = _SOURCE + "\n- Defined guidelines, led initiatives"
+    assert rr.claimed_from_jd(outside, _SOURCE, _LEAD_JD) == ""                 # the summary only
+
+
+def test_a_summary_that_keeps_failing_becomes_the_candidates_own(monkeypatch):
+    monkeypatch.setattr(rr.rt, "accept", lambda raw, *a, **k: (raw, ""))
+    bad = _with_summary("AI engineer defining guidelines and leading initiatives.")
+    got = rr.tailor(lambda _p, _f: bad, _SOURCE, _LEAD_JD, "")
+    assert got["problem"] == "" and got["restored"] == 1
+    assert "AI engineer with 8 years building agents and full-stack tools." in got["text"]
+    assert "guidelines" not in got["text"] and "- Built RAG with Python" in got["text"]
+
+
+_WORK = ("ANN LEE\nSoftware Engineer (AI) | 1\na@b.c\n\nSUMMARY\nAI engineer with 8 years building agents.\n\nSKILLS\n"
+         "- Languages: Python, JavaScript, RxJava\n\nEXPERIENCE\nEngineer | Acme | Japan | 2020 - 2022\n"
+         "- Engineered a multi-LLM gateway enabling reusable integrations, raising DAU by 10%\n"
+         "- Built a testing platform with RxJava for internal users\n- Built a full-stack workflow in Python")
+
+
+def test_a_known_tool_may_not_move_to_work_it_was_not_used_for(monkeypatch):
+    moved = _WORK.replace("gateway enabling", "gateway using JavaScript, enabling")
+    assert [w for w, _u in rr.misplaced_tools(moved, _WORK)] == ["JavaScript"]
+    assert rr.misplaced_tools(_WORK.replace("with RxJava", "with Java and RxJava"), _WORK) == []
+    assert rr.misplaced_tools(_WORK, _WORK) == []
+    monkeypatch.setattr(rr.rt, "accept", lambda raw, *a, **k: (raw, ""))
+    got = rr.tailor(lambda _p, _f: moved, _WORK, "A job about Python gateways.", "")
+    assert got["problem"] == "" and got["restored"] == 1 and "using JavaScript" not in got["text"]
+
+
+def test_a_summary_may_not_give_the_candidate_a_new_role():
+    def why(role):
+        return rr.claimed_from_jd(_WORK.replace("AI engineer with", f"{role} with"), _WORK, "A job.")
+    assert "Full Stack and AI Engineer" in why("Full Stack and AI Engineer")
+    assert why("Former AI Software Engineer") == ""
+
+
+def test_a_skill_is_listed_once_per_line():
+    text = "SKILLS\n- APIs: Python, Java, Rest, python, Java\n- Cloud: AWS (S3, S3)\n\nEXPERIENCE\n- Did: a, a"
+    assert rr.tidy_skills(text) == text.replace("Python, Java, Rest, python, Java", "Python, Java, Rest")
+
+
+def test_quotes_run_together_are_verified_piece_by_piece():
+    known = rr._squash("Built agents in Python for system monitoring.\n- Cut costs by 50% across five teams today")
+    assert rr._quoted("Built agents in Python for system monitoring. Cut costs by 50% across five teams", known)
+    assert not rr._quoted("Built agents in Python for system monitoring. Led a team of ten people there", known)
+    assert not rr._quoted("agents teams", known)

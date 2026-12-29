@@ -30,9 +30,12 @@ on how well each fits. **Nothing is submitted.** Read the result on the **Résum
 2. **Tailor.** Same rules, keyword plan and fact check as the apply types
    ([ats_apply.md](ats_apply.md#tailored-résumé-tailor_resume)), plus one: a line
    that repeats six words in a row from the posting, found in none of your versions, is refused
-   (a duty taken from the job is not your experience). Up to 3 drafts. If none
+   (a duty taken from the job is not your experience), and so is a summary that claims the job's
+   title or duties in words none of your versions use, or a bullet that adds a tool you know to work
+   you never said it was used for. Employer, title, date and contact lines are
+   always your template's own. Up to 3 drafts. If none
    passes, each failing bullet of the last one is swapped for your own bullet about the same work at the
-   same employer (or left out) and the draft is checked again; the page says how many. If that fails
+   same employer (or left out), a failing summary for your own, and the draft is checked again; the page says how many. If that fails
    too, the draft is shown as **Needs review**, with the reason and no download.
 3. **Review.** Another model of the same provider scores it. Quotes that are not in the résumé
    are marked *unverified*. If no second model is available, the page says so.
