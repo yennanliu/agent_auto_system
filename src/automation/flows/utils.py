@@ -65,6 +65,11 @@ def tool_failure_messages(result) -> list[str]:
     return [line if n == 1 else f"{line} (×{n})" for line, n in lines.items()]
 
 
+def is_tool_failure(line) -> bool:
+    """Whether a result's warning came from ``tool_failure_messages``."""
+    return isinstance(line, str) and line.startswith("Tool '") and "' failed: " in line
+
+
 def _one_line(message) -> str:
     # Mask first: redact finds header lines by their line start, which joining removes.
     text = " ".join(redact_text(str(message)).split())
