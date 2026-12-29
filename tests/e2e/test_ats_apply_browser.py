@@ -125,6 +125,10 @@ SHIM = r"""
       }
       if (e.target.closest('button') && /Submit Application/i.test(e.target.closest('button').innerText)) submit(e);
     }, true);
+    // The real form's last upload request; it shows the file name whether or not this works.
+    document.addEventListener('change', (e) => {
+      if (e.target.type === 'file' && e.target.files.length) fetch('/api/non-user-graphql?op=ApiSetFormValueToFile', { method: 'POST', body: '{}' }).catch(() => {});
+    }, true);
     const loc = document.querySelector("[data-field-path='_systemfield_location'] input");
     loc.addEventListener('input', () => setTimeout(() => menu(loc, CITIES, (t) => { loc.value = t; }), 100));
   }
@@ -199,7 +203,9 @@ class _Site:
 
             def do_POST(self):  # noqa: N802
                 n = int(self.headers.get("Content-Length") or 0)
-                site.submissions.append(json.loads(self.rfile.read(n) or b"{}"))
+                body = self.rfile.read(n) or b"{}"
+                if self.path == "/submit":
+                    site.submissions.append(json.loads(body))
                 self._send("{}", "application/json")
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -313,7 +319,7 @@ def test_lever_fills_real_form_and_confirms(site, page, resume):
     assert "Stanford University" in sent.values()                       # <select> by label
 
 
-def test_ashby_fills_real_form_and_confirms(site, page, resume):
+def _ashby_job(site, resume):
     adapter = AshbyAdapter()
 
     class C:
@@ -325,6 +331,31 @@ def test_ashby_fills_real_form_and_confirms(site, page, resume):
            "apply_url": f"{site.base}/ashby/application"}
     answers, unanswered = adapter.plan(adapter.load_form(C(), job), job, _profile(resume), _essay)
     assert unanswered == []
+    return adapter, job, answers
+
+
+@pytest.mark.parametrize("drops, status", [(1, "submitted"), (99, "failed")])
+def test_ashby_never_submits_a_resume_the_site_did_not_get(site, page, resume, monkeypatch, drops, status):
+    """Live 2026-12-29 (Lyceum): the upload was lost to a dropped connection."""
+    monkeypatch.setattr("src.jobapply.tools.ats_ashby.UPLOAD_WAIT_MS", 1500)
+    adapter, job, answers = _ashby_job(site, resume)
+    seen = []
+
+    def drop(route):
+        seen.append(1)
+        route.abort() if len(seen) <= drops else route.continue_()
+
+    page.route("**/api/non-user-graphql?op=ApiSetFormValueToFile", drop)
+    before = len(site.submissions)
+    entry = adapter.apply(page, job, answers, dry_run=False, log=print)
+    assert entry["status"] == status, entry.get("reason")
+    assert len(seen) == 2
+    if status == "failed":
+        assert "Resume" in entry["reason"] and len(site.submissions) == before
+
+
+def test_ashby_fills_real_form_and_confirms(site, page, resume):
+    adapter, job, answers = _ashby_job(site, resume)
     entry = adapter.apply(page, job, answers, dry_run=False, log=print)
     assert entry["status"] == "submitted", entry.get("reason")
 
