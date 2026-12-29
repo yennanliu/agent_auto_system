@@ -5,7 +5,7 @@ import { _origFetch } from './net.js';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
-export let ALL_TYPES = ['google_form_fill', 'web_scraper', 'hacker_news_digest', 'x_scraper', 'email_sender', 'google_sheet_reader', 'shopee_seller_scraper', 'profit_health_check', 'tasker_apply', 'tw104_apply', 'linkedin_apply', 'greenhouse_apply', 'email_collect', 'pipeline'];
+export let ALL_TYPES = ['google_form_fill', 'web_scraper', 'hacker_news_digest', 'x_scraper', 'email_sender', 'google_sheet_reader', 'shopee_seller_scraper', 'profit_health_check', 'tasker_apply', 'tw104_apply', 'linkedin_apply', 'greenhouse_apply', 'resume_tailor', 'email_collect', 'pipeline'];
 
 export const TYPE_META = {
   google_form_fill:   { chip: 'FORM',  cls: 'chip-form'     },
@@ -20,6 +20,7 @@ export const TYPE_META = {
   tw104_apply:         { chip: '104',    cls: 'chip-104'    },
   linkedin_apply:      { chip: 'LINKEDIN', cls: 'chip-linkedin' },
   greenhouse_apply:    { chip: 'GREENHOUSE', cls: 'chip-greenhouse' },
+  resume_tailor:       { chip: 'RÉSUMÉ', cls: 'chip-resume' },
   email_collect:        { chip: 'EMAILS', cls: 'chip-leads' },
   pipeline:            { chip: 'PIPE',  cls: 'chip-pipeline' },
 };
@@ -177,6 +178,17 @@ export const AUTO_CATALOG = {
     ],
     crew: 'GreenhouseRelevanceCrew + GreenhouseAnswerCrew + ResumeTailorCrew', flow: 'GreenhouseApplyFlow',
     agent: 'Greenhouse Relevance Judge / Screening Answerer', tools: ['Greenhouse Apply'],
+  },
+  resume_tailor: {
+    icon: '📝', name: 'Resume Tailor',
+    desc: 'Give it a list of jobs (links or pasted descriptions) and your résumé, or a folder of versions for different roles. For each job it picks the best version, rewrites it using only facts from your own résumés, checks every number and skill against them, and has a second model score the fit and suggest next steps. Read it all on the Résumés page. Nothing is submitted.',
+    inputs: [
+      { name: 'jobs',            type: 'text',   desc: 'Job links, one per line, and / or pasted descriptions between --- lines (up to 10)' },
+      { name: 'resume_path',     type: 'str',    desc: 'A résumé file, or a folder of versions, on the server' },
+      { name: 'report_language', type: 'select', desc: 'Language of the evaluation and suggestions' },
+    ],
+    crew: 'ResumeTailorCrew + ResumeReviewCrew', flow: 'ResumeTailorFlow',
+    agent: 'Résumé Tailor · Résumé Reviewer', tools: ['Job Page Reader', 'Fact Check'],
   },
   email_collect: {
     icon: '📧', name: 'Email Collector',

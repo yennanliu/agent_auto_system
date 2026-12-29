@@ -98,7 +98,7 @@ A new `AutomationSpec` with no case and no skip fails `tests/unit/test_evalset.p
   fixture is everything the agent was given. Not included: `email_collect` and
   `freelancer_bids` (the output also holds stubbed or converted values and payload facts),
   `profit_health_check` (raw CSVs; the numbers are already checked exactly), and
-  `custom:<slug>` and `proposal_drafts` (their input is the payload). Production runs have no
+  `custom:<slug>`, `proposal_drafts` and `resume_tailor` (their input is the payload). Production runs have no
   stored source, so their judge prompt has no such section.
 - **Settings**: the live tier uses a throwaway settings DB, so keys and the judge come from
   the environment (`.env` included), not from Admin → Settings.

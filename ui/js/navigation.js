@@ -4,6 +4,7 @@ import { ALL_TYPES, TYPE_META, AUTO_CATALOG } from './catalog.js';
 import { loadOverviewPage } from './overview.js';
 import { loadSchedulesPage } from './schedules.js';
 import { loadApplicationsPage } from './applications.js';
+import { loadResumesPage } from './resumes.js';
 import { CURRENT_USER } from './auth.js';
 import { loadAdminPage } from './admin.js';
 import { openModal } from './run-modal.js';
@@ -12,13 +13,14 @@ import { loadPerformancePage } from './performance.js';
 
 // ── Page routing ──────────────────────────────────────────────────────────────
 
-export function navigate(page) {
+// `sub` is the part of the address after the page (#resumes/<run>/<job>).
+export function navigate(page, sub = '') {
   if (page === 'admin' && !(CURRENT_USER && CURRENT_USER.is_admin)) page = 'landing';
   document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.dataset.page === page));
   document.querySelectorAll('.page').forEach(p => {
     p.classList.toggle('active', p.id === `page-${page}`);
   });
-  history.replaceState(null, '', `#${page}`);
+  history.replaceState(null, '', sub ? `#${page}/${sub}` : `#${page}`);
 
   if (page === 'landing')   renderLandingAutos();
   if (page === 'system')    loadSystemPage();
@@ -27,6 +29,7 @@ export function navigate(page) {
   if (page === 'overview')  loadOverviewPage();
   if (page === 'schedules') loadSchedulesPage();
   if (page === 'applications') loadApplicationsPage();
+  if (page === 'resumes')   loadResumesPage();
   if (page === 'admin')     loadAdminPage();
   if (page === 'landing')   window.scrollTo({ top: 0 });
 }
@@ -65,7 +68,7 @@ document.getElementById('lp-cta-run').addEventListener('click', () => openModal(
 document.getElementById('lp-cta-dash').addEventListener('click', () => navigate('activity'));
 
 // Navigate to the page in the hash on load, defaulting to the landing page
-export const VALID_PAGES = ['landing','run','activity','overview','schedules','applications','system','analytics','admin'];
+export const VALID_PAGES = ['landing','run','activity','overview','schedules','applications','resumes','system','analytics','admin'];
 
 // Automations the current user may see/launch (admins see all; others get the
 // intersection of globally-enabled and their personal allowlist).

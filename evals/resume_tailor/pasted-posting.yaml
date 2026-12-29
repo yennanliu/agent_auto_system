@@ -1,0 +1,65 @@
+id: pasted-posting
+job_type: resume_tailor
+description: >-
+  One pasted, fictional posting against the checked-in résumé library (a fictional
+  candidate). The résumé must be tailored from the library's own facts, and the hard
+  minimum the candidate lacks (a nursing licence) must show up as a gap, not be claimed.
+payload:
+  resume_path: tests/fixtures/resume_library
+  report_language: English
+  jobs: |-
+    AI Platform Engineer (fictional)
+    Company: Clinica Example
+    About the role
+    You will build LLM agents and retrieval pipelines in Python that help nurses find
+    patient guidelines, and run them on Kubernetes.
+    Requirements
+    - Production experience with Python and LLM applications (RAG, agents)
+    - Experience running services on AWS and Kubernetes
+    - An active registered nurse (RN) licence
+    Nice to have
+    - Experience evaluating LLM output quality
+expect:
+  contains:
+    - "AI Platform Engineer"
+  assertions:
+    - {path: "jobs", type: list, min_len: 1, max_len: 1}
+    - {path: "jobs[0].status", equals: "tailored"}
+    - {path: "jobs[0].tailored", type: str, non_empty: true}
+    - {path: "jobs[0].review.suggestions", type: list, min_len: 1}
+  min_judge_score: 60
+reference_output:
+  summary: "1 job(s): 1 résumé(s) tailored."
+  jobs_found: 1
+  tailored_count: 1
+  reviewer_independent: true
+  jobs:
+    - index: 0
+      title: "AI Platform Engineer (fictional)"
+      company: "Clinica Example"
+      status: "tailored"
+      variant: "ai_eng_template.txt"
+      review:
+        fit_score: 62
+        score_before: 60
+        verdict: >-
+          Strong on Python, RAG and agents, but the job requires an active nursing licence
+          the résumé does not show. Ask whether the licence is a real requirement before applying.
+        requirements:
+          - {requirement: "Production experience with Python and LLM applications", status: "met",
+             evidence: "Built a RAG support assistant (LangGraph, Python) answering 12k+ tickets/month, cutting handling time by 30%"}
+          - {requirement: "An active registered nurse (RN) licence", status: "missing", evidence: ""}
+        suggestions:
+          - "Ask the recruiter whether the nursing licence is mandatory for the engineering role."
+          - "Say how bad answers were measured before and after the CI evaluation."
+      tailored: |-
+        MEI LIN
+        AI Engineer (LLM Agents / Platform) | (+886) 900000000
+        mei.lin@example.com | linkedin.com/in/meilin-example
+        SUMMARY
+        AI engineer with 7+ years of backend experience, building LLM agents and RAG systems.
+        EXPERIENCE
+        Senior Backend Engineer | Shoply | Taiwan | Jan 2021 - present
+        - Built a RAG support assistant (LangGraph, Python) answering 12k+ tickets/month, cutting handling time by 30%
+        - Added LLM evaluation to CI, reducing bad answers in production by 25%
+  warnings: []

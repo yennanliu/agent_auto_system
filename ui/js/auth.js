@@ -83,8 +83,9 @@ export function onAuthenticated(user) {
 }
 
 export function bootApp() {
-  const initialPage = (location.hash.slice(1) || 'landing');
-  navigate(VALID_PAGES.includes(initialPage) ? initialPage : 'landing');
+  const [initialPage, ...sub] = location.hash.slice(1).split('/');
+  if (VALID_PAGES.includes(initialPage)) navigate(initialPage, sub.join('/'));
+  else navigate('landing');
   // Authenticated-only fetch, so it belongs here rather than at module scope —
   // firing it before sign-in only 401s and bounces back to the login overlay.
   loadAssociationDirectories();

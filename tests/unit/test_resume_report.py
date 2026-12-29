@@ -1,0 +1,301 @@
+"""resume_tailor: reading postings, tailoring with retries, the checked review, the diff."""
+import json
+
+import pytest
+
+from src.automation import spec
+from src.jobapply.flows import resume_tailor_flow as flow_mod
+from src.jobapply.tools import resume_report as rr
+from src.jobapply.tools import resume_tailor as rt
+
+LIBRARY = "tests/fixtures/resume_library"
+AI = rt.load_resume_text(f"{LIBRARY}/ai_eng_template.txt")
+SWE = rt.load_resume_text(f"{LIBRARY}/swe_template.txt")
+JD = ("AI Engineer\nCompany: Clinica\nAbout the role\nBuild LLM agents and RAG in Python on AWS for clinics.\n"
+      "Requirements\n- Production Python and LLM agents\n- AWS services at scale\n- A nursing licence\n"
+      "- Clear writing for people who do not write software themselves")
+TAILORED = AI.replace("AI Engineer |", "AI Engineer (LLM Agents / RAG) |").replace(
+    "AI engineer with 7+ years of backend experience, building LLM agents and RAG systems.",
+    "Builds LLM agents and RAG systems in Python on AWS; 7+ years of backend experience.").replace(
+    "- REST APIs for the payments team handling 2M requests/day\n", "")
+REVIEW = {"fit_score": 71, "score_before": 68, "verdict": "Apply.", "suggestions": ["Name the baseline."],
+          "requirements": [
+              {"requirement": "LLM agents", "status": "met", "evidence": "Added LLM evaluation to CI"},
+              {"requirement": "Licence", "status": "missing", "evidence": "none"},
+              {"requirement": "Scale", "status": "met", "evidence": "Ran 900 clusters alone"}]}
+
+
+# ── input ────────────────────────────────────────────────────────────────────
+
+def test_parse_jobs_reads_numbered_links_and_pasted_blocks():
+    jobs = rr.parse_jobs("1, https://a.example/1\n2. https://b.example/2\nhttps://a.example/1\n---\n"
+                         "Engineer\nsee https://c.example/3 for more\n---\n\n")
+    assert [(j["url"], bool(j["text"])) for j in jobs] == [
+        ("https://a.example/1", False), ("https://b.example/2", False), ("https://c.example/3", True)]
+
+
+def test_only_admins_read_paths_outside_the_allowed_roots(tmp_path, monkeypatch):
+    inside, outside = tmp_path / "ok", tmp_path / "ok-not"
+    for d in (inside, outside):
+        d.mkdir()
+        (d / "cv.txt").write_text("x")
+    (inside / "link.txt").symlink_to(outside / "cv.txt")
+    monkeypatch.delenv("RESUME_TAILOR_ROOTS", raising=False)
+    assert rr.path_refusal(str(inside), trusted=True) == ""
+    assert rr.path_refusal(str(inside / "cv.txt"), trusted=False)
+    monkeypatch.setenv("RESUME_TAILOR_ROOTS", str(inside))
+    assert rr.path_refusal(str(inside / "cv.txt"), trusted=False) == ""
+    assert rr.path_refusal(str(outside / "cv.txt"), trusted=False)       # same prefix, other folder
+    assert rr.path_refusal(str(inside / "link.txt"), trusted=False)      # a link out of the folder
+
+
+# ── reading a posting ────────────────────────────────────────────────────────
+
+def test_json_ld_posting_is_used_when_the_page_embeds_one():
+    body = "<p>Build things.</p><ul><li>Python</li></ul>" + "<p>More about the job.</p>" * 12
+    blocks = ["not json", json.dumps({"@graph": [{"@type": "Organization"}, {
+        "@type": ["JobPosting"], "title": "R&amp;D Engineer", "hiringOrganization": {"name": "Acme"},
+        "description": body}]})]
+    found = rr.json_ld_posting(blocks)
+    assert (found["title"], found["company"]) == ("R&D Engineer", "Acme")
+    assert "- Python" in found["jd"] and "<" not in found["jd"]
+    assert rr.json_ld_posting([json.dumps({"@type": "JobPosting", "description": "short"})]) is None
+
+
+def test_slice_posting_returns_the_pages_own_lines_and_no_guessed_names():
+    lines = ["Menu", "Other job", *JD.splitlines(), "Footer"]
+    got = rr.slice_posting('{"is_job_posting": true, "title": "AI Engineer", "company": "Invented Inc", '
+                           f'"start_line": 3, "end_line": {len(lines) - 1}}}', lines)
+    assert got == {"title": "AI Engineer", "company": "", "jd": JD}
+
+
+@pytest.mark.parametrize("answer,why", [
+    ("no idea", "could not find"),
+    ('{"is_job_posting": false, "start_line": 0, "end_line": 0, "reason": "taken down"}', "taken down"),
+    ('{"is_job_posting": true, "start_line": "x", "end_line": 4}', "could not find"),
+    ('{"is_job_posting": true, "start_line": 1, "end_line": 1}', "too short"),
+])
+def test_slice_posting_refuses_a_page_without_a_posting(answer, why):
+    with pytest.raises(ValueError, match=why):
+        rr.slice_posting(answer, JD.splitlines())
+
+
+def test_plain_text_survives_the_job_shape():
+    text = "Requirements & duties: C++ <5 years, a > b\n" + "- Python\n" * 30
+    assert "C++ <5 years, a > b" in rt.job_description(rr.job_data("t", "c", text))
+
+
+# ── tailoring ────────────────────────────────────────────────────────────────
+
+def _tailor(answers, facts=SWE):
+    answers, asked = list(answers), []
+
+    def ask(_plan, feedback):
+        asked.append(feedback)
+        out = answers.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return out
+    return rr.tailor(ask, AI, JD, facts), asked
+
+
+def test_tailor_retries_a_failed_fact_check_with_the_reason():
+    got, asked = _tailor([TAILORED.replace("30%", "95%"), TAILORED, TAILORED])
+    assert got["problem"] == "" and "95" not in got["text"]
+    assert "95" in asked[1]
+
+
+def test_tailor_returns_the_draft_and_the_problem_when_none_is_safe():
+    got, asked = _tailor([TAILORED.replace("7+ years", "19+ years")] * rr.MAX_ATTEMPTS)
+    assert "19" in got["problem"] and "19+" in got["text"] and len(asked) == rr.MAX_ATTEMPTS
+
+
+def test_tailor_keeps_a_safe_draft_when_the_improvement_fails(monkeypatch):
+    monkeypatch.setattr(rt, "review", lambda *_a: ["use more keywords"])
+    got, asked = _tailor([TAILORED, RuntimeError("503")])
+    assert got["problem"] == "" and got["text"].startswith("MEI LIN") and len(asked) == 2
+
+
+def test_the_fact_check_sees_every_variant_in_full():
+    """A cut-off copy of the other versions made the check refuse a true bullet."""
+    from src.jobapply.tools.resume_library import MAX_SUPPLEMENT_CHARS
+    bullet = "- Migrated billing exports to Parquet, cutting storage by 83%"
+    far = "x " * MAX_SUPPLEMENT_CHARS + "\n" + bullet
+    got, _ = _tailor([TAILORED.replace("Data Analyst |", f"{bullet}\n\nData Analyst |")] * 3, facts=far)
+    assert got["problem"] == "" and "83%" in got["text"]
+
+
+# ── the review ───────────────────────────────────────────────────────────────
+
+def test_review_evidence_must_be_in_the_resume():
+    got = rr.parse_review("```json\n" + json.dumps(REVIEW) + "\n```", TAILORED)
+    assert [r["status"] for r in got["requirements"]] == ["met", "missing", "unverified"]
+    assert got["requirements"][1]["evidence"] == ""
+
+
+def test_review_scores_are_clamped_and_garbage_is_none():
+    assert rr.parse_review('{"fit_score": 250}', "")["fit_score"] == 100
+    assert rr.parse_review('{"fit_score": "high"}', "") is None
+    assert rr.parse_review("great résumé!", "") is None
+
+
+# ── the diff ─────────────────────────────────────────────────────────────────
+
+def test_diff_follows_moved_reworded_borrowed_and_new_lines():
+    base = "ANN\n- Built the billing service in Java for 40 teams\n- Ran the on-call rota\n- Wrote docs"
+    other = "ANN\n- Moved 20 services to Kubernetes with Terraform"
+    new = ("ANN\n- Moved 20 services to Kubernetes with Terraform\n- Ran the on-call rota\n"
+           "- Built the billing service in Java and Go for 40 teams\n- Won a prize")
+    diff = rr.diff_resume(base, [("infra.pdf", other)], new)
+    assert [ln["op"] for ln in diff["lines"]] == ["same", "borrowed", "same", "changed", "new"]
+    assert diff["lines"][1]["source"] == "infra.pdf"
+    assert [t.strip() for op, t in diff["lines"][3]["segments"] if op == "+"] == ["and Go"]
+    assert diff["removed"] == ["- Wrote docs"]
+
+
+def test_word_diff_rebuilds_both_sides():
+    old, new = "cut cost by 30% in 2024", "cutting costs by 30%, in 2024"
+    parts = rr.word_diff(old, new)
+    assert "".join(t for op, t in parts if op != "+") == old
+    assert "".join(t for op, t in parts if op != "-") == new
+
+
+# ── the flow ─────────────────────────────────────────────────────────────────
+
+class _Reader:
+    pages: dict = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        pass
+
+    def read(self, url):
+        page = self.pages[url]
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+
+@pytest.fixture
+def run(monkeypatch):
+    """Kick the real flow off with canned pages and model answers."""
+    answers = {"PostingLocatorCrew": '{"is_job_posting": true, "title": "AI Engineer", "company": "Clinica", '
+                                     '"start_line": 1, "end_line": 99}',
+               "ResumeTailorCrew": TAILORED, "ResumeReviewCrew": json.dumps(REVIEW)}
+    seen = []
+
+    def kickoff(crew, inputs):
+        seen.append((crew, inputs))
+        out = answers[crew]
+        if isinstance(out, Exception):
+            raise out
+        return out
+    for name in answers:
+        monkeypatch.setattr(flow_mod, name, lambda llm=None, _n=name: type("C", (), {"crew": lambda self: _n})())
+    monkeypatch.setattr(flow_mod, "kickoff_crew", kickoff)
+    monkeypatch.setattr(flow_mod, "append_log", lambda *_a: None)
+    monkeypatch.setattr("src.automation.flows.base.append_log", lambda *_a: None)
+    monkeypatch.setattr("src.automation.harness.provider.resolve",
+                        lambda p, m, temperature=0: (object(), p, m))
+    monkeypatch.setattr(rr, "PageReader", _Reader)
+
+    def go(**inputs):
+        out = flow_mod.ResumeTailorFlow().kickoff(inputs={
+            "resume_path": LIBRARY, "llm_provider": "gemini", "llm_model": "gemini/gemini-2.5-flash", **inputs})
+        return json.loads(getattr(out, "raw", out))
+    go.answers, go.seen = answers, seen
+    return go
+
+
+def test_flow_reports_each_job_and_a_bad_link_does_not_stop_the_rest(run, monkeypatch):
+    monkeypatch.setattr(_Reader, "pages", {"https://gone.example/1": ValueError("the page answered HTTP 404")})
+    result = run(jobs=f"https://gone.example/1\n---\n{JD}")
+    gone, ok = result["jobs"]
+    assert gone["status"] == "failed" and "404" in gone["reason"]
+    assert ok["status"] == "tailored" and ok["title"] == "AI Engineer" and ok["jd"] == JD
+    assert ok["variant"] == "ai_eng_template.txt" and ok["review"]["fit_score"] == 71
+    assert result["reviewer_independent"] and result["reviewer_model"] != "gemini/gemini-2.5-flash"
+    assert [r["name"] for r in result["resumes"] if r["used"]] == ["ai_eng_template.txt"]
+    assert spec.REGISTRY["resume_tailor"].validate(result)[0]
+
+
+def test_flow_quotes_a_closed_postings_own_notice(run, monkeypatch):
+    run.answers["PostingLocatorCrew"] = '{"is_job_posting": false, "start_line": 0, "end_line": 0}'
+    monkeypatch.setattr(_Reader, "pages", {"https://gone.example/1": {
+        "title": "Jobs", "text": "TPU Engineer\nJob not found.\nSearch again", "json_ld": []}})
+    result = run(jobs="https://gone.example/1")
+    assert "Job not found" in result["jobs"][0]["reason"]
+    passed, reason = spec.REGISTRY["resume_tailor"].validate(result)
+    assert not passed and "Job not found" in reason
+
+
+def test_flow_marks_an_unsafe_draft_and_survives_a_failed_review(run):
+    run.answers["ResumeTailorCrew"] = TAILORED.replace("7+ years", "19+ years")
+    run.answers["ResumeReviewCrew"] = RuntimeError("boom")
+    [job] = run(jobs=JD)["jobs"]
+    assert job["status"] == "needs_review" and "fact check" in job["reason"] and job["review"] is None
+
+
+def test_flow_raises_when_the_model_is_down_so_the_executor_can_fall_back(run):
+    run.answers["ResumeTailorCrew"] = RuntimeError("503 UNAVAILABLE")
+    with pytest.raises(RuntimeError, match="503"):
+        run(jobs=JD)
+
+
+def test_flow_refuses_a_non_admins_path(run, monkeypatch):
+    monkeypatch.setattr(flow_mod, "_owner_is_trusted", lambda _rid: False)
+    monkeypatch.delenv("RESUME_TAILOR_ROOTS", raising=False)
+    with pytest.raises(ValueError, match="only an admin"):
+        run(jobs=JD)
+
+
+# ── the page reader (real Chromium) ──────────────────────────────────────────
+
+def test_reader_refuses_private_addresses():
+    reader = rr.PageReader()
+    reader._hosts = {}
+    for url in ("http://127.0.0.1:8000/api", "http://169.254.169.254/latest", "file:///etc/passwd"):
+        with pytest.raises(ValueError, match="link refused"):
+            reader.read(url)
+
+
+def test_diff_joins_a_summary_the_pdf_broke_over_lines():
+    summary = "Engineer with ten years of building payment systems for banks and shops across Asia and Europe."
+    broken = "ANN LEE\nSUMMARY\n" + summary.replace("banks and", "banks\nand") + "\nSKILLS\n- Java"
+    diff = rr.diff_resume(broken, [], f"ANN LEE\nSUMMARY\n{summary}\nSKILLS\n- Java")
+    assert {ln["op"] for ln in diff["lines"]} == {"same"} and diff["removed"] == []
+
+
+def test_identity_takes_the_last_word_as_the_family_name():
+    got = rr.identity_of("MEI LING CHEN\nEngineer | (+886) 9\nx@example.com | site")
+    assert got == {"first_name": "MEI LING", "last_name": "CHEN", "email": "x@example.com"}
+
+
+def test_a_duty_copied_from_the_job_fails_the_check():
+    """A live run wrote the posting's own "guide engineers" duty as experience."""
+    jd = JD + "\n- Guide engineers through ambiguous technical problems and mentor them"
+    claim = "- Guide engineers through ambiguous technical problems in Python"
+    draft = TAILORED.replace("- Built Python and Java", f"{claim}\n- Built Python and Java")
+    assert rr.copied_from_jd(draft, AI, jd) == [claim]
+    assert rr.copied_from_jd(draft, f"{AI}\n{claim}", jd) == []       # the candidate's own words
+    feedback = []
+    got = rr.tailor(lambda _p, f: feedback.append(f) or (draft if len(feedback) == 1 else TAILORED), AI, jd, SWE)
+    assert got["problem"] == "" and "Guide engineers" not in got["text"]
+    assert "copied from the job description" in feedback[1]
+
+
+def test_failing_bullets_go_back_to_the_candidates_own_words_at_the_same_employer():
+    jd = JD + "\n- Own architecture and production readiness for customer deployments"
+    bad = TAILORED.replace(
+        "- Built a RAG support assistant (LangGraph, Python) answering 12k+ tickets/month, cutting handling time by 30%",
+        "- Own architecture and production readiness for customer deployments: a RAG support assistant "
+        "answering tickets")
+    bad = bad.replace("Data Analyst |", "- Own architecture and production readiness for customer deployments\n\nData Analyst |")
+    got = rr.tailor(lambda _p, _f: bad, AI, jd, SWE)
+    assert got["problem"] == "" and got["restored"] == 2
+    assert "Own architecture" not in got["text"]
+    assert got["text"].count("Built a RAG support assistant") == 1       # restored where it belongs
+    rideon = got["text"].split("Rideon")[1].split("Data Analyst")[0]
+    assert "RAG" not in rideon                                           # never another employer's work

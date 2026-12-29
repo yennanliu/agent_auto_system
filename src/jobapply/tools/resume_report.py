@@ -1,0 +1,534 @@
+"""The ``resume_tailor`` automation's building blocks: read the job descriptions,
+tailor with more retries than an apply run, score, and diff.
+
+The rewrite rules and the fact check are ``resume_tailor``'s; this module only
+drives them for a report a person reads (see ``flows/resume_tailor_flow.py``).
+Nothing here applies to a job. Two rules keep the report honest:
+
+- a job description is always the page's own text: the LLM only names the first
+  and last line of the posting (``slice_posting``), it never retypes it;
+- the reviewer's evidence is looked up in the résumé (``parse_review``); a quote
+  that isn't there is shown as unverified, not as a met requirement.
+"""
+import difflib
+import html
+import ipaddress
+import json
+import os
+import re
+import urllib.parse
+from collections.abc import Callable
+
+from src.automation.flows.utils import parse_json_obj
+from src.automation.tools.tw_association_tool import _reject_reason
+from src.jobapply.tools import resume_tailor as rt
+from src.jobapply.tools.resume_library import resume_files
+
+MAX_JOBS = 10
+MIN_JD_CHARS = 200
+MAX_JD_TEXT = 20_000        # kept in the result for display
+MAX_PAGE_LINES = 700        # numbered lines shown to the locator
+MAX_ATTEMPTS = 3            # drafts per job: a person waits for this, not an apply loop
+
+# ── input ────────────────────────────────────────────────────────────────────
+
+_SEPARATOR = re.compile(r"^\s*-{3,}\s*$", re.M)
+_URL = re.compile(r"https?://[^\s<>\"')\]]+")
+_LIST_PREFIX = re.compile(r"^\s*(?:\d+\s*[.,)、]|[-*•])\s*")
+
+
+def parse_jobs(text: str) -> list[dict]:
+    """``[{url, text}]`` from the run form. Links go one per line (list numbers
+    are fine); a pasted description is a block between ``---`` lines. A block of
+    links only is one job per link, anything else is one pasted posting."""
+    jobs: list[dict] = []
+    seen: set[str] = set()
+    for block in _SEPARATOR.split(text or ""):
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        bare = [_LIST_PREFIX.sub("", ln).rstrip(".,;") for ln in lines]
+        if lines and all(_URL.fullmatch(b) for b in bare):
+            found = [{"url": b, "text": ""} for b in bare]
+        elif lines:
+            m = _URL.search(block)
+            found = [{"url": m.group(0).rstrip(".,;") if m else "", "text": block.strip()}]
+        else:
+            found = []
+        for job in found:
+            key = job["text"] or job["url"]
+            if key not in seen:
+                seen.add(key)
+                jobs.append(job)
+    return jobs
+
+
+def expand_paths(resume_path: str) -> str:
+    """``~`` expanded in a path or in each path of a comma-separated list."""
+    path = os.path.expanduser((resume_path or "").strip())
+    if os.path.exists(path):
+        return path
+    return ",".join(os.path.expanduser(p.strip()) for p in path.split(",") if p.strip())
+
+
+def path_refusal(resume_path: str, trusted: bool) -> str:
+    """Why this run may not read ``resume_path``, or "".
+
+    The report shows the file's text, so a free path would let any account read
+    documents off the server. Admins may name any path; everyone else only files
+    under ``RESUME_TAILOR_ROOTS`` (comma-separated folders, unset = none)."""
+    if trusted:
+        return ""
+    roots = [os.path.realpath(os.path.expanduser(r.strip()))
+             for r in os.getenv("RESUME_TAILOR_ROOTS", "").split(",") if r.strip()]
+    for f in resume_files(resume_path):
+        real = os.path.realpath(f)
+        if not any(os.path.commonpath([real, root]) == root for root in roots):
+            return ("only an admin may use this résumé path; ask one to add its folder "
+                    "to RESUME_TAILOR_ROOTS")
+    return ""
+
+
+# ── reading a posting ────────────────────────────────────────────────────────
+
+_CLOSED = re.compile(
+    r"job not found|no longer (?:available|accepting|open)|may have been taken down|"
+    r"(?:job|position|posting|vacancy) (?:has been|is|was) (?:closed|filled|removed|expired)|"
+    r"職缺已(?:關閉|下架)|已停止(?:招募|應徵)", re.I)
+
+
+def closed_notice(text: str) -> str:
+    """The page's own "this job is gone" words, or ""."""
+    m = _CLOSED.search(text or "")
+    return m.group(0) if m else ""
+
+
+def _html_text(raw: str) -> str:
+    raw = re.sub(r"<\s*(br|/p|/ul|/ol|/h\d|/div)[^>]*>", "\n", html.unescape(raw or ""), flags=re.I)
+    raw = re.sub(r"<\s*li[^>]*>", "\n- ", raw, flags=re.I)
+    return rt._normalize(html.unescape(re.sub(r"<[^>]+>", " ", raw)))
+
+
+def json_ld_posting(blocks: list[str]) -> dict | None:
+    """The schema.org ``JobPosting`` most ATS pages embed: exact and free."""
+    def walk(node):
+        if isinstance(node, list):
+            for n in node:
+                yield from walk(n)
+        elif isinstance(node, dict):
+            kind = node.get("@type")
+            if kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind):
+                yield node
+            yield from walk(node.get("@graph") or [])
+
+    for raw in blocks:
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        for job in walk(data):
+            text = _html_text(str(job.get("description") or ""))
+            if len(text) < MIN_JD_CHARS:
+                continue
+            org = job.get("hiringOrganization")
+            return {"title": html.unescape(str(job.get("title") or "")).strip(),
+                    "company": html.unescape(str(org.get("name") or "")).strip()
+                    if isinstance(org, dict) else str(org or "").strip(),
+                    "jd": text[:MAX_JD_TEXT]}
+    return None
+
+
+class PageReader:
+    """Reads public job pages with one headless browser (many boards are empty
+    without JavaScript). Read-only, and public addresses only: the URL comes
+    from the run form, and the page's text goes back to whoever sent it."""
+
+    def __enter__(self) -> "PageReader":
+        from playwright.sync_api import sync_playwright
+        self._pw = sync_playwright().start()
+        try:
+            self._browser = self._pw.chromium.launch(headless=True)
+        except BaseException:
+            self._pw.stop()
+            raise
+        self._hosts: dict[str, str] = {}
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        try:
+            self._browser.close()
+        finally:
+            self._pw.stop()
+
+    def _refusal(self, url: str) -> str:
+        parts = urllib.parse.urlsplit(url)
+        key = f"{parts.scheme}://{parts.netloc}"
+        if key not in self._hosts:
+            self._hosts[key] = _reject_reason(url)
+        return self._hosts[key]
+
+    def _guard(self, route) -> None:
+        req = route.request
+        if req.resource_type in ("image", "media", "font") or self._refusal(req.url):
+            route.abort()
+        else:
+            route.continue_()
+
+    def read(self, url: str) -> dict:
+        """``{title, text, json_ld}``; raises ValueError with a plain reason."""
+        why = self._refusal(url)
+        if why:
+            raise ValueError(f"link refused: {why}")
+        ctx = self._browser.new_context(service_workers="block", locale="en-US")
+        try:
+            ctx.route("**/*", self._guard)
+            page = ctx.new_page()
+            resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+            # Redirect hops don't pass through route(): check where we ended up.
+            addr = resp.server_addr() if resp else None
+            why = self._refusal(page.url)
+            if not why and addr and not ipaddress.ip_address(addr["ipAddress"].strip("[]")).is_global:
+                why = "the page is served from a non-public address"
+            if why:
+                raise ValueError(f"link refused: {why}")
+            if resp and resp.status >= 400:
+                raise ValueError(f"the page answered HTTP {resp.status}")
+            text, still = "", 0
+            for _ in range(24):              # at most 12 s for client-side rendering
+                page.wait_for_timeout(500)
+                now = page.inner_text("body")
+                still = still + 1 if now == text and len(now) > 400 else 0
+                text = now
+                if still >= 3:
+                    break
+            blocks = page.eval_on_selector_all(
+                "script[type='application/ld+json']", "els => els.map(e => e.textContent)")
+            return {"title": page.title(), "text": text, "json_ld": blocks}
+        finally:
+            ctx.close()
+
+
+def page_lines(text: str) -> list[str]:
+    return [ln.strip() for ln in (text or "").splitlines() if ln.strip()][:MAX_PAGE_LINES]
+
+
+def numbered(lines: list[str]) -> str:
+    return "\n".join(f"{n}: {ln[:400]}" for n, ln in enumerate(lines, 1))
+
+
+def _squash(text: str) -> str:
+    text = (text or "").lower().translate(str.maketrans("‘’“”", "''\"\""))
+    return re.sub(r"\s+", " ", text).strip(" .\"'")
+
+
+def slice_posting(answer: str, lines: list[str], page_title: str = "") -> dict:
+    """The posting the locator pointed at: ``{title, company, jd}`` cut from the
+    page's own lines. Raises ValueError when the page holds no posting."""
+    obj = parse_json_obj(answer, "start_line")
+    if obj is None:
+        raise ValueError("could not find the job description on the page")
+    found = obj.get("is_job_posting")
+    if found is False or str(found).strip().lower() == "false":
+        raise ValueError("no job posting on the page"
+                         + (f" ({str(obj['reason'])[:160]})" if obj.get("reason") else ""))
+    try:
+        start, end = int(obj["start_line"]), int(obj["end_line"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("could not find the job description on the page") from None
+    jd = "\n".join(lines[max(start, 1) - 1:end])
+    if len(jd) < MIN_JD_CHARS:
+        raise ValueError("the job description on the page is too short to tailor to")
+    known = _squash(" ".join([page_title, *lines]))
+
+    def stated(key: str) -> str:         # a name the page doesn't contain is a guess
+        value = str(obj.get(key) or "").strip()
+        return value if value and _squash(value) in known else ""
+    return {"title": stated("title") or page_title.strip()[:160] or lines[max(start, 1) - 1][:160],
+            "company": stated("company"), "jd": jd[:MAX_JD_TEXT]}
+
+
+def job_data(title: str, company: str, jd: str) -> dict:
+    """The Greenhouse job shape ``resume_tailor.job_description`` reads (it
+    unescapes twice, so plain text goes in escaped twice)."""
+    return {"title": title, "company_name": company, "content": html.escape(html.escape(jd))}
+
+
+# ── tailoring and metrics ────────────────────────────────────────────────────
+
+def identity_of(resume: str) -> dict:
+    """Name and e-mail as the résumé states them, for the "still this person" check."""
+    lines = [ln.strip() for ln in resume.splitlines() if ln.strip()]
+    name = lines[0] if lines and len(lines[0].split()) <= 5 and not re.search(r"[\d@|:]", lines[0]) else ""
+    email = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", resume)
+    first, _, last = name.rpartition(" ")
+    return {"first_name": first.strip(), "last_name": last,
+            "email": email.group(0).rstrip(".") if email else ""}
+
+
+_COPIED_WORDS = 6      # five still catches a spelled-out name: "and model context protocol (MCP)"
+
+
+def copied_from_jd(text: str, known: str, jd: str) -> list[str]:
+    """Lines that repeat ``_COPIED_WORDS`` words in a row from the posting which
+    no résumé version contains. ``accept`` checks numbers and tool names; this
+    catches a *duty* taken from the job ("Guided engineers through ambiguous
+    technical problems"). Skill lists are left out: they share words by design."""
+    def runs(t: str) -> set[tuple[str, ...]]:
+        w = _words(t)
+        return {tuple(w[i:i + _COPIED_WORDS]) for i in range(len(w) - _COPIED_WORDS + 1)}
+    foreign = runs(jd) - runs(known)
+    return [u for u in rt._units(text)
+            if not rt._SKILL_LINE.search(u.lstrip("-•* ")) and runs(u) & foreign]
+
+
+def _by_employer(text: str) -> list[tuple[str, str]]:
+    """``[(employer, line)]``: the employer is the second field of the role line
+    above ("Engineer | Acme | Taiwan | 2021 - present"), "" outside a role."""
+    out, employer = [], ""
+    for unit in rt._units(text):
+        if "|" in unit and rt._YEAR.search(unit) and unit[:2] not in ("- ", "• ", "* "):
+            employer = re.sub(r"\W+", " ", unit.split("|")[1]).strip().lower()
+        elif unit.isupper():
+            employer = ""
+        out.append((employer, unit))
+    return out
+
+
+def restore_lines(draft: str, sources: str, jd: str) -> tuple[str, int]:
+    """``draft`` with each bullet that fails a check swapped for the candidate's
+    own bullet about the same work at the same employer, or dropped when there is
+    none. Returns the text and how many lines were touched; no model involved,
+    and the caller runs the full check again."""
+    lines = _by_employer(draft)
+    own = [(e, u) for e, u in _by_employer(sources) if e and u[:2] in ("- ", "• ", "* ")]
+    bad = {i for i, (_e, u) in enumerate(lines) if u[:2] in ("- ", "• ", "* ")
+           and (rt.misattributed_metrics(u, sources) or copied_from_jd(u, sources, jd))}
+    kept = [_words(u) for i, (_e, u) in enumerate(lines) if i not in bad]
+    out = []
+    for i, (employer, unit) in enumerate(lines):
+        if i in bad:
+            words = rt._content(unit)
+            ranked = sorted(((len(words & rt._content(u)) / max(len(rt._content(u)), 1), u)
+                             for e, u in own if e == employer), key=lambda p: -p[0])
+            unit = next((u for share, u in ranked if share >= 0.3
+                         and all(_likeness(_words(u), k) < 0.75 for k in kept)), "")
+            if not unit:
+                continue
+            kept.append(_words(unit))
+        if out and unit.isupper():
+            out.append("")
+        out.append(unit)
+    return "\n".join(out), len(bad)
+
+
+def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, facts: str,
+           company: str = "", log: Callable[[str], None] = lambda _m: None) -> dict:
+    """Up to ``MAX_ATTEMPTS`` drafts → ``{text, problem, plan, restored}``.
+
+    ``problem`` is "" for a draft that passed the fact check. When none did, the
+    failing bullets of the last one go back to the candidate's own wording
+    (``restored`` of them). If that doesn't pass either, the draft comes back with the reason, for a person to fix — never as a
+    résumé that is safe to send. ``facts`` is every other variant in full: a
+    truncated copy makes the check refuse bullets the candidate really wrote."""
+    plan = rt.keyword_plan(jd, f"{base}\n{facts}", company=company)
+    identity = identity_of(base)
+    best, draft, problem, feedback = "", "", "", ""
+    for n in range(1, MAX_ATTEMPTS + 1):
+        try:
+            raw = ask(plan, feedback) or ""
+        except Exception:
+            if best:
+                break
+            raise
+        text, why = rt.accept(raw, base, identity, jd, facts=facts)
+        copied = [] if why else copied_from_jd(text, f"{base}\n{facts}", jd)
+        if copied:
+            why = ("sentences copied from the job description that no résumé states: "
+                   + "; ".join(f"'{c.lstrip('-•* ')[:90]}'" for c in copied[:3]))
+        if why:
+            log(f"  draft {n} failed the fact check: {why[:160]}")
+            if best:
+                break                        # an improvement attempt went wrong: keep the safe one
+            draft, problem = rt._normalize(rt._FENCE.sub("", raw.strip())), why
+            feedback = rt.retry_feedback(why, plan.unsupported)
+            continue
+        improving = bool(best)
+        if not best or rt.quality(text, base, plan) >= rt.quality(best, base, plan):
+            best = text
+        notes = rt.review(best, base, plan)
+        if improving or not notes:
+            break
+        log(f"  draft {n} is safe but weak ({'; '.join(notes)[:160]}); trying once more")
+        feedback = rt.improve_feedback(notes)
+    restored = 0
+    if not best and draft:
+        sources = f"{base}\n{facts}"
+        fixed, count = restore_lines(draft, sources, jd)
+        text, why = rt.accept(fixed, base, identity, jd, facts=facts) if count else ("", problem)
+        if text and not copied_from_jd(text, sources, jd):
+            log(f"  {count} line(s) that failed the check were put back in your own wording")
+            best, restored = text, count
+    return {"text": best or draft, "problem": "" if best else problem or "empty answer",
+            "plan": plan, "restored": restored}
+
+
+def metrics(text: str, base: str, plan: "rt.KeywordPlan") -> dict:
+    """The counted part of the evaluation: no model involved."""
+    covered, missing = rt.keyword_coverage(text, plan)
+    return {
+        "keywords_total": len(plan.supported),
+        "keywords_before": len(rt.keyword_coverage(base, plan)[0]),
+        "keywords_after": len(covered),
+        "keywords_missing": missing,
+        "not_in_resume": list(plan.unsupported),
+        "quantified_before": round(rt.metric_share(base), 2),
+        "quantified_after": round(rt.metric_share(text), 2),
+        "duplicates_before": len(rt.duplicate_bullets(base)),
+        "duplicates_after": len(rt.duplicate_bullets(text)),
+    }
+
+
+# ── the reviewer's answer ────────────────────────────────────────────────────
+
+_STATUSES = ("met", "partial", "missing")
+
+
+def _score(value) -> int | None:
+    try:
+        return max(0, min(100, round(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _strings(value, limit: int = 8) -> list[str]:
+    items = value if isinstance(value, list) else [value] if value else []
+    return [str(v).strip()[:600] for v in items if str(v).strip()][:limit]
+
+
+def parse_review(answer: str, resume: str) -> dict | None:
+    """The reviewer's JSON, checked: scores clamped, and each "met" / "partial"
+    must quote the résumé. A quote that isn't there makes it ``unverified``."""
+    obj = parse_json_obj(answer, "fit_score")
+    if obj is None or _score(obj.get("fit_score")) is None:
+        return None
+    known = _squash(resume)
+    requirements = []
+    for r in obj.get("requirements") or []:
+        if not isinstance(r, dict) or not str(r.get("requirement") or "").strip():
+            continue
+        status = str(r.get("status") or "").strip().lower()
+        status = status if status in _STATUSES else "missing"
+        evidence = str(r.get("evidence") or "").strip()[:400]
+        if status == "missing":
+            evidence = ""
+        elif not evidence or _squash(evidence.strip("-• ")) not in known:
+            status = "unverified"
+        requirements.append({"requirement": str(r["requirement"]).strip()[:400],
+                             "status": status, "evidence": evidence})
+    return {"fit_score": _score(obj["fit_score"]), "score_before": _score(obj.get("score_before")),
+            "verdict": str(obj.get("verdict") or "").strip()[:800],
+            "requirements": requirements[:20],
+            "strengths": _strings(obj.get("strengths")), "gaps": _strings(obj.get("gaps")),
+            "suggestions": _strings(obj.get("suggestions")),
+            "interview_risks": _strings(obj.get("interview_risks"))}
+
+
+# ── diff ─────────────────────────────────────────────────────────────────────
+
+_WORDS = re.compile(r"\w+|\s+|[^\w\s]")
+_REWORDED = 0.5       # at least this alike: the same line, reworded
+
+
+def _likeness(a: list[str], b: list[str]) -> float:
+    m = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    return m.ratio() if m.real_quick_ratio() >= _REWORDED and m.quick_ratio() >= _REWORDED else 0.0
+
+
+def _diff_units(text: str) -> list[str]:
+    """``resume_tailor._units``, with a paragraph a PDF broke over several lines
+    (the summary) joined again, so it is compared as one."""
+    out: list[str] = []
+    prose = False
+    for unit in rt._units(text):
+        is_prose = unit[:2] not in ("- ", "• ", "* ") and "|" not in unit and not unit.isupper()
+        if is_prose and prose and len(out[-1]) > 60:
+            out[-1] += " " + unit
+        else:
+            out.append(unit)
+        prose = is_prose
+    return out
+
+
+def _words(line: str) -> list[str]:
+    return re.findall(r"\w+", line.lower())
+
+
+def word_diff(old: str, new: str) -> list[list[str]]:
+    """``[[op, text]]`` with op ``=`` / ``-`` / ``+``."""
+    a, b = _WORDS.findall(old), _WORDS.findall(new)
+    out: list[list[str]] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out.append(["=", "".join(a[i1:i2])])
+            continue
+        if i2 > i1:
+            out.append(["-", "".join(a[i1:i2])])
+        if j2 > j1:
+            out.append(["+", "".join(b[j1:j2])])
+    return out
+
+
+def diff_resume(base: str, others: list[tuple[str, str]], tailored: str) -> dict:
+    """Where each tailored line comes from. A rewrite reorders bullets, so a
+    plain line diff would show nearly everything as removed and added again;
+    here every line is matched to its most alike source line instead.
+
+    ``lines`` (tailored order): op ``same`` / ``changed`` (from the base) /
+    ``borrowed`` (from another variant, named in ``source``) / ``new`` (no close
+    source line: read it). ``removed``: base lines nothing was made from."""
+    def split(text: str) -> list[tuple[str, list[str]]]:
+        return [(u, _words(u)) for u in _diff_units(text)]
+    base_lines = split(base)
+    other_lines = [(name, u, w) for name, text in others for u, w in split(text)]
+    new_lines = split(tailored)
+
+    # The base: one-to-one, most alike pairs first.
+    pairs = sorted(((_likeness(bw, nw), n, b) for n, (_, nw) in enumerate(new_lines)
+                    for b, (_, bw) in enumerate(base_lines)), key=lambda p: (-p[0], p[1], p[2]))
+    from_base: dict[int, tuple[float, int]] = {}
+    used: set[int] = set()
+    for score, n, b in pairs:
+        if score < _REWORDED:
+            break
+        if n not in from_base and b not in used:
+            from_base[n] = (score, b)
+            used.add(b)
+
+    lines = []
+    for n, (text, words) in enumerate(new_lines):
+        score, b = from_base.get(n, (0.0, -1))
+        other = max(((_likeness(w, words), name, u) for name, u, w in other_lines),
+                    key=lambda t: t[0], default=(0.0, "", ""))
+        if score < 1 and other[0] >= _REWORDED and other[0] > score + 0.1:
+            used.discard(b)
+            lines.append({"op": "borrowed", "source": other[1], "text": text,
+                          "segments": word_diff(other[2], text)})
+        elif b < 0:
+            lines.append({"op": "new", "text": text})
+        elif base_lines[b][1] == words:      # same words; bullet marks and spacing aside
+            lines.append({"op": "same", "text": text})
+        else:
+            lines.append({"op": "changed", "text": text, "segments": word_diff(base_lines[b][0], text)})
+    return {"lines": lines,
+            "removed": [u for b, (u, _) in enumerate(base_lines) if b not in used]}
+
+
+def resume_pdf(text: str) -> bytes:
+    """The résumé as the same one-column PDF an apply run uploads."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page.set_content(rt.resume_html(text))
+            return page.pdf(prefer_css_page_size=True)
+        finally:
+            browser.close()
