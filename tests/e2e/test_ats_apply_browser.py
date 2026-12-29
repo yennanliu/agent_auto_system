@@ -79,6 +79,7 @@ SHIM = r"""
     await fetch('/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                              body: JSON.stringify({ platform: P, data: collect() }) });
     if (P === 'lever') { location.href = '/lever/thanks'; return; }
+    if (window.__after) { document.body.innerHTML = window.__after; return; }
     document.body.innerHTML = '<h1>' + (P === 'ashby' ? 'Thank you for applying' : 'Application submitted') + '</h1>';
   }
   function menu(after, items, onPick, attrs) {
@@ -352,6 +353,18 @@ def test_ashby_never_submits_a_resume_the_site_did_not_get(site, page, resume, m
     assert len(seen) == 2
     if status == "failed":
         assert "Resume" in entry["reason"] and len(site.submissions) == before
+
+
+# What Ashby renders after Submit (its own bundle's markup), with a company-set text.
+@pytest.mark.parametrize("box, accepted", [("success", True), ("failure", False),
+                                           ("blocked-application", False)])
+def test_ashby_reads_the_outcome_box_not_its_wording(site, page, resume, box, accepted):
+    adapter, job, answers = _ashby_job(site, resume)
+    html = (f'<div class="ashby-application-form-{box}-container"><div role="status">'
+            "<h2>Notice</h2><p>Thanks for your interest in joining our team!</p></div></div>")
+    page.add_init_script(f"window.__after = {json.dumps(html)};")
+    entry = adapter.apply(page, job, answers, False, lambda *_: None)
+    assert (entry["status"] == "submitted", entry["submitted"]) == (accepted, accepted)
 
 
 def test_ashby_fills_real_form_and_confirms(site, page, resume):

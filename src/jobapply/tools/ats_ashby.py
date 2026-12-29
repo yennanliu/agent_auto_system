@@ -52,6 +52,9 @@ SUBMIT_SELECTORS = ["button.ashby-application-form-submit-button",
                     "button:has-text('Submit Application')", "button:has-text('Submit application')"]
 SUCCESS_TEXTS = ("Thank you for applying", "Your application was successfully submitted",
                  "Application submitted", "application has been submitted")
+# The box Ashby shows only after the application was accepted. Its text is the
+# company's own when they set one, so the texts above miss it.
+SUCCESS_SELECTOR = ".ashby-application-form-success-container"
 VERIFY_TEXTS = ("verification code", "verify your email")
 ERROR_SELECTOR = ".ashby-application-form-errors, [class*='_error_'], [role='alert']"
 
@@ -176,6 +179,7 @@ class AshbyAdapter(Adapter):
             return submit_and_confirm(
                 page, job, entry, dry_run=dry_run, label="Ashby",
                 submit_selectors=SUBMIT_SELECTORS, success_texts=SUCCESS_TEXTS,
+                success_selector=SUCCESS_SELECTOR,
                 verify_texts=VERIFY_TEXTS, error_selector=ERROR_SELECTOR, log=log,
                 before_click=net.settle, fired=net.fired)
         finally:

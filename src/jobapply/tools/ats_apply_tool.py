@@ -244,6 +244,7 @@ def open_form(page, url: str, ready_selector: str, settle_ms: int = 1000) -> boo
 def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: str,
                        submit_selectors: list[str], success_texts: tuple[str, ...],
                        success_path_segments: tuple[str, ...] = (),
+                       success_selector: str = "",
                        verify_texts: tuple[str, ...] = (),
                        error_selector: str = "", log: Callable = noop,
                        before_click: Callable[[], None] | None = None,
@@ -251,6 +252,9 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                        reclicks: int = 2) -> dict:
     """Click Submit (unless dry-run) and wait for proof. Success is ONLY the
     platform's confirmation — a Submit click alone is never trusted.
+
+    ``success_selector`` is an element the platform shows only after accepting
+    the application, for boards where the company words the message itself.
 
     ``before_click`` runs right before the click (e.g. wait for the form's
     autosave to finish). ``fired`` says whether the click actually sent the
@@ -273,6 +277,7 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
 
     def confirmed() -> bool:
         return bool(url_path_has(page.url or "", success_path_segments)
+                    or (success_selector and first_visible(page, [success_selector]) is not None)
                     or visible_text(page, success_texts))
 
     def asked_for_code() -> bool:
