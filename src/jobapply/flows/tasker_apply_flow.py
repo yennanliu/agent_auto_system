@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage, kickoff_crew, parse_verdict
 from src.automation.progress import append_log
+from src.jobapply.core.gate import RelevanceGate, report_gate
 from src.jobapply.crews.tasker_apply_crew.crew import TaskerProposalCrew
 from src.jobapply.crews.tasker_relevance_crew.crew import TaskerRelevanceCrew
 from src.jobapply.tools.tasker_apply_tool import (
@@ -118,28 +119,19 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
             append_log(self.state.run_id,
                        "Second gate active: filtering cases by task_filter before proposing.")
 
-            def relevance_fn(title: str, description: str) -> tuple[bool, str]:  # noqa: F811
-                try:
-                    result = kickoff_crew(TaskerRelevanceCrew(llm=llm).crew(), {
-                        "task_filter": task_filter,
-                        "case_title": title,
-                        "case_description": description,
-                    })
-                    u = extract_usage(result)
-                    usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
-                    usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
-                    text = (result.raw if hasattr(result, "raw") else str(result)) or ""
-                    verdict = _parse_verdict(text)
-                    if verdict is None:
-                        append_log(self.state.run_id,
-                                   f"Relevance verdict unparseable ({text[:80]!r}); "
-                                   "keeping case (fail-open).")
-                        return True, ""
-                    return bool(verdict.get("relevant")), str(verdict.get("reason") or "")
-                except Exception as exc:  # noqa: BLE001 — never fail a case on the gate
-                    append_log(self.state.run_id,
-                               f"Relevance judge failed ({exc}); keeping case (fail-open).")
-                    return True, ""
+            def ask_judge(title: str, description: str) -> str:
+                result = kickoff_crew(TaskerRelevanceCrew(llm=llm).crew(), {
+                    "task_filter": task_filter,
+                    "case_title": title,
+                    "case_description": description,
+                })
+                u = extract_usage(result)
+                usage_acc["prompt_tokens"] += u.get("prompt_tokens", 0)
+                usage_acc["completion_tokens"] += u.get("completion_tokens", 0)
+                return (result.raw if hasattr(result, "raw") else str(result)) or ""
+
+            relevance_fn = RelevanceGate(
+                ask_judge, _parse_verdict, lambda m: append_log(self.state.run_id, m), noun="case")
 
         append_log(self.state.run_id, "Loading tasker.com.tw session and scanning cases...")
         result = run_tasker_apply(
@@ -153,6 +145,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
             log=lambda m: append_log(self.state.run_id, m),
         )
 
+        report_gate(result, relevance_fn)
         self.state.usage = usage_acc
         append_log(self.state.run_id, "Tasker apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

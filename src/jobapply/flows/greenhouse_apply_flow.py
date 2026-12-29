@@ -9,6 +9,7 @@ from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import extract_usage, kickoff_crew
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
 from src.automation.progress import append_log
+from src.jobapply.core.gate import RelevanceGate, report_gate
 from src.jobapply.core.planning import is_sensitive
 from src.jobapply.core.profile import default_answers, parse_extra_answers
 from src.jobapply.crews.greenhouse_answer_crew.crew import AnswerCheckCrew, GreenhouseAnswerCrew
@@ -226,26 +227,17 @@ def build_llm_callbacks(state) -> tuple:
             append_log(state.run_id,
                        "Second gate active: filtering jobs by task_filter before applying.")
 
-            def relevance_fn(title: str, meta: str) -> tuple[bool, str]:  # noqa: F811
-                try:
-                    result = kickoff_crew(GreenhouseRelevanceCrew(llm=llm).crew(), {
-                        "task_filter": task_filter,
-                        "job_title": title,
-                        "job_meta": meta,
-                    })
-                    _acc_usage(result)
-                    text = (result.raw if hasattr(result, "raw") else str(result)) or ""
-                    verdict = _parse_verdict(text)
-                    if verdict is None:
-                        append_log(state.run_id,
-                                   f"Relevance verdict unparseable ({text[:80]!r}); "
-                                   "keeping job (fail-open).")
-                        return True, ""
-                    return bool(verdict.get("relevant")), str(verdict.get("reason") or "")
-                except Exception as exc:  # noqa: BLE001 — never fail a job on the gate
-                    append_log(state.run_id,
-                               f"Relevance judge failed ({exc}); keeping job (fail-open).")
-                    return True, ""
+            def ask_judge(title: str, meta: str) -> str:
+                result = kickoff_crew(GreenhouseRelevanceCrew(llm=llm).crew(), {
+                    "task_filter": task_filter,
+                    "job_title": title,
+                    "job_meta": meta,
+                })
+                _acc_usage(result)
+                return (result.raw if hasattr(result, "raw") else str(result)) or ""
+
+            relevance_fn = RelevanceGate(
+                ask_judge, _parse_verdict, lambda m: append_log(state.run_id, m))
 
     # ── Screening answers (only with the candidate's own background) ──
     # Without background text the model could only invent facts, so the
@@ -520,6 +512,7 @@ class GreenhouseApplyFlow(FlowMixin, Flow[GreenhouseApplyState]):
         )
 
         attach_llm_answers(result, answer_fn)
+        report_gate(result, relevance_fn)
         self.state.usage = usage_acc
         append_log(self.state.run_id, "Greenhouse apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)
