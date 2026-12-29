@@ -1,0 +1,86 @@
+locate_posting_task:
+  description: >
+    Below is the text of a web page, one numbered line each. Find the ONE job
+    posting the page is about.
+
+    Page title: {page_title}
+    Page link: {url}
+
+    ---
+    {numbered_page}
+    ---
+
+    - start_line: the first line of the posting's own content (its title or its
+      first section about the role).
+    - end_line: the last line about the job: responsibilities, requirements,
+      qualifications. Leave out what follows it: benefits, legal and equal
+      opportunity notes, privacy, footers. Never stop before a requirements or
+      qualifications section.
+    - Lists of other jobs, menus and search results are not the posting.
+    - title and company: copied exactly as the page writes them; "" if absent.
+    - is_job_posting is false when the page has no full posting: it says the job
+      was not found, closed or removed, asks for a login, or only lists jobs.
+      Give the reason.
+
+    Answer with ONLY this JSON object:
+    {"is_job_posting": true, "title": "", "company": "", "start_line": 1, "end_line": 1, "reason": ""}
+  expected_output: One JSON object, no Markdown.
+  agent: posting_locator
+review_resume_task:
+  description: >
+    Job: {job_title} at {company}
+
+    Job description:
+    ---
+    {job_description}
+    ---
+
+    The candidate's résumé BEFORE tailoring:
+    ---
+    {resume_before}
+    ---
+
+    The résumé AFTER tailoring to this job (the one to review):
+    ---
+    {resume_after}
+    ---
+
+    Today is {today}: a date up to today is not in the future.
+
+    1. requirements: every minimum or must-have requirement of the job, then the
+       main preferred ones, at most 14. For each, status is "met", "partial" or
+       "missing", judged from the AFTER résumé only. For met and partial,
+       evidence is a passage copied word for word from the AFTER résumé. For
+       missing, evidence is "". "met" needs the evidence to prove EVERY part of
+       the requirement: when it asks to have led people, faced customers, or
+       names several skills or a number of years, and the quote shows only some
+       of that, it is "partial". The candidate's own work never proves leading
+       others.
+    2. fit_score, 0-100, for the AFTER résumé: 85+ proves nearly every
+       requirement; 70-84 proves the must-haves with gaps in the preferred ones;
+       50-69 lacks a must-have or proves several only partly; below 50 is a
+       different profile. A missing hard minimum (years of a kind of experience,
+       a degree, a language, a licence) caps it at 69. score_before is the same
+       scale for the BEFORE résumé; tailoring adds no experience, so expect the
+       two to be close.
+    3. verdict: two sentences, whether to apply and the main reason.
+    4. strengths and gaps: up to 5 each, specific to this job.
+    5. suggestions: up to 6 concrete next steps for the candidate: what to add
+       IF it is true, which bullet to sharpen and how, what to prepare. Never
+       suggest claiming experience the résumé doesn't show: for a skill or duty
+       it lacks, write "if you have done this, add…" or how to prepare for the
+       question, never "add" or "emphasise" it outright.
+    6. interview_risks: up to 5 statements an interviewer would probe:
+       contradictions between the two versions, overlapping dates, numbers
+       without a baseline, claims that need context.
+
+    Write verdict, requirement, strengths, gaps, suggestions and interview_risks
+    in {language}: translate and shorten each requirement, don't copy the job
+    description's sentence. Keep evidence in the résumé's own language and wording.
+
+    Answer with ONLY this JSON object:
+    {"fit_score": 0, "score_before": 0, "verdict": "",
+     "requirements": [{"requirement": "", "status": "met", "evidence": ""}],
+     "strengths": [], "gaps": [], "suggestions": [], "interview_risks": []}
+  expected_output: One JSON object, no Markdown.
+  agent: resume_reviewer

@@ -39,6 +39,7 @@
     <button class="nav-tab" data-page="overview">Overview</button>
     <button class="nav-tab" data-page="schedules">Schedules</button>
     <button class="nav-tab" data-page="applications">Applications</button>
+    <button class="nav-tab" data-page="resumes">Résumés</button>
     <button class="nav-tab" data-page="system">System</button>
     <button class="nav-tab" data-page="analytics">Analytics</button>
     <button class="nav-tab" data-page="admin" id="nav-admin" hidden>Admin</button>
@@ -372,6 +373,31 @@
       <button class="btn btn-ghost btn-sm" id="apps-next-btn">Next ›</button>
       <span class="pagination-info" id="apps-page-info"></span>
     </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════ RÉSUMÉS ═══════════════════════════════════ -->
+<div class="page" id="page-resumes">
+  <div class="page-header">
+    <div class="page-header-row">
+      <div>
+        <h1>Résumés</h1>
+        <p>Each Resume Tailor run: the job, your résumé before and after, what changed, how well it fits and what to do next.</p>
+      </div>
+      <div class="app-actions">
+        <button class="btn btn-ghost btn-sm" id="resumes-refresh-btn">↻ Refresh</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section" style="padding-top:0">
+    <div class="filter-bar">
+      <div class="filter-field rr-run-field">
+        <label for="resumes-run">Run</label>
+        <select id="resumes-run"></select>
+      </div>
+    </div>
+    <div id="resumes-body"><div class="empty-state">Loading…</div></div>
   </div>
 </div>
 

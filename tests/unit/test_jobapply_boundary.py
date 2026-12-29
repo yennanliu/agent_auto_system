@@ -35,6 +35,7 @@ ALLOWED_INBOUND = {
     "automation/browser_session.py",    # per-site "logged out?" checks
     "automation/harness/evalset.py",    # freelancer_bids eval fixture
     "routers/applications.py",          # serves the applications read model
+    "routers/resume_reports.py",        # résumé diff + PDF for the Résumés page
 }
 
 

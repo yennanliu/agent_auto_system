@@ -506,6 +506,15 @@ def _proposal_run(case: Case, provider: str, model: str) -> object:
     return _kickoff(case.job_type, case.payload, provider, model)
 
 
+# resume_tailor — pasted postings and the checked-in résumé library: nothing is fetched.
+def _resume_fixture_problems(case: Case) -> list[str]:
+    if case.fixtures:
+        return ["resume_tailor takes no fixtures (the postings are in the payload)"]
+    if any(ln.strip().startswith("http") for ln in str(case.payload.get("jobs", "")).splitlines()):
+        return ["resume_tailor cases must paste the postings: a link would be fetched"]
+    return []
+
+
 # custom:<slug> — the definition normally lives in the DB; a case carries it in
 # `fixtures.custom` and runs the same no-tools DynamicCrew as executor._run_custom.
 def _custom_fixture_problems(case: Case) -> list[str]:
@@ -537,6 +546,7 @@ _ADAPTERS: dict[str, Adapter] = {
     "email_collect": Adapter(_email_fixture_problems, _email_run),
     "freelancer_bids": Adapter(_freelancer_fixture_problems, _freelancer_run),
     "proposal_drafts": Adapter(_proposal_fixture_problems, _proposal_run),
+    "resume_tailor": Adapter(_resume_fixture_problems, _proposal_run),
 }
 _CUSTOM_ADAPTER = Adapter(_custom_fixture_problems, _custom_run)
 

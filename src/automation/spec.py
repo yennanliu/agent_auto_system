@@ -833,6 +833,44 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    job_type="resume_tailor", summary_lists=("jobs",), browser=True,
+    desc="Tailor your résumé to a list of jobs, with a diff, a score and suggestions",
+    name="Resume Tailor", icon="📝",
+    flow_module="src.jobapply.flows.resume_tailor_flow", flow_class="ResumeTailorFlow",
+    start_log="Reading job descriptions and résumés", temperature=0.2,
+    canary_skip="Reads whatever job link the user gives; there is no one page to watch.",
+    steps=(("Start", "Starting"), ("Validate", "Payload validated"), ("Résumés", "Résumé versions"),
+           ("Tailor", "Résumé report ready"), *_QA, _DONE),
+    validate=lambda r: (
+        any(j.get("tailored") for j in r.get("jobs") or [] if isinstance(j, dict)),
+        "no résumé was tailored" + "".join(
+            f"; {j.get('reason')}" for j in (r.get("jobs") or [])[:3] if isinstance(j, dict) and j.get("reason")),
+    ),
+    rubric=("Each readable job has a complete tailored résumé written for that job, using only facts from "
+            "the candidate's own résumé versions; a fit score that agrees with its requirement list (missing "
+            "must-haves are listed, not hidden); and specific suggestions that never advise claiming untrue "
+            "experience. A closed or unreadable posting reported as failed with its reason is correct behaviour."),
+    name_template="Resume Tailor",
+    fields=(
+        Field("jobs", "textarea", "Jobs", required=True,
+              placeholder="https://company.example/careers/123\nhttps://boards.example/jobs/456\n---\n"
+                          "Senior Engineer\nPasted job description…",
+              help="Up to 10. Links one per line; to paste a description instead, put it between lines of "
+                   "three dashes (---). Paste it when a page needs a login."),
+        Field("resume_path", "text", "Résumé File or Folder",
+              placeholder="~/Desktop/job_cv_new",
+              help="On this server: one .pdf / .txt / .md, or a folder of versions for different roles "
+                   "(ai / infra / swe in the file name). The best match is picked per job, and the others may "
+                   "lend it facts. Empty = ATS_RESUME_PATH."),
+        Field("report_language", "select", "Report Language", default="Traditional Chinese",
+              options=(("Traditional Chinese", "繁體中文"), ("English", "English")),
+              help="For the evaluation and suggestions. The résumé keeps its own language."),
+    ),
+    help_note=("Nothing is submitted. When the run finishes, open it on the <strong>Résumés</strong> page to "
+               "see the job, both résumés, the diff, the score and the suggestions."),
+))
+
+register(AutomationSpec(
     job_type="ats_apply", side_effects="external",
     # Even a dry run registers a candidate account at each Workday employer when
     # create_workday_accounts is on, so the safe mode pins that off too.

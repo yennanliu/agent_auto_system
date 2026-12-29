@@ -29,7 +29,26 @@ ID_ROUTES = [
     ("GET", "/api/runs/{run_id}/stream"),
     ("GET", "/api/runs/{run_id}/report.pdf"),
     ("GET", "/api/runs/{run_id}/leads.csv"),
+    ("GET", "/api/resume-reports/{run_id}"),
+    ("GET", "/api/resume-reports/{run_id}/jobs/{index}/resume.{fmt}"),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _resume_run(request, test_engine, mocker):
+    """The résumé report routes serve only resume_tailor runs: make bob's run one."""
+    template = getattr(request.node, "callspec", None) and request.node.callspec.params.get("template")
+    if not template or not template.startswith("/api/resume-reports/"):
+        return
+    mocker.patch("src.jobapply.tools.resume_report.resume_pdf", return_value=b"%PDF-1.4")
+    ids = request.getfixturevalue("bobs")
+    with Session(test_engine) as s:
+        job, run = s.get(Job, ids["job_id"]), s.get(Run, ids["run_id"])
+        job.job_type = "resume_tailor"
+        run.result = json.dumps({"jobs": [{"index": 0, "status": "tailored", "tailored": "BOB"}]})
+        s.add(job)
+        s.add(run)
+        s.commit()
 
 
 def _user(engine, name, *, admin=False):
@@ -89,7 +108,7 @@ def bobs(test_engine, reports_root, mocker):
     job_id = _job(test_engine, bob)
     run_id = _run(test_engine, job_id, bob)
     (reports_root / f"{run_id}.pdf").write_bytes(b"%PDF-1.4 bob's financials")
-    return {"job_id": job_id, "run_id": run_id}
+    return {"job_id": job_id, "run_id": run_id, "index": 0, "fmt": "pdf"}
 
 
 # ── Consistency: every {id} route is 404 for another non-admin ───────────────

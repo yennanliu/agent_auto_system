@@ -1,6 +1,7 @@
 // Runs: history table (render, pagination, filters, detail tabs), delete / abort /
 // bulk delete, elapsed timers, leads table, copy result, background poll.
 
+import { openResumeReport } from './resumes.js';
 import { ALL_TYPES, TYPE_META, AUTO_CATALOG, FLOW_STEPS } from './catalog.js';
 import { extractResultText, escHtml, showToast } from './helpers.js';
 import { confirmDialog } from './confirm.js';
@@ -159,6 +160,7 @@ document.getElementById('history-tbody').addEventListener('click', (e) => {
       case 'delete': deleteRun(runId);      return;
       case 'abort':  abortRun(runId, actionEl); return;
       case 'copy':   copyResult(runId);     return;
+      case 'resume-report': openResumeReport(runId); return;
       case 'ats-apply': openAtsApplyFromLinkedIn(runId, runResult(runId)?.ats_boards); return;
     }
     return;
@@ -370,6 +372,7 @@ function renderHistory(runs) {
             <div class="pane-toolbar">
               <button class="btn-copy" data-action="copy" data-run-id="${run.id}">Copy JSON</button>
               ${resultJson && resultJson.pdf_url ? `<a class="btn-copy" href="/api/runs/${run.id}/report.pdf" target="_blank" rel="noopener">📄 下載 PDF 報告</a>` : ''}
+              ${run.job_type === 'resume_tailor' && resultJson && resultJson.jobs ? `<button class="btn-copy" data-action="resume-report" data-run-id="${run.id}">📝 Open report</button>` : ''}
               ${run.job_type === 'email_collect' && resultJson ? `<a class="btn-copy" href="/api/runs/${run.id}/leads.csv">⬇ Download CSV</a>` : ''}
               ${run.job_type === 'linkedin_apply' && resultJson && resultJson.ats_boards ? `<button class="btn-copy" data-action="ats-apply" data-run-id="${run.id}" title="Open ATS Apply with this run's external-apply jobs (dry-run first)">🧭 Apply with ATS Apply (${String(resultJson.ats_boards).split(',').filter(Boolean).length})</button>` : ''}
             </div>

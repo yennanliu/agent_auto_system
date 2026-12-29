@@ -77,7 +77,8 @@ header {
 .logo span { color: var(--accent); }
 
 /* ── Nav tabs ── */
-.nav-tabs { display: flex; gap: 0.15rem; flex: 1; }
+.nav-tabs { display: flex; gap: 0.15rem; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav-tabs .nav-tab { flex-shrink: 0; }
 .nav-tab {
   background: none; border: none; color: var(--text-muted); font-size: 0.875rem;
   font-weight: 500; padding: 0.4rem 0.85rem; border-radius: 999px;
@@ -167,6 +168,7 @@ tr.row-highlight { animation: rowGlow 2s ease-out forwards; }
 .chip-linkedin { background: #e3f0fb;            color: #0a66c2; }
 .chip-greenhouse { background: #e3f5ec;          color: #15803d; }
 .chip-leads   { background: #e7f2fd;             color: #1f6fd1; }
+.chip-resume { background: var(--accent-soft);   color: var(--accent-deep); }
 .chip-unknown { background: #eef0f2;             color: var(--gray); }
 
 /* ── Status badge ── */
@@ -1054,3 +1056,39 @@ html.theme-dark .ov-fill-pending { background: rgba(255,255,255,0.12); }
 .ov-step-log-list li { padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--border); color: var(--text); white-space: pre-wrap; word-break: break-word; }
 .ov-step-log-list li:last-child { border-bottom: none; }
 .ov-log-ts { color: var(--text-muted); margin-right: 0.5rem; }
+
+/* ── Résumés page (resume_tailor reports) ── */
+.rr-run-field { flex: 1 1 20rem; min-width: 0; }
+.rr-run-field select { width: 100%; }
+.rr-warnings { margin: 0 0 1rem 1.2rem; color: var(--orange); font-size: 0.85rem; }
+#page-resumes .table-wrap { overflow-x: auto; }
+.rr-head a { color: var(--accent); }
+.rr-row.active { background: var(--accent-soft); }
+.rr-pick { background: none; border: none; padding: 0; font: inherit; font-weight: 500; color: var(--accent); cursor: pointer; text-align: left; overflow-wrap: anywhere; min-width: 11rem; }
+.rr-pick:hover { text-decoration: underline; }
+.rr-job { margin-top: 1.75rem; }
+.rr-head h2 { font-size: 1.25rem; font-weight: 500; }
+.rr-notice { margin-top: 0.75rem; padding: 0.65rem 0.85rem; border-radius: var(--radius); background: var(--orange-soft); color: var(--orange); font-size: 0.875rem; overflow-wrap: anywhere; }
+.rr-tabs { margin-top: 1rem; padding: 0; background: none; overflow-x: auto; }
+.rr-tabs .detail-tab { white-space: nowrap; }
+.rr-pane { padding: 1.1rem 0; }
+.rr-pane section { margin-top: 1.25rem; }
+.rr-pane h3 { font-size: 0.95rem; font-weight: 600; margin: 0 0 0.45rem; }
+.rr-pane ul { margin-left: 1.2rem; }
+.rr-pane li { margin-bottom: 0.3rem; max-width: 80ch; }
+.rr-pane p { max-width: 80ch; margin-bottom: 0.4rem; }
+.rr-score { display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 0.5rem; }
+.rr-num { font-size: 2.25rem; font-weight: 400; line-height: 1; font-variant-numeric: tabular-nums; }
+.rr-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 0 2rem; }
+.rr-toolbar { display: flex; align-items: center; gap: 0.5rem 1rem; flex-wrap: wrap; margin-bottom: 0.75rem; font-size: 0.82rem; }
+.rr-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-sans); font-size: 0.875rem; line-height: 1.6; background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.15rem; }
+.rr-diff { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 1.25rem; }
+.rr-line { padding: 0.35rem 0.85rem; font-size: 0.875rem; overflow-wrap: anywhere; }
+.rr-line + .rr-line { border-top: 1px solid var(--border); }
+.rr-same { color: var(--text-muted); }
+.rr-tag { display: inline-block; margin-right: 0.5rem; padding: 0 0.45rem; border-radius: 6px; background: var(--blue-soft); color: var(--blue); font-size: 0.72rem; font-weight: 600; }
+.rr-new .rr-tag { background: var(--orange-soft); color: var(--orange); }
+#page-resumes ins { background: var(--green-soft); color: var(--green); text-decoration: none; }
+#page-resumes del { background: var(--red-soft); color: var(--red); }
+.rr-version { margin-bottom: 0.75rem; }
+.rr-version summary { cursor: pointer; font-weight: 500; padding: 0.35rem 0; }

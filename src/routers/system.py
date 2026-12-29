@@ -55,6 +55,9 @@ _AGENT_DEFS: list[dict] = [
     {"id": 'seek_answer_checker', "name": 'Seek Answer Checker', "yaml_key": 'answer_checker', "tools": [], "crew": 'AnswerCheckCrew', "task": 'check_answer_task', "job_type": 'seek_apply', "source_file": 'src/jobapply/crews/greenhouse_answer_crew/config/agents.yaml'},
     {"id": 'greenhouse_resume_tailor', "name": 'Greenhouse Résumé Tailor', "yaml_key": 'resume_tailor', "tools": [], "crew": 'ResumeTailorCrew', "task": 'tailor_resume_task', "job_type": 'greenhouse_apply', "source_file": 'src/jobapply/crews/resume_tailor_crew/config/agents.yaml'},
     {"id": 'ats_resume_tailor', "name": 'ATS Résumé Tailor', "yaml_key": 'resume_tailor', "tools": [], "crew": 'ResumeTailorCrew', "task": 'tailor_resume_task', "job_type": 'ats_apply', "source_file": 'src/jobapply/crews/resume_tailor_crew/config/agents.yaml'},
+    {"id": 'resume_tailor_writer', "name": 'Résumé Tailor', "yaml_key": 'resume_tailor', "tools": [], "crew": 'ResumeTailorCrew', "task": 'tailor_resume_task', "job_type": 'resume_tailor', "source_file": 'src/jobapply/crews/resume_tailor_crew/config/agents.yaml'},
+    {"id": 'resume_posting_locator', "name": 'Job Posting Locator', "yaml_key": 'posting_locator', "tools": [], "crew": 'PostingLocatorCrew', "task": 'locate_posting_task', "job_type": 'resume_tailor', "source_file": 'src/jobapply/crews/resume_report_crew/config/agents.yaml'},
+    {"id": 'resume_reviewer', "name": 'Résumé Reviewer', "yaml_key": 'resume_reviewer', "tools": [], "crew": 'ResumeReviewCrew', "task": 'review_resume_task', "job_type": 'resume_tailor', "source_file": 'src/jobapply/crews/resume_report_crew/config/agents.yaml'},
     {"id": 'lead_qualifier_agent', "name": 'Lead Qualifier', "tools": [], "crew": 'EmailCollectCrew', "task": 'qualify_task', "job_type": 'email_collect', "source_file": 'src/automation/crews/email_collect_crew/config/agents.yaml'},
 ]
 
