@@ -28,6 +28,9 @@ MAX_JOBS = 10
 MIN_JD_CHARS = 200
 MAX_JD_TEXT = 20_000        # kept in the result for display
 MAX_PAGE_LINES = 700        # numbered lines shown to the locator
+_QUOTE_WORDS = 5            # a piece of a run-together quote
+_CLAIMED_WORDS = 3          # summary words found in the posting and in no résumé: a duty, not a coincidence
+_SAME_HEADER = 0.85         # a role line at least this alike is that role, mistyped
 MAX_ATTEMPTS = 3            # drafts per job: a person waits for this, not an apply loop
 
 # ── input ────────────────────────────────────────────────────────────────────
@@ -279,6 +282,65 @@ def copied_from_jd(text: str, known: str, jd: str) -> list[str]:
             if not rt._SKILL_LINE.search(u.lstrip("-•* ")) and runs(u) & foreign]
 
 
+def _summary(text: str) -> list[int]:
+    """Indexes of the SUMMARY section's lines in ``text.splitlines()``."""
+    out, inside = [], False
+    for i, line in enumerate(text.splitlines()):
+        heading = line.strip()
+        if heading.isupper() and "|" not in heading and len(heading.split()) <= 4:
+            inside = "SUMMARY" in heading or heading in ("PROFILE", "ABOUT")
+        elif inside and heading:
+            out.append(i)
+    return out
+
+
+_ROLE_FILLER = frozenset(("and", "the", "former", "seasoned", "experienced", "skilled"))
+
+
+def claimed_from_jd(text: str, known: str, jd: str, title: str = "") -> str:
+    """Why the summary claims the job instead of the candidate, or "". Three signs,
+    all about words no résumé version has: the job's own title ("Full Stack
+    Developer"), a role that is in none of the candidate's titles, or ``_CLAIMED_WORDS`` words of the posting ("defining guidelines
+    and leading initiatives"): a duty reworded, which ``copied_from_jd`` misses."""
+    lines = text.splitlines()
+    summary = " ".join(lines[i] for i in _summary(text))
+
+    def words(t: str) -> list[str]:
+        return re.findall(r"[a-z]+", t.lower())
+
+    def stem(w: str) -> str:
+        return re.sub(r"(ings?|ed|es|s|e)$", "", w)
+    said, own = " ".join(words(summary)), " ".join(words(known))
+    names = words(title)
+    for n in range(len(names) - 2):
+        run = " ".join(names[n:n + 3])
+        if f" {run} " in f" {said} " and f" {run} " not in f" {own} ":
+            return f"the summary claims the job's title '{run}', which no résumé states"
+    # What the summary says the candidate IS, up to "with …", must be in a title,
+    # headline or summary of theirs: a bullet's "full-stack workflow" is no title.
+    role = re.split(r"\bwith\b|\b\w+ing\b|[,.;:]", re.sub(r"\([^)]*\)", " ", summary), maxsplit=1)[0]
+    is_role = re.search(r"\b(engineer|developer|architect|lead|manager|consultant|scientist)\b", role, re.I)
+    titles = {stem(w) for u in rt._units(known) if u[:2] not in ("- ", "• ", "* ") for w in words(u)}
+    unknown = [w for w in words(role) if len(w) > 2 and w not in _ROLE_FILLER and stem(w) not in titles]
+    if is_role and len(role.split()) <= 10 and unknown:
+        return f"the summary calls the candidate '{role.strip()}', which no résumé states"
+    posting, have = {stem(w) for w in words(jd)}, {stem(w) for w in words(known)}
+    taken = [w for w in dict.fromkeys(words(summary))
+             if len(w) > 3 and stem(w) in posting and stem(w) not in have]
+    if len(taken) >= _CLAIMED_WORDS:
+        return f"the summary states duties of the job that no résumé states: {', '.join(taken[:6])}"
+    return ""
+
+
+def own_summary(text: str, base: str) -> str:
+    """``text`` with the base's own summary in place of its summary."""
+    lines, at, source = text.splitlines(), _summary(text), base.splitlines()
+    mine = " ".join(source[i].strip() for i in _summary(base))
+    if not at or not mine:
+        return text
+    return "\n".join(mine if i == at[0] else line for i, line in enumerate(lines) if i not in at[1:])
+
+
 def _by_employer(text: str) -> list[tuple[str, str]]:
     """``[(employer, line)]``: the employer is the second field of the role line
     above ("Engineer | Acme | Taiwan | 2021 - present"), "" outside a role."""
@@ -292,15 +354,60 @@ def _by_employer(text: str) -> list[tuple[str, str]]:
     return out
 
 
+_TOOL = re.compile(r"[A-Za-z][\w+#]*")
+
+
+def misplaced_tools(text: str, known: str) -> list[tuple[str, str]]:
+    """``[(tool, bullet)]``: tools the candidate has, written into work no version
+    says they were used for ("a gateway using JavaScript"). The bullet is compared
+    with the candidate's own bullets about that work at the same employer; with
+    none alike there is nothing to compare."""
+    bullets = [(e, u) for e, u in _by_employer(known) if e and u[:2] in ("- ", "• ", "* ")]
+    proper, acronyms = rt._jd_names("\n".join(u for _e, u in bullets))
+    tools = {w.lower() for w in proper | acronyms}
+    for u in rt._units(known):
+        if rt._SKILL_LINE.search(u.lstrip("-•* ")):
+            tools |= {w.lower() for w in _TOOL.findall(u.split(":", 1)[-1])}
+    out = []
+    for employer, unit in _by_employer(text):
+        if not employer or unit[:2] not in ("- ", "• ", "* "):
+            continue
+        words = rt._content(unit)
+        same = [u for e, u in bullets if e == employer
+                and len(words & rt._content(u)) >= 0.4 * max(min(len(words), len(rt._content(u))), 1)]
+        stated = " ".join(same).lower()
+        # Substring on purpose: RxJava states Java, REST APIs state REST.
+        out += [(w, unit) for w in dict.fromkeys(_TOOL.findall(unit[2:])[1:])
+                if same and len(w) > 1 and w != w.lower() and w.lower() in tools and w.lower() not in stated]
+    return out
+
+
+def tidy_skills(text: str) -> str:
+    """A skill named twice in one SKILLS line is kept once."""
+    lines, inside = text.splitlines(), False
+    for i, line in enumerate(lines):
+        if line.strip().isupper() and "|" not in line and ":" not in line:
+            inside = "SKILL" in line
+        elif inside and ":" in line and "(" not in line:
+            label, items = line.split(":", 1)
+            once: dict[str, str] = {}
+            for item in filter(None, map(str.strip, items.split(","))):
+                once.setdefault(item.lower(), item)
+            lines[i] = f"{label}: " + ", ".join(once.values())
+    return "\n".join(lines)
+
+
 def restore_lines(draft: str, sources: str, jd: str) -> tuple[str, int]:
     """``draft`` with each bullet that fails a check swapped for the candidate's
     own bullet about the same work at the same employer, or dropped when there is
     none. Returns the text and how many lines were touched; no model involved,
     and the caller runs the full check again."""
     lines = _by_employer(draft)
+    wrong = {u for _w, u in misplaced_tools(draft, sources)}
+    misplaced = {i for i, (_e, u) in enumerate(lines) if u in wrong}
     own = [(e, u) for e, u in _by_employer(sources) if e and u[:2] in ("- ", "• ", "* ")]
     bad = {i for i, (_e, u) in enumerate(lines) if u[:2] in ("- ", "• ", "* ")
-           and (rt.misattributed_metrics(u, sources) or copied_from_jd(u, sources, jd))}
+           and (rt.misattributed_metrics(u, sources) or copied_from_jd(u, sources, jd) or i in misplaced)}
     kept = [_words(u) for i, (_e, u) in enumerate(lines) if i not in bad]
     out = []
     for i, (employer, unit) in enumerate(lines):
@@ -319,12 +426,47 @@ def restore_lines(draft: str, sources: str, jd: str) -> tuple[str, int]:
     return "\n".join(out), len(bad)
 
 
+def exact_headers(text: str, base: str) -> str:
+    """Role, education and contact lines ("title | employer | place | dates") as
+    the base writes them. They are never the model's to reword, and a slip there
+    ("Self-Exployed") passes a check that looks at skills and numbers."""
+    def is_header(line: str) -> bool:
+        return line.count("|") >= 2 and line[:2] not in ("- ", "• ", "* ")
+    def tidy(line: str) -> str:          # the template's own spacing slips stay out
+        return re.sub(r"\s*\|\s*", " | ", line.strip())
+    lines = text.splitlines()
+    present = {_squash(tidy(line)) for line in lines}
+    headers = [tidy(u) for u in rt._units(base) if is_header(u)]
+    known = {_squash(h) for h in headers}
+    left = [h for h in headers if _squash(h) not in present]
+    for i, line in enumerate(lines):
+        if not left or not is_header(line.strip()) or _squash(tidy(line)) in known:
+            continue
+        score, best = max((difflib.SequenceMatcher(None, _squash(u), _squash(line), autojunk=False).ratio(), u)
+                          for u in left)
+        if score >= _SAME_HEADER:
+            lines[i] = best
+            left.remove(best)
+    return "\n".join(lines)
+
+
+# Said with every draft. The rewriter prefers bullets with a number, and dropped
+# the ones that prove what a job asks for in words (advising clients, big-name
+# employers in the summary), which the reviewer then called missing.
+KEEP_EVIDENCE = (
+    "Before dropping anything, check it against the job's requirements. When the job asks for "
+    "communication with non-technical people, work with customers or business teams, or leading "
+    "work, keep the source bullet that shows it (consulting, turning business problems into "
+    "solutions, \"Led ...\"), even if it has no number. If no source shows it, leave it out. Keep "
+    "well-known past employers in the SUMMARY when the base summary names them.")
+
+
 def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, facts: str,
-           company: str = "", log: Callable[[str], None] = lambda _m: None) -> dict:
+           company: str = "", log: Callable[[str], None] = lambda _m: None, title: str = "") -> dict:
     """Up to ``MAX_ATTEMPTS`` drafts → ``{text, problem, plan, restored}``.
 
     ``problem`` is "" for a draft that passed the fact check. When none did, the
-    failing bullets of the last one go back to the candidate's own wording
+    failing bullets (and summary) of the last one go back to the candidate's own wording
     (``restored`` of them). If that doesn't pass either, the draft comes back with the reason, for a person to fix — never as a
     résumé that is safe to send. ``facts`` is every other variant in full: a
     truncated copy makes the check refuse bullets the candidate really wrote."""
@@ -333,7 +475,8 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
     best, draft, problem, feedback = "", "", "", ""
     for n in range(1, MAX_ATTEMPTS + 1):
         try:
-            raw = ask(plan, feedback) or ""
+            raw = exact_headers(ask(plan, f"{KEEP_EVIDENCE}\n\n{feedback}".strip()) or "", base)
+            raw = tidy_skills(raw)
         except Exception:
             if best:
                 break
@@ -343,6 +486,11 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
         if copied:
             why = ("sentences copied from the job description that no résumé states: "
                    + "; ".join(f"'{c.lstrip('-•* ')[:90]}'" for c in copied[:3]))
+        misplaced = [] if why else misplaced_tools(text, f"{base}\n{facts}")
+        if misplaced:
+            why = ("tools written into work no résumé says they were used for: "
+                   + "; ".join(f"{w} in '{u[2:80]}'" for w, u in misplaced[:4]))
+        why = why or claimed_from_jd(text, f"{base}\n{facts}", jd, title)
         if why:
             log(f"  draft {n} failed the fact check: {why[:160]}")
             if best:
@@ -362,15 +510,40 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
     if not best and draft:
         sources = f"{base}\n{facts}"
         fixed, count = restore_lines(draft, sources, jd)
+        if claimed_from_jd(fixed, sources, jd, title):
+            fixed, count = own_summary(fixed, base), count + 1
         text, why = rt.accept(fixed, base, identity, jd, facts=facts) if count else ("", problem)
-        if text and not copied_from_jd(text, sources, jd):
+        if text and not copied_from_jd(text, sources, jd) and not claimed_from_jd(text, sources, jd, title) \
+                and not misplaced_tools(text, sources):
             log(f"  {count} line(s) that failed the check were put back in your own wording")
             best, restored = text, count
     return {"text": best or draft, "problem": "" if best else problem or "empty answer",
             "plan": plan, "restored": restored}
 
 
-def metrics(text: str, base: str, plan: "rt.KeywordPlan") -> dict:
+def asked_not_stated(words: tuple[str, ...] | list[str], jd: str, title: str = "") -> list[str]:
+    """The plan's ``unsupported`` words as a person would list them: names the
+    posting writes side by side are one item ("Six Sigma"), and words of the job
+    title or "either/or" verbs ("Build/Design") are not skills."""
+    in_title = {w.lower() for w in re.findall(r"[\w+#]+", title)}
+    prose = tuple(re.findall(r"(?<![\w+#])[a-z]+(?![\w+#])", jd))
+    left = [w for w in words if w.lower() not in in_title
+            and not ("/" in w and all(len(p) > 3 and p[1:].islower() for p in w.split("/"))
+                     and all(any(x.startswith(p.lower()) for x in prose) for p in w.split("/")))]
+    joined = True
+    while joined:
+        joined = False
+        for a in left:
+            b = next((b for b in left if b != a and re.search(
+                rf"(?<![\w+#]){re.escape(a)} {re.escape(b)}(?![\w+#])", jd)), None)
+            if b:
+                left = [f"{a} {b}" if w == a else w for w in left if w != b]
+                joined = True
+                break
+    return left
+
+
+def metrics(text: str, base: str, plan: "rt.KeywordPlan", jd: str = "", title: str = "") -> dict:
     """The counted part of the evaluation: no model involved."""
     covered, missing = rt.keyword_coverage(text, plan)
     return {
@@ -378,7 +551,7 @@ def metrics(text: str, base: str, plan: "rt.KeywordPlan") -> dict:
         "keywords_before": len(rt.keyword_coverage(base, plan)[0]),
         "keywords_after": len(covered),
         "keywords_missing": missing,
-        "not_in_resume": list(plan.unsupported),
+        "not_in_resume": asked_not_stated(plan.unsupported, jd, title),
         "quantified_before": round(rt.metric_share(base), 2),
         "quantified_after": round(rt.metric_share(text), 2),
         "duplicates_before": len(rt.duplicate_bullets(base)),
@@ -403,6 +576,27 @@ def _strings(value, limit: int = 8) -> list[str]:
     return [str(v).strip()[:600] for v in items if str(v).strip()][:limit]
 
 
+def _quoted(evidence: str, known: str) -> bool:
+    """Is every passage of ``evidence`` in the (squashed) résumé? A reviewer may
+    quote several places at once: on lines of their own, with "..." between them,
+    or run together, where each piece must be ``_QUOTE_WORDS`` words in a row."""
+    parts = [_squash(p.strip("-•*\"“” ")) for p in re.split(r"\n+|\.{3,}|…", evidence)]
+    parts = [p for p in parts if p]
+    have = " " + " ".join(re.findall(r"[^\W_]+", known)) + " "
+
+    def pieced(part: str) -> bool:
+        words, i = re.findall(r"[^\W_]+", part), 0
+        while i < len(words):
+            n = _QUOTE_WORDS
+            if i + n > len(words) or f" {' '.join(words[i:i + n])} " not in have:
+                return False
+            while i + n < len(words) and f" {' '.join(words[i:i + n + 1])} " in have:
+                n += 1
+            i += n
+        return bool(words)
+    return bool(parts) and all(p in known or pieced(p) for p in parts)
+
+
 def parse_review(answer: str, resume: str) -> dict | None:
     """The reviewer's JSON, checked: scores clamped, and each "met" / "partial"
     must quote the résumé. A quote that isn't there makes it ``unverified``."""
@@ -416,10 +610,10 @@ def parse_review(answer: str, resume: str) -> dict | None:
             continue
         status = str(r.get("status") or "").strip().lower()
         status = status if status in _STATUSES else "missing"
-        evidence = str(r.get("evidence") or "").strip()[:400]
+        evidence = str(r.get("evidence") or "").strip()[:600]
         if status == "missing":
             evidence = ""
-        elif not evidence or _squash(evidence.strip("-• ")) not in known:
+        elif not _quoted(evidence, known):
             status = "unverified"
         requirements.append({"requirement": str(r["requirement"]).strip()[:400],
                              "status": status, "evidence": evidence})

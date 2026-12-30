@@ -14,11 +14,10 @@ from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
 from src.automation.flows.base import FlowMixin
-from src.automation.flows.utils import kickoff_crew
+from src.automation.flows.utils import UsageMeter, kickoff_crew
 from src.automation.progress import append_log
 from src.jobapply.crews.resume_report_crew.crew import PostingLocatorCrew, ResumeReviewCrew
 from src.jobapply.crews.resume_tailor_crew.crew import ResumeTailorCrew
-from src.jobapply.flows.greenhouse_apply_flow import _llm_tokens
 from src.jobapply.tools import resume_report as rr
 from src.jobapply.tools import resume_tailor as rt
 from src.jobapply.tools.resume_library import ResumeLibrary, resume_files
@@ -39,10 +38,6 @@ def _owner_is_trusted(run_id: int) -> bool:
         run = s.get(Run, run_id)
         owner = s.get(User, run.user_id) if run and run.user_id else None
         return bool(owner and owner.is_admin)
-
-
-def _raw(result) -> str:
-    return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
 
 class ResumeTailorState(BaseModel):
@@ -92,7 +87,9 @@ class ResumeTailorFlow(FlowMixin, Flow[ResumeTailorState]):
         if not independent:
             warnings.append("no second model was available: the scores come from the model that "
                             "wrote the résumés and may be too kind")
-        self._llms = [writer] if reviewer is writer else [writer, reviewer]
+        self._meter = UsageMeter()
+        self._meter.track(writer)
+        self._meter.track(reviewer)
 
         entries, errors = [], []
         for index, (job, page) in enumerate(self._pages(jobs)):
@@ -110,7 +107,7 @@ class ResumeTailorFlow(FlowMixin, Flow[ResumeTailorState]):
                 self._log(f"✗ {(entry['title'] or job['url'] or 'pasted posting')[:80]}: {entry['reason']}")
             entries.append(entry)
 
-        self._count_tokens()
+        st.usage = self._meter.total
         done = [e for e in entries if e["status"] != "failed"]
         if errors and not done:
             raise errors[-1]                 # e.g. the model is down: the executor falls back
@@ -133,6 +130,11 @@ class ResumeTailorFlow(FlowMixin, Flow[ResumeTailorState]):
         }, ensure_ascii=False)
 
     # ── steps ────────────────────────────────────────────────────────────────
+
+    def _ask(self, crew, inputs: dict) -> str:
+        result = kickoff_crew(crew.crew(), inputs)
+        self._meter.add(result)
+        return (result.raw if hasattr(result, "raw") else str(result)) or ""
 
     def _library(self, warnings: list[str]) -> ResumeLibrary:
         usable = []
@@ -198,8 +200,8 @@ class ResumeTailorFlow(FlowMixin, Flow[ResumeTailorState]):
             if not lines:
                 raise ValueError("the page has no text (it may need a login)")
         try:
-            posting = rr.slice_posting(_raw(kickoff_crew(PostingLocatorCrew(llm=llm).crew(), {
-                "page_title": title, "url": job["url"], "numbered_page": rr.numbered(lines)})),
+            posting = rr.slice_posting(self._ask(PostingLocatorCrew(llm=llm), {
+                "page_title": title, "url": job["url"], "numbered_page": rr.numbered(lines)}),
                 lines, title)
         except ValueError as exc:
             if page is None and len(job["text"]) >= rr.MIN_JD_CHARS:
@@ -220,28 +222,28 @@ class ResumeTailorFlow(FlowMixin, Flow[ResumeTailorState]):
         facts = "\n\n".join(f"[{v.name}]\n{v.text}" for v in library.variants if v is not variant)
 
         def ask(plan, feedback: str) -> str:
-            return _raw(kickoff_crew(ResumeTailorCrew(llm=writer).crew(), {
+            return self._ask(ResumeTailorCrew(llm=writer), {
                 "job_title": title, "company": company, "job_description": jd,
                 "resume": variant.text, "supplement": facts or "(none)",
                 "keywords": ", ".join(plan.supported) or "(none)",
                 "avoid": ", ".join(plan.unsupported) or "(none)",
-                "feedback": feedback}))
+                "feedback": feedback})
 
-        draft = rr.tailor(ask, variant.text, jd, facts, company, self._log)
+        draft = rr.tailor(ask, variant.text, jd, facts, company, self._log, title)
         if not draft["text"]:
             raise ValueError("the model returned no résumé")
         review = None
         try:
-            review = rr.parse_review(_raw(kickoff_crew(ResumeReviewCrew(llm=reviewer).crew(), {
+            review = rr.parse_review(self._ask(ResumeReviewCrew(llm=reviewer), {
                 "job_title": title, "company": company or "(not named)", "job_description": jd,
                 "resume_before": variant.text, "resume_after": draft["text"],
                 "language": self.state.report_language,
-                "today": datetime.now(UTC).date().isoformat()})), draft["text"])
+                "today": datetime.now(UTC).date().isoformat()}), draft["text"])
         except Exception as exc:  # noqa: BLE001 — a missing score must not cost the résumé
             self._log(f"  ⚠ review failed ({type(exc).__name__})")
         out = {"status": "needs_review" if draft["problem"] else "tailored",
                "variant": variant.name, "variant_reason": why, "review": review,
-               "metrics": rr.metrics(draft["text"], variant.text, draft["plan"]),
+               "metrics": rr.metrics(draft["text"], variant.text, draft["plan"], jd, title),
                "restored_lines": draft["restored"], "tailored": draft["text"]}
         if draft["problem"]:
             out["reason"] = f"failed the fact check: {draft['problem']}"[:400]
@@ -250,9 +252,3 @@ class ResumeTailorFlow(FlowMixin, Flow[ResumeTailorState]):
                   f"{review['fit_score'] if review else '?'}/100, keywords "
                   f"{m['keywords_after']}/{m['keywords_total']}")
         return out
-
-    def _count_tokens(self) -> None:
-        # crewai counts per LLM object, cumulatively: read the totals once.
-        totals = [t for t in (_llm_tokens(m) for m in self._llms) if t]
-        self.state.usage = {"prompt_tokens": sum(t[0] for t in totals),
-                            "completion_tokens": sum(t[1] for t in totals)}
