@@ -191,7 +191,10 @@ def test_scan_resumes_while_boards_are_unanswered(tmp_path, monkeypatch):
 
 def test_the_weekly_workflow_runs_the_script_and_keeps_the_seen_file():
     root = Path(__file__).resolve().parents[2]
-    text = (root / ".github" / "workflows" / "weekly-board-report.yml").read_text()
+    workflow = root / ".github" / "workflows" / "weekly-board-report.yml"
+    if not (root / ".github").exists():       # the Docker test image ships no .github/ or report/
+        pytest.skip("no .github/ in this tree")
+    text = workflow.read_text()
     assert "scripts/weekly_board_report.py --create-issue" in text
     assert "schedule:" in text and "issues: write" in text and "contents: write" in text
     assert f"git add {Path(wbr.DEFAULT_SEEN).parent}" in text
