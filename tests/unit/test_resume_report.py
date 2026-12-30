@@ -400,6 +400,100 @@ def test_a_summary_may_not_give_the_candidate_a_new_role():
     assert why("Former AI Software Engineer") == ""
 
 
+_PROVEN = ("ANN LEE\nSoftware Engineer (Backend) | 1\na@b.c\n\nSUMMARY\nSoftware Engineer with 8 years of experience. "
+           "Expert in distributed systems.\n\nSKILLS\n- Languages: Python, Java\n- AI: LLM\n\nEXPERIENCE\n"
+           "AI Engineer | Acme | Japan | 2020 - 2022\n- Tuned Postgres and Flink\n- Built data access layers\n"
+           "Engineer | Globex | Japan | 2018 - 2020\n- Ran Flink jobs with Java")
+_DB_JD = "You own database reliability and query performance tuning. Postgres, Flink, Java, Large Language Model work."
+
+
+def test_expert_in_needs_more_than_one_bullet_or_the_postings_words():
+    def why(claim):
+        return rr.claimed_from_jd(_PROVEN.replace("distributed systems", claim), _PROVEN, _DB_JD)
+    assert "Postgres" in why("Postgres and Java")                   # one bullet of one job
+    assert why("Flink, Java, and distributed systems") == ""        # two employers; SKILLS
+    assert "reliability" in rr.unproven_expertise(        # a word no résumé has
+        _PROVEN.replace("distributed systems", "database reliability"), _PROVEN, _DB_JD)
+    # The candidate's own words, paired up the posting's way: once is chance.
+    own = f"{_PROVEN}\n- Reduced query time; raised performance; improved database use and reliability"
+    assert rr.unproven_expertise(own.replace("distributed systems", "query performance"), own, _DB_JD) == ""
+    assert "query performance" in rr.unproven_expertise(
+        own.replace("distributed systems", "database reliability and query performance"), own, _DB_JD)
+    assert why("Large Language Models") == ""                       # LLM, spelled out
+    assert rr.unproven_expertise(_PROVEN, _PROVEN, _DB_JD) == ""
+
+
+def test_the_headline_says_only_what_the_candidates_own_lines_say():
+    def head(line):
+        return rr.own_headline(_PROVEN.replace("Software Engineer (Backend) | 1", line), _PROVEN, _PROVEN).splitlines()[1]
+    assert head("Software Engineer (Python / Workspaces & Permissions) | 1") == "Software Engineer (Python) | 1"
+    assert head("Software Engineer (Workspaces) | 1") == "Software Engineer (Backend) | 1"
+    assert head("AI Agent Engineer (Backend) | 1") == "AI Engineer (Backend) | 1"
+    assert head("Data Scientist (Java) | 1") == "Software Engineer (Java) | 1"
+    assert head("Senior Software Engineer | 1") == "Senior Software Engineer | 1"
+    assert rr.own_headline(_PROVEN, _PROVEN, _PROVEN) == _PROVEN
+    assert rr.own_headline("ANN LEE\nSUMMARY\nx", _PROVEN, _PROVEN) == "ANN LEE\nSUMMARY\nx"
+
+
+def test_a_role_that_is_the_job_stays_in_the_headline_and_summary():
+    base = _PROVEN.replace("Software Engineer", "Forward Deployed Engineer")
+    draft = base.replace("Forward Deployed Engineer", "AI Engineer")
+    known = f"{base}\n{_PROVEN}"
+    assert rr.own_headline(draft, base, known, "Senior Forward Deployed Engineer - EMEA") == base
+    assert rr.own_headline(draft, base, known, "AI Engineer") == draft
+
+
+def test_a_lower_case_tool_of_the_posting_is_not_a_skill_of_the_candidate():
+    jd = "You know scikit-learn, pandas, Python, Machine Learning and Large Language Models."
+    draft = _PROVEN.replace("AI: LLM", "AI: scikit-learn, Large Language Models, Python")
+    assert rr.borrowed_skills(draft, _PROVEN, jd) == ["scikit-learn"]
+    assert rr.borrowed_skills(_PROVEN, _PROVEN, jd) == []
+    assert rr.drop_borrowed_skills(draft, _PROVEN, jd) == draft.replace("scikit-learn, ", "")
+    text = "SKILLS\n- ML: Python (scikit-learn, pandas), pandas\n- X: pandas"
+    assert rr.drop_borrowed_skills(text, "Python", jd).splitlines()[1].startswith("- ML: Python")
+    assert "pandas" not in rr.drop_borrowed_skills(text, "Python", jd)
+
+
+def test_a_summary_copied_from_the_posting_becomes_the_candidates_own(monkeypatch):
+    monkeypatch.setattr(rr.rt, "accept", lambda raw, *a, **k: (raw, ""))
+    jd = "You run Java and Flink jobs with distributed systems for our data teams."
+    bad = _PROVEN.replace("Expert in distributed systems.", "Ran Java and Flink jobs with distributed systems for data.")
+    got = rr.tailor(lambda _p, _f: bad, _PROVEN, jd, "")
+    assert got["problem"] == "" and got["restored"] == 1 and "Expert in distributed systems." in got["text"]
+
+
+def test_expertise_in_a_word_only_the_posting_has_is_refused():
+    tuned = _PROVEN.replace("distributed systems", "Java performance profiling")
+    assert "profiling" in rr.unproven_expertise(tuned, _PROVEN, "Query performance profiling.")
+
+
+def test_big_data_names_no_tool():
+    jd = "Experience with Big Data tools such as Druid."
+    assert rr.rt._injected_terms("- Ran Big Data jobs", "- Ran TB-scale data jobs", jd) == []
+    assert rr.rt._injected_terms("- Ran Druid jobs", "- Ran TB-scale jobs", jd) == ["Druid"]
+
+
+def test_another_name_for_a_stated_tool_is_stated():
+    known = "SKILLS\n- Data: PostgreSQL, Kubernetes\n- Languages: Python, Go"
+    jd = "Requirements: Python, Postgres, k8s, Golang and Redis."
+    assert rr.rt.keyword_plan(jd, known).unsupported == ("Redis",)
+    assert rr.rt._injected_terms("- Data: Postgres, Golang, Redis", known, jd) == ["Redis"]
+    assert not rr.rt._stated("Ready to go, and go again", "Golang")
+
+
+def test_words_that_are_no_skill_are_neither_listed_nor_reported():
+    text = "SKILLS\n- AI: LLM, LLMs, RAG, engineering teams, build workflows, AWS\n- Other: Assistant\n"
+    assert rr.tidy_skills(text).splitlines()[1] == "- AI: LLM, RAG, AWS"
+    assert rr.asked_not_stated(["Redis", "Berlin", "Computer", "Tuesday"], "Redis in Berlin.") == ["Redis"]
+
+
+def test_a_job_without_a_title_in_its_embedded_posting_takes_the_pages():
+    block = json.dumps({"@type": "JobPosting", "title": "", "description": "Build agents. " * 40})
+    job = {"url": "https://a.example/1", "text": ""}
+    page = {"title": "Agent Engineer | Acme", "text": "x", "json_ld": [block]}
+    assert flow_mod.ResumeTailorFlow()._posting(job, page, None)["title"] == "Agent Engineer | Acme"
+
+
 def test_a_skill_is_listed_once_per_line():
     text = "SKILLS\n- APIs: Python, Java, Rest, python, Java\n- Cloud: AWS (S3, S3)\n\nEXPERIENCE\n- Did: a, a"
     assert rr.tidy_skills(text) == text.replace("Python, Java, Rest, python, Java", "Python, Java, Rest")

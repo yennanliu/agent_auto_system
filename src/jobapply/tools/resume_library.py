@@ -26,12 +26,15 @@ from dataclasses import dataclass
 from src.jobapply.tools.resume_tailor import Tailor, bind_tailor, load_resume_text
 
 RESUME_EXTS = (".pdf", ".docx", ".doc", ".txt", ".md")
-MAX_SUPPLEMENT_CHARS = 12000
+MAX_SUPPLEMENT_CHARS = 20000     # three other variants in full
 
 # role → (file-name tokens, job-title / JD phrases). Order is the tie-break
 # order for the file-name match only.
 ROLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "ai": (("ai", "ml", "llm", "fde", "genai", "mle", "ds"),
+    "fde": (("fde",),
+            ("forward deployed", "forward deployment", "fde", "ai", "llm", "llms", "genai",
+             "generative", "agent", "agents", "agentic", "rag")),
+    "ai": (("ai", "ml", "llm", "genai", "mle", "ds"),
            ("ai", "ml", "machine learning", "llm", "llms", "genai", "gen ai", "generative",
             "deep learning", "nlp", "computer vision", "mlops", "data scientist",
             "applied scientist", "research engineer", "forward deployed", "fde", "agent",
@@ -46,6 +49,7 @@ ROLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
              "swe", "sde", "full stack", "fullstack", "full-stack", "api", "microservices",
              "distributed systems")),
 }
+_FDE_TITLE = ROLES["fde"][1][:3]   # such a title gets the fde variant, however many AI words it has
 DEFAULT_ROLE = "swe"  # a generic job ("Engineer III") gets the general résumé
 
 
@@ -121,6 +125,9 @@ class ResumeLibrary:
         then in the description; nothing matched → the general (swe) variant."""
         if len(self.variants) == 1:
             return self.variants[0], "only résumé"
+        fde = next((v for v in self.variants if v.role == "fde"), None)
+        if fde and _hits(title, _FDE_TITLE):
+            return fde, f"title: {_hits(title, _FDE_TITLE)[0]}"
         best, best_key, why = None, None, ""
         for v in self.variants:
             terms = ROLES.get(v.role, ((), ()))[1]

@@ -21,6 +21,7 @@ from collections.abc import Callable
 
 from src.automation.flows.utils import parse_json_obj
 from src.automation.tools.tw_association_tool import _reject_reason
+from src.jobapply.core.geo import job_countries
 from src.jobapply.tools import resume_tailor as rt
 from src.jobapply.tools.resume_library import resume_files
 
@@ -30,6 +31,7 @@ MAX_JD_TEXT = 20_000        # kept in the result for display
 MAX_PAGE_LINES = 700        # numbered lines shown to the locator
 _QUOTE_WORDS = 5            # a piece of a run-together quote
 _CLAIMED_WORDS = 3          # summary words found in the posting and in no résumé: a duty, not a coincidence
+_EXPERT_PAIRS = 2           # the same for word pairs after "expert in"
 _SAME_HEADER = 0.85         # a role line at least this alike is that role, mistyped
 MAX_ATTEMPTS = 3            # drafts per job: a person waits for this, not an apply loop
 
@@ -294,6 +296,167 @@ def _summary(text: str) -> list[int]:
     return out
 
 
+def _stem(w: str) -> str:
+    return re.sub(r"(ings?|ed|es|s|e)$", "", w)
+
+
+def _is_bullet(unit: str) -> bool:
+    return unit[:2] in ("- ", "• ", "* ")
+
+
+_EXPERT = re.compile(r"\b(?:expert|expertise|specialist|proficient|skilled|adept|specializing) (?:in|at|with)\b([^.;]*)", re.I)
+_SMALL_WORDS = frozenset("a an and as at by for from in into of on or that the to using with".split())
+
+
+_NO_TOOL = frozenset(("api", "apis", "rest", "apache", "ai"))      # every backend job has them
+
+
+def _pairs(text: str) -> set[tuple[str, str]]:
+    """Neighbouring content words, never across a comma, "and" or a line end."""
+    out: set[tuple[str, str]] = set()
+    for piece in re.split(r"[,.;:()/|\n]|\band\b|\bor\b|&", text.lower()):
+        words = [_stem(w) for w in re.findall(r"[a-z0-9+#]+", piece) if w not in _SMALL_WORDS]
+        out |= set(zip(words, words[1:]))
+    return out
+
+
+def _front(known: str) -> str:
+    """Titles, headlines, summaries and SKILLS: all but the bullets of a job."""
+    return "\n".join(u for employer, u in _by_employer(known) if not (employer and _is_bullet(u)))
+
+
+def _stems(text: str) -> set[str]:
+    return {_stem(w) for w in re.findall(r"[a-z0-9+#]+", text.lower())}
+
+
+def borrowed_skills(text: str, known: str, jd: str) -> list[str]:
+    """SKILLS items with a word of the posting that no résumé version has.
+    ``accept`` knows a tool by its capitals, so "scikit-learn" got past it."""
+    have, posting = _stems(known), _stems(jd)
+    for short, full in rt._expansions(text).items():         # "Machine Learning" where a résumé says ML
+        if rt._stated(known, short):
+            have |= {_stem(w.lower()) for w in full}
+    out, inside = [], False
+    for unit in rt._units(text):
+        if unit.isupper() and "|" not in unit and ":" not in unit:
+            inside = "SKILL" in unit
+        elif inside:
+            for item in re.split(r"[,;()|/]", unit.split(":", 1)[-1]):
+                words = [w for w in re.findall(r"[a-z0-9+#]+", item.lower()) if len(w) > 3]
+                if any(_stem(w) in posting and _stem(w) not in have and not rt._stated(known, w) for w in words):
+                    out.append(item.strip(" ."))
+    return list(dict.fromkeys(out))
+
+
+def drop_borrowed_skills(text: str, known: str, jd: str) -> str:
+    """``text`` without its ``borrowed_skills``; a line left empty goes too."""
+    lines, inside = text.splitlines(), False
+    items = borrowed_skills(text, known, jd)
+    out = []
+    for line in lines:
+        if line.strip().isupper() and "|" not in line and ":" not in line:
+            inside = "SKILL" in line
+        elif inside:
+            before = line
+            for item in items:
+                line = re.sub(rf"(?<=[:,(])\s*{re.escape(item)}\s*(?:,|(?=\)|$))", "", line)
+            line = re.sub(r",\s*(?=\)|$)", "", line)
+            if line != before and re.search(r":\s*$", line):
+                continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def unproven_expertise(text: str, known: str, jd: str) -> str:
+    """Why an "expert in …" of the summary goes too far, or "". Two signs:
+
+    - a tool that only one job's bullets mention. Used once is not expert: it
+      has to be in a SKILLS line, a headline or a summary, or in two employers' work;
+    - ``_EXPERT_PAIRS`` word pairs of the posting no résumé version has ("query
+      performance", "customer-facing features"): the job's list, not the candidate's."""
+    lines = text.splitlines()
+    claims = ", ".join(_EXPERT.findall(" ".join(lines[i] for i in _summary(text))))
+    if not claims:
+        return ""
+    employers: dict[str, set[str]] = {}
+    for employer, unit in _by_employer(known):
+        if employer and _is_bullet(unit):
+            for w in _TOOL.findall(unit):
+                employers.setdefault(w.lower(), set()).add(employer)
+    front = _front(known)
+    proper, acronyms = rt._jd_names(f"{known}\n{jd}")
+    thin = [w for w in dict.fromkeys(_TOOL.findall(claims))
+            if w.lower() not in _NO_TOOL and (w in proper or w in acronyms or rt._is_term(w)) and w.lower() in employers
+            and len(employers[w.lower()]) < 2 and not rt._stated(front, w)]
+    if thin:
+        return ("the summary claims expertise in tools only one past job mentions: " + ", ".join(thin[:4])
+                + " (name them in SKILLS or a bullet instead)")
+    for short, full in rt._expansions(claims).items():       # "Large Language Models" is LLM
+        if len(full) > 1 and rt._stated(known, short):
+            claims = re.sub(rf"(?:\b(?:{'|'.join(map(re.escape, full))})s?\b[ -]?)+", f"{short} ", claims)
+    have, posting = _stems(known), _stems(jd)
+    foreign = [w for w in dict.fromkeys(re.findall(r"[a-z]{4,}", claims.lower()))
+               if _stem(w) in posting and _stem(w) not in have]
+    if foreign:
+        return f"the summary claims expertise in words of the job no résumé uses: {', '.join(foreign[:4])}"
+    taken = sorted((_pairs(claims) & _pairs(jd)) - _pairs(known))
+    if len(taken) >= _EXPERT_PAIRS:
+        words = {_stem(w): w for w in reversed(re.findall(r"[a-z0-9+#]+", claims.lower()))}
+        return ("the summary claims expertise the job asks for and no résumé states: "
+                + ", ".join(" ".join(words[w] for w in pair) for pair in taken[:4]))
+    return ""
+
+
+def own_headline(text: str, base: str, known: str, title: str = "") -> str:
+    """The line under the name, limited to what the candidate's own titles,
+    headlines, summaries and SKILLS say. A role none of them states ("AI Agent
+    Engineer") loses the word that made it new ("AI Engineer"), or goes back to the
+    base's; a focus in the brackets none of them
+    states (a team's name from the posting) is dropped. When the base's role IS the
+    job ("Forward Deployed Engineer"), it stays, here and at the start of the
+    summary. No model involved."""
+    def headline(t: str) -> int | None:
+        for i, line in enumerate(ln.strip() for ln in t.splitlines()):
+            if line.isupper() and "|" not in line and "SUMMARY" in line:
+                return None
+            if "|" in line and "@" not in line and not _is_bullet(line):
+                return i
+        return None
+
+    def split(line: str) -> tuple[str, str, str]:
+        m = re.match(r"\s*([^|(]*?)\s*(?:\(([^)]*)\))?\s*(\|.*)$", line)
+        return (m.group(1), m.group(2) or "", m.group(3)) if m else (line, "", "")
+    at, mine = headline(text), headline(base)
+    if at is None or mine is None:
+        return text
+    lines = text.splitlines()
+    role, focus, rest = split(lines[at])
+    own_role, own_focus, _ = split(base.splitlines()[mine])
+    front = _front(known)
+    held = " ".join(re.findall(r"[a-z]+", front.lower()))
+
+    def is_held(words: list[str]) -> bool:
+        name = " ".join(w for w in re.findall(r"[a-z]+", " ".join(words).lower()) if w not in ("senior", "former"))
+        return " " in name and f" {name} " in f" {held} "
+    words = role.split()
+    if not is_held(words):
+        shorter = [words[:i] + words[i + 1:] for i in range(1, len(words) - 1)]
+        role = next((" ".join(w) for w in shorter if is_held(w)), own_role)
+    if own_role and f" {_squash(own_role)} " in f" {' '.join(re.findall(r'[a-z]+', title.lower()))} ":
+        opening = re.compile(r"^(?:[A-Z][\w-]* ){1,3}Engineer(?= with\b)")
+        first, source = _summary(text)[:1], _summary(base)[:1]
+        if first and source and base.splitlines()[source[0]].startswith(own_role):
+            lines[first[0]] = opening.sub(own_role, lines[first[0]], count=1)
+        role = own_role
+    have = _stems(front)
+    kept = [item.strip() for item in re.split(r"[/,]", focus) if item.strip()
+            and all(_stem(w) in have for w in re.findall(r"[a-z0-9+#]+", item.lower())
+                    if w not in _SMALL_WORDS)]
+    focus = " / ".join(kept) or (own_focus if focus else "")
+    lines[at] = f"{role} ({focus}) {rest}" if focus else f"{role} {rest}"
+    return "\n".join(lines)
+
+
 _ROLE_FILLER = frozenset(("and", "the", "former", "seasoned", "experienced", "skilled"))
 
 
@@ -308,8 +471,6 @@ def claimed_from_jd(text: str, known: str, jd: str, title: str = "") -> str:
     def words(t: str) -> list[str]:
         return re.findall(r"[a-z]+", t.lower())
 
-    def stem(w: str) -> str:
-        return re.sub(r"(ings?|ed|es|s|e)$", "", w)
     said, own = " ".join(words(summary)), " ".join(words(known))
     names = words(title)
     for n in range(len(names) - 2):
@@ -320,16 +481,16 @@ def claimed_from_jd(text: str, known: str, jd: str, title: str = "") -> str:
     # headline or summary of theirs: a bullet's "full-stack workflow" is no title.
     role = re.split(r"\bwith\b|\b\w+ing\b|[,.;:]", re.sub(r"\([^)]*\)", " ", summary), maxsplit=1)[0]
     is_role = re.search(r"\b(engineer|developer|architect|lead|manager|consultant|scientist)\b", role, re.I)
-    titles = {stem(w) for u in rt._units(known) if u[:2] not in ("- ", "• ", "* ") for w in words(u)}
-    unknown = [w for w in words(role) if len(w) > 2 and w not in _ROLE_FILLER and stem(w) not in titles]
+    titles = {_stem(w) for u in rt._units(known) if u[:2] not in ("- ", "• ", "* ") for w in words(u)}
+    unknown = [w for w in words(role) if len(w) > 2 and w not in _ROLE_FILLER and _stem(w) not in titles]
     if is_role and len(role.split()) <= 10 and unknown:
         return f"the summary calls the candidate '{role.strip()}', which no résumé states"
-    posting, have = {stem(w) for w in words(jd)}, {stem(w) for w in words(known)}
+    posting, have = {_stem(w) for w in words(jd)}, {_stem(w) for w in words(known)}
     taken = [w for w in dict.fromkeys(words(summary))
-             if len(w) > 3 and stem(w) in posting and stem(w) not in have]
+             if len(w) > 3 and _stem(w) in posting and _stem(w) not in have]
     if len(taken) >= _CLAIMED_WORDS:
         return f"the summary states duties of the job that no résumé states: {', '.join(taken[:6])}"
-    return ""
+    return unproven_expertise(text, known, jd)
 
 
 def own_summary(text: str, base: str) -> str:
@@ -382,8 +543,12 @@ def misplaced_tools(text: str, known: str) -> list[tuple[str, str]]:
     return out
 
 
+_NO_SKILL = re.compile(r"\b(teams?|standards|assistants?|solutions?|issues|problems)$|^(ai|apache)$|^enterprise-grade\b|^(build|design|develop|write|ship|own)\s", re.I)
+
+
 def tidy_skills(text: str) -> str:
-    """A skill named twice in one SKILLS line is kept once."""
+    """A skill named twice in one SKILLS line is kept once (LLM, LLMs), and what
+    is no skill at all ("engineering teams", "build workflows") goes."""
     lines, inside = text.splitlines(), False
     for i, line in enumerate(lines):
         if line.strip().isupper() and "|" not in line and ":" not in line:
@@ -392,7 +557,10 @@ def tidy_skills(text: str) -> str:
             label, items = line.split(":", 1)
             once: dict[str, str] = {}
             for item in filter(None, map(str.strip, items.split(","))):
-                once.setdefault(item.lower(), item)
+                if not _NO_SKILL.search(item):
+                    once.setdefault(re.sub(r"(?<=[a-z]{2})s$", "", item.lower()), item)
+            if not once:
+                continue
             lines[i] = f"{label}: " + ", ".join(once.values())
     return "\n".join(lines)
 
@@ -476,7 +644,8 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
     for n in range(1, MAX_ATTEMPTS + 1):
         try:
             raw = exact_headers(ask(plan, f"{KEEP_EVIDENCE}\n\n{feedback}".strip()) or "", base)
-            raw = tidy_skills(raw)
+            raw = own_headline(tidy_skills(raw), base, f"{base}\n{facts}", title)
+            raw = drop_borrowed_skills(raw, f"{base}\n{facts}", jd)
         except Exception:
             if best:
                 break
@@ -490,6 +659,9 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
         if misplaced:
             why = ("tools written into work no résumé says they were used for: "
                    + "; ".join(f"{w} in '{u[2:80]}'" for w, u in misplaced[:4]))
+        borrowed = [] if why else borrowed_skills(text, f"{base}\n{facts}", jd)
+        if borrowed:
+            why = "skills from the job description no résumé states: " + ", ".join(borrowed[:5])
         why = why or claimed_from_jd(text, f"{base}\n{facts}", jd, title)
         if why:
             log(f"  draft {n} failed the fact check: {why[:160]}")
@@ -510,15 +682,23 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
     if not best and draft:
         sources = f"{base}\n{facts}"
         fixed, count = restore_lines(draft, sources, jd)
-        if claimed_from_jd(fixed, sources, jd, title):
+        summary = "\n".join(fixed.splitlines()[i] for i in _summary(fixed))
+        if claimed_from_jd(fixed, sources, jd, title) or copied_from_jd(summary, sources, jd):
             fixed, count = own_summary(fixed, base), count + 1
         text, why = rt.accept(fixed, base, identity, jd, facts=facts) if count else ("", problem)
         if text and not copied_from_jd(text, sources, jd) and not claimed_from_jd(text, sources, jd, title) \
-                and not misplaced_tools(text, sources):
+                and not misplaced_tools(text, sources) and not borrowed_skills(text, sources, jd):
             log(f"  {count} line(s) that failed the check were put back in your own wording")
             best, restored = text, count
     return {"text": best or draft, "problem": "" if best else problem or "empty answer",
             "plan": plan, "restored": restored}
+
+
+# Capitals a posting uses for typography or its office days, never a skill.
+_NOT_ASKED = frozenset("""monday tuesday wednesday thursday friday mondays tuesdays wednesdays
+    thursdays fridays january february march april june july august september october november
+    december computer doing bring take come along check think write responsible product public
+    industry area role perks york kingdom generous""".split())
 
 
 def asked_not_stated(words: tuple[str, ...] | list[str], jd: str, title: str = "") -> list[str]:
@@ -527,7 +707,8 @@ def asked_not_stated(words: tuple[str, ...] | list[str], jd: str, title: str = "
     title or "either/or" verbs ("Build/Design") are not skills."""
     in_title = {w.lower() for w in re.findall(r"[\w+#]+", title)}
     prose = tuple(re.findall(r"(?<![\w+#])[a-z]+(?![\w+#])", jd))
-    left = [w for w in words if w.lower() not in in_title
+    left = [w for w in words if w.lower() not in in_title and w.lower() not in _NOT_ASKED
+            and not job_countries(w)
             and not ("/" in w and all(len(p) > 3 and p[1:].islower() for p in w.split("/"))
                      and all(any(x.startswith(p.lower()) for x in prose) for p in w.split("/")))]
     joined = True

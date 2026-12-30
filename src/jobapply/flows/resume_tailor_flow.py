@@ -194,8 +194,8 @@ class ResumeTailorFlow(FlowMixin, Flow[ResumeTailorState]):
             lines, title = rr.page_lines(job["text"]), ""
         else:
             found = rr.json_ld_posting(page["json_ld"])
-            if found:
-                return found
+            if found:                        # some boards leave the title out of it
+                return found | {"title": found["title"] or page["title"].strip()[:160]}
             lines, title = rr.page_lines(page["text"]), page["title"]
             if not lines:
                 raise ValueError("the page has no text (it may need a login)")
