@@ -833,7 +833,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
-    job_type="resume_tailor", summary_lists=("jobs",), browser=True,
+    job_type="resume_tailor", result_hook="src.jobapply.resume_space:save_run", summary_lists=("jobs",), browser=True,
     desc="Tailor your résumé to a list of jobs, with a diff, a score and suggestions",
     name="Resume Tailor", icon="📝",
     flow_module="src.jobapply.flows.resume_tailor_flow", flow_class="ResumeTailorFlow",

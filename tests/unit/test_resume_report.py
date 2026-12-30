@@ -467,6 +467,19 @@ def test_expertise_in_a_word_only_the_posting_has_is_refused():
     assert "profiling" in rr.unproven_expertise(tuned, _PROVEN, "Query performance profiling.")
 
 
+def test_a_side_project_skill_is_stated_but_not_expertise():
+    known = _PROVEN.replace("Python, Java", "Python, Java, Go (side projects)")
+    assert "side projects" in rr.unproven_expertise(known.replace("distributed systems", "Java and Go"), known, "Go.")
+    assert rr.unproven_expertise(known.replace("distributed systems", "Java"), known, "Go.") == ""
+    assert rr.borrowed_skills(known.replace("Go (side projects)", "Go"), known, "Go.") == []
+
+
+def test_a_skill_the_fact_check_would_refuse_is_dropped_not_the_whole_draft():
+    draft = _PROVEN.replace("Python, Java", "Java, Git, Python, Prometheus")
+    got = rr.drop_borrowed_skills(draft, _PROVEN, "Git and Prometheus.")
+    assert got == _PROVEN.replace("Python, Java", "Java, Python")
+
+
 def test_big_data_names_no_tool():
     jd = "Experience with Big Data tools such as Druid."
     assert rr.rt._injected_terms("- Ran Big Data jobs", "- Ran TB-scale data jobs", jd) == []

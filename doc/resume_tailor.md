@@ -9,7 +9,7 @@ on how well each fits. **Nothing is submitted.** Read the result on the **Résum
 | Field | Meaning |
 |---|---|
 | `jobs` | Up to 10. Links, one per line (list numbers are fine). To paste a description instead, put it between lines of `---`; do that when a page needs a login. |
-| `resume_path` | On the server: one `.pdf` / `.txt` / `.md`, a comma-separated list, or a folder of versions for different roles (`ai` / `infra` / `swe` in the file name; subfolders are not read). Empty = `ATS_RESUME_PATH`, then `GREENHOUSE_RESUME_PATH`. |
+| `resume_path` | On the server: one `.pdf` / `.txt` / `.md`, a comma-separated list, or a folder of versions for different roles (`ai` / `infra` / `swe` in the file name, and the narrower `fde` / `sre` / `backend` / `fullstack`, picked when the job title says so; subfolders are not read). Empty = `ATS_RESUME_PATH`, then `GREENHOUSE_RESUME_PATH`. |
 | `report_language` | Language of the evaluation and suggestions. The résumé keeps its own. |
 
 ## What the page shows, per job
@@ -52,6 +52,14 @@ repeated bullets) involve no model.
 - Job links must resolve to public addresses, checked again after redirects.
 - The run result holds your full résumé text, contact details included. Like any run result it is
   sent to the LLM provider, and to Langfuse when that is configured. Deleting the run deletes it here.
+
+## Saving to a résumé space
+
+With `RESUME_SPACE_DIR` set to a clone of a private repo that has `scripts/space.py`, each run whose
+`resume_path` is that repo's `templates/` folder is saved there: the résumés that passed the fact check,
+their JDs, scores and template versions, committed and pushed by the script. Runs with any other résumé
+path are never copied, so another user's résumé does not end up in your repo. The run log says what was
+saved, or why not; a failure never changes the run.
 
 ## Code
 
