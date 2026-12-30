@@ -189,3 +189,20 @@ def test_shredded_detection():
     assert rt._shredded("\n".join(["word"] * 100))
     assert not rt._shredded("\n".join(["a real line of résumé text here"] * 100))
     assert not rt._shredded("one\nword\nlines")  # too short to judge
+
+
+def test_a_forward_deployed_title_gets_the_fde_variant_when_there_is_one(tmp_path):
+    for name in ("ai_eng", "fde", "swe"):
+        (tmp_path / f"{name}_template.txt").write_text(f"Ann Lee\n{name}")
+    lib = rl.ResumeLibrary.load(str(tmp_path))
+    jd = "LLM agents, RAG, machine learning, NLP"
+
+    def pick(title):
+        return lib.pick(title, jd)[0].name
+    assert pick("Forward Deployed Engineer") == "fde_template.txt"
+    assert pick("AI Engineer - FDE (Agentic, LLM)") == "fde_template.txt"
+    assert pick("AI Engineer") == "ai_eng_template.txt"
+    assert pick("Backend Software Engineer") == "swe_template.txt"
+    (tmp_path / "fde_template.txt").unlink()
+    lib = rl.ResumeLibrary.load(str(tmp_path))
+    assert pick("Forward Deployed Engineer") == "ai_eng_template.txt"

@@ -163,8 +163,11 @@ def _has_word(text: str, word: str) -> bool:
 
 def _stated(original: str, word: str) -> bool:
     """``word`` — or its singular / plural — is in ``original``: a résumé
-    saying "LLM" or "API" states "LLMs" / "APIs" (the JD's wording)."""
-    forms = {word}
+    saying "LLM" or "API" states "LLMs" / "APIs" (the JD's wording), and one
+    saying "PostgreSQL" states "Postgres"."""
+    forms = {word} | {a for a in _SAME_NAME.get(word.lower(), ()) if len(a) > 2}
+    if word.lower() == "golang":               # "go" alone is also a verb
+        return _has_word(original, word) or re.search(r"(?<![\w+#])Go(?=[,;)/|]|\s*$)", original, re.M) is not None
     if word[-1] == "s" and len(word) > 2:      # VMs → VM
         forms.add(word[:-1])
     elif word[-1].isalpha():
@@ -222,7 +225,7 @@ def _jd_names(jd: str) -> tuple[set[str], set[str]]:
                 if w.isupper() and 2 <= len(w) <= 6 and w.isalpha() and w not in _GENERIC_CAPS:
                     acronyms.add(w)
                 elif w[0].isupper() and w[1:].islower() and len(w) >= 2 \
-                        and w.lower() not in _STOP:
+                        and w.lower() not in _STOP and w != "Big":     # "Big Data" names no tool
                     proper.add(w)
     return proper, acronyms
 
