@@ -35,7 +35,9 @@ on how well each fits. **Nothing is submitted.** Read the result on the **Résum
    job's bullets mention (list it in SKILLS if you are) or in the posting's own phrases, or a bullet that adds a tool you know to work
    you never said it was used for. Employer, title, date and contact lines are
    always your template's own; the headline keeps only a role and a focus your own titles, headlines,
-   summaries or SKILLS state, and your template's role when it is the job's. Up to 3 drafts. If none
+   summaries or SKILLS state, and your template's role when it is the job's. Ordinary words the
+   posting shares with your résumés ("Sales", "Technical") are neither asked for nor kept in SKILLS
+   (`skill_test`), and a skill you qualify, "Go (side projects)", keeps those words. Up to 3 drafts. If none
    passes, each failing bullet of the last one is swapped for your own bullet about the same work at the
    same employer (or left out), a failing summary for your own, and the draft is checked again; the page says how many. If that fails
    too, the draft is shown as **Needs review**, with the reason and no download.

@@ -480,6 +480,52 @@ def test_a_skill_the_fact_check_would_refuse_is_dropped_not_the_whole_draft():
     assert got == _PROVEN.replace("Python, Java", "Java, Python")
 
 
+_VERSIONS = """ANN LEE
+SKILLS
+- Reliability: On-call, Root-cause Analysis, LLM Evaluation
+- Programming: Python (FastAPI), Java, Go (side projects)
+- Cloud: AWS (EKS, S3), CI/CD, GitOps (Argo / Flux)
+
+EXPERIENCE
+- On-call master for the Super Sale, with enterprise systems and data pipelines
+- Explained technical findings to a non-technical team; used pandas and Kafka
+"""
+
+
+@pytest.mark.parametrize("item, skill", [
+    ("Java", True), ("Kafka", True), ("pandas", True), ("CI/CD", True), ("Root Cause Analysis", True),
+    ("data pipelines", True), ("LLM agents", True), ("LLMs", True), ("AWS", True),
+    ("Sales", False), ("Technical", False), ("Enterprise", False), ("side projects", False),
+    ("Cause Analysis", False), ("operational efficiency", False), ("Cloud", False), ("Agent", False)])
+def test_an_ordinary_word_of_the_posting_is_no_skill(item, skill):
+    assert rr.skill_test(_VERSIONS)(item) is skill
+
+
+def test_noise_leaves_the_skills_lines_and_go_keeps_its_qualifier():
+    head = "SKILLS\n"
+    for line, want in [
+            ("- Other: Enterprise, Sales, side projects, Technical", ""),
+            ("- Programming: Java, Go, Python (FastAPI)", "- Programming: Java, Go (side projects), Python (FastAPI)"),
+            ("- Programming: Go (side projects), Java", "- Programming: Go (side projects), Java"),
+            ("- Languages: Java/Golang, Sales", "- Languages: Java, Golang (side projects)"),
+            ("- Java (Go, FastAPI)", "- Java (FastAPI), Go (side projects)"),
+            ("- Cloud: Cloud (AWS, S3), GitOps (Argo / Flux)", "- Cloud: AWS, S3, GitOps (Argo / Flux)"),
+            ("- AWS, S3, CI/CD, Sales", "- AWS, S3, CI/CD")]:
+        assert rr.drop_borrowed_skills(head + line, _VERSIONS, "Sales, Go.") == (head + want).strip()
+    assert "side" not in rr.drop_borrowed_skills(head + "- Go, Java", "SKILLS\n- Go, Java", "Go.")
+    bullets = "EXPERIENCE\n- Sales, Go, Technical"
+    assert rr.drop_borrowed_skills(bullets, _VERSIONS, "Go.") == bullets
+
+
+def test_the_writer_is_not_asked_for_words_that_are_no_skill(monkeypatch):
+    monkeypatch.setattr(rr.rt, "accept", lambda raw, *a, **k: (raw, ""))
+    jd = "Work with Sales and Technical teams. You know Java, Kafka and Sales tools; Technical depth."
+    asked = []
+    known = _VERSIONS.replace("Super Sale", "Super Sales")
+    rr.tailor(lambda plan, _f: asked.append(plan.supported) or known, known, jd, "")
+    assert {"Java", "Kafka"} <= set(asked[0]) and "Technical" not in asked[0]
+
+
 def test_big_data_names_no_tool():
     jd = "Experience with Big Data tools such as Druid."
     assert rr.rt._injected_terms("- Ran Big Data jobs", "- Ran TB-scale data jobs", jd) == []
