@@ -325,13 +325,19 @@ def _front(known: str) -> str:
     return "\n".join(u for employer, u in _by_employer(known) if not (employer and _is_bullet(u)))
 
 
+# "Go (side projects)" in SKILLS: stated, and by its own words not expertise.
+_ASIDE = re.compile(r"([\w+#./-]+) \((?:side projects?|basic|familiar)\)", re.I)
+
+
 def _stems(text: str) -> set[str]:
     return {_stem(w) for w in re.findall(r"[a-z0-9+#]+", text.lower())}
 
 
 def borrowed_skills(text: str, known: str, jd: str) -> list[str]:
-    """SKILLS items with a word of the posting that no résumé version has.
-    ``accept`` knows a tool by its capitals, so "scikit-learn" got past it."""
+    """SKILLS items no résumé version states: the names ``accept`` would refuse
+    (Prometheus), and words of the posting it can't see because it knows a tool
+    by its capitals ("scikit-learn")."""
+    names = {*rt._unsourced_names(text, known), *rt._injected_terms(text, known, jd)}
     have, posting = _stems(known), _stems(jd)
     for short, full in rt._expansions(text).items():         # "Machine Learning" where a résumé says ML
         if rt._stated(known, short):
@@ -343,7 +349,7 @@ def borrowed_skills(text: str, known: str, jd: str) -> list[str]:
         elif inside:
             for item in re.split(r"[,;()|/]", unit.split(":", 1)[-1]):
                 words = [w for w in re.findall(r"[a-z0-9+#]+", item.lower()) if len(w) > 3]
-                if any(_stem(w) in posting and _stem(w) not in have and not rt._stated(known, w) for w in words):
+                if names & set(rt._TOKEN.findall(item)) or any(_stem(w) in posting and _stem(w) not in have and not rt._stated(known, w) for w in words):
                     out.append(item.strip(" ."))
     return list(dict.fromkeys(out))
 
@@ -384,6 +390,10 @@ def unproven_expertise(text: str, known: str, jd: str) -> str:
             for w in _TOOL.findall(unit):
                 employers.setdefault(w.lower(), set()).add(employer)
     front = _front(known)
+    aside = {w.lower() for w in _ASIDE.findall(front)}
+    side = [w for w in dict.fromkeys(_TOOL.findall(claims)) if w[0].isupper() and w.lower() in aside]
+    if side:
+        return "the summary claims expertise in what the résumé calls side projects or basic: " + ", ".join(side[:4])
     proper, acronyms = rt._jd_names(f"{known}\n{jd}")
     thin = [w for w in dict.fromkeys(_TOOL.findall(claims))
             if w.lower() not in _NO_TOOL and (w in proper or w in acronyms or rt._is_term(w)) and w.lower() in employers
@@ -543,7 +553,7 @@ def misplaced_tools(text: str, known: str) -> list[tuple[str, str]]:
     return out
 
 
-_NO_SKILL = re.compile(r"\b(teams?|standards|assistants?|solutions?|issues|problems)$|^(ai|apache)$|^enterprise-grade\b|^(build|design|develop|write|ship|own)\s", re.I)
+_NO_SKILL = re.compile(r"\b(teams?|standards|assistants?|solutions?|issues|problems)$|^(ai|apache|design|agents?)$|^enterprise-grade\b|^(build|design|develop|write|ship|own)\s", re.I)
 
 
 def tidy_skills(text: str) -> str:

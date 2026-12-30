@@ -311,7 +311,7 @@ def record_result(job_type: str, run_id: int, result: dict) -> None:
 
 def tracked_job_types() -> set[str]:
     from src.automation import spec
-    return {jt for jt, s in spec.REGISTRY.items() if s.result_hook}
+    return {jt for jt, s in spec.REGISTRY.items() if s.result_hook == spec._TRACK_APPLICATIONS}
 
 
 def sync(session: Session | None = None) -> dict:

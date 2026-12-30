@@ -55,9 +55,9 @@ def test_resume_files_folder_list_and_single(lib_dir):
     ("ai_eng_template.pdf", "", "ai"),
     ("resume_ML.pdf", "", "ai"),
     ("infra_eng_template.pdf", "", "infra"),
-    ("cv-sre.pdf", "", "infra"),
+    ("cv-sre.pdf", "", "sre"),
     ("swe_template.pdf", "", "swe"),
-    ("resume_BE_V17.pdf", "", "swe"),
+    ("resume_BE_V17.pdf", "", "backend"),
     ("cv.pdf", "Jane Doe\nSite Reliability Engineer", "infra"),  # headline fallback
     ("cv.pdf", "Jane Doe", "swe"),                                # nothing → default
 ])
@@ -206,3 +206,29 @@ def test_a_forward_deployed_title_gets_the_fde_variant_when_there_is_one(tmp_pat
     (tmp_path / "fde_template.txt").unlink()
     lib = rl.ResumeLibrary.load(str(tmp_path))
     assert pick("Forward Deployed Engineer") == "ai_eng_template.txt"
+
+
+def test_a_narrower_file_gets_the_titles_that_name_it(tmp_path):
+    names = ("ai_eng", "backend", "fde", "fullstack", "infra_eng", "sre", "swe")
+    for name in names:
+        (tmp_path / f"{name}_template.txt").write_text(f"Ann Lee\n{name}\n- Shared bullet\n- Only {name}")
+    lib = rl.ResumeLibrary.load(str(tmp_path))
+    for title, want in {
+        "Senior Backend Engineer": "backend",
+        "Senior Backend Engineer (SRE / Reliability)": "sre", "Full Stack Engineer (Backend Leaning)": "fullstack",
+        "Site Reliability Engineer": "sre", "Software Engineer, Infrastructure": "infra_eng",
+        "Software Engineer": "swe", "Engineer III": "swe", "Machine Learning Engineer": "ai_eng",
+        "Forward Deployed Engineer, Infrastructure": "fde",
+    }.items():
+        assert lib.pick(title)[0].name == f"{want}_template.txt", title
+    extra = lib.supplement(lib.variants[0])
+    assert "Shared bullet" not in extra and all(f"Only {n}" in extra for n in names[1:])
+
+
+def test_a_lone_narrow_file_still_serves_its_whole_family(tmp_path):
+    for name in ("backend", "infra", "ai_backend"):
+        (tmp_path / f"{name}.txt").write_text("x")
+    lib = rl.ResumeLibrary.load(str(tmp_path))
+    assert {v.name: v.role for v in lib.variants} == {
+        "ai_backend.txt": "ai", "backend.txt": "backend", "infra.txt": "infra"}
+    assert lib.pick("Software Engineer")[0].name == "backend.txt"

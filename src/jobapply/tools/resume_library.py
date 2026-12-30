@@ -26,14 +26,11 @@ from dataclasses import dataclass
 from src.jobapply.tools.resume_tailor import Tailor, bind_tailor, load_resume_text
 
 RESUME_EXTS = (".pdf", ".docx", ".doc", ".txt", ".md")
-MAX_SUPPLEMENT_CHARS = 20000     # three other variants in full
+MAX_SUPPLEMENT_CHARS = 30000
 
 # role → (file-name tokens, job-title / JD phrases). Order is the tie-break
 # order for the file-name match only.
 ROLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "fde": (("fde",),
-            ("forward deployed", "forward deployment", "fde", "ai", "llm", "llms", "genai",
-             "generative", "agent", "agents", "agentic", "rag")),
     "ai": (("ai", "ml", "llm", "genai", "mle", "ds"),
            ("ai", "ml", "machine learning", "llm", "llms", "genai", "gen ai", "generative",
             "deep learning", "nlp", "computer vision", "mlops", "data scientist",
@@ -49,7 +46,14 @@ ROLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
              "swe", "sde", "full stack", "fullstack", "full-stack", "api", "microservices",
              "distributed systems")),
 }
-_FDE_TITLE = ROLES["fde"][1][:3]   # such a title gets the fde variant, however many AI words it has
+# A narrower résumé beside a general one: (its general role, file-name tokens, title
+# phrases). It gets the jobs whose title says so; without one the general file does.
+SPECIALISTS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
+    "fde": ("ai", ("fde",), ("forward deployed", "forward deployment", "fde")),
+    "sre": ("infra", ("sre",), ("sre", "site reliability", "reliability", "production engineer")),
+    "fullstack": ("swe", ("fullstack", "fs", "stack"), ("full stack", "fullstack", "full-stack")),
+    "backend": ("swe", ("backend", "be"), ("backend", "back end", "back-end")),
+}
 DEFAULT_ROLE = "swe"  # a generic job ("Engineer III") gets the general résumé
 
 
@@ -73,14 +77,21 @@ def _hits(text: str, phrases) -> list[str]:
     return [p for p in phrases if _has(t, p)]
 
 
+def _family(role: str) -> str:
+    return SPECIALISTS[role][0] if role in SPECIALISTS else role
+
+
 def role_of(path: str, text: str = "") -> str:
     """The role a résumé file is for: its file name's tokens first
     (``ai_eng_template.pdf`` → ai), else its headline (the first ~300 chars)."""
     stem = os.path.splitext(os.path.basename(path))[0].lower()
     tokens = set(re.split(r"[^a-z0-9]+", stem))
-    for role, (file_tokens, _) in ROLES.items():
-        if tokens & set(file_tokens):
-            return role
+    general = next((role for role, (names, _) in ROLES.items() if tokens & set(names)), None)
+    for role, (family, names, _) in SPECIALISTS.items():
+        if tokens & set(names) and (general in (None, family) or role == "fde"):
+            return role                  # "ai_backend" stays an AI résumé
+    if general:
+        return general
     head = (text or "")[:300]
     scores = {role: len(_hits(head, terms)) for role, (_, terms) in ROLES.items()}
     best = max(scores, key=scores.get)
@@ -126,11 +137,15 @@ class ResumeLibrary:
         if len(self.variants) == 1:
             return self.variants[0], "only résumé"
         fde = next((v for v in self.variants if v.role == "fde"), None)
-        if fde and _hits(title, _FDE_TITLE):
-            return fde, f"title: {_hits(title, _FDE_TITLE)[0]}"
+        named = _hits(title, SPECIALISTS["fde"][2])
+        if fde and named:                    # however many AI or infra words the title has
+            return fde, f"title: {named[0]}"
         best, best_key, why = None, None, ""
-        for v in self.variants:
-            terms = ROLES.get(v.role, ((), ()))[1]
+        # A tie goes to the family listed first, so "Software Engineer, Infrastructure" is infra.
+        order = [*ROLES]
+        for v in sorted(self.variants, key=lambda v: order.index(_family(v.role))
+                        if _family(v.role) in order else len(order)):
+            terms = ROLES.get(_family(v.role), ((), ()))[1]
             in_title, in_jd = _hits(title, terms), _hits(jd, terms)
             key = (len(in_title), min(len(in_jd), 10))
             if best_key is None or key > best_key:
@@ -138,13 +153,33 @@ class ResumeLibrary:
                 why = (f"title: {', '.join(in_title[:3])}" if in_title
                        else f"description: {', '.join(in_jd[:3])}" if in_jd else "")
         if best_key == (0, 0):
-            best = next((v for v in self.variants if v.role == DEFAULT_ROLE), self.variants[0])
+            best = next((v for v in self.variants if _family(v.role) == DEFAULT_ROLE), self.variants[0])
             why = "no role signal — general résumé"
-        return best, why
+        return self._narrowest(_family(best.role), title) or best, why
+
+    def _narrowest(self, family: str, title: str) -> Variant | None:
+        """Inside one family: the specialist the title names, else the general file."""
+        mine = {v.role: v for v in reversed(self.variants) if _family(v.role) == family}
+        for role, (_, _, phrases) in SPECIALISTS.items():
+            if role in mine and _hits(title, phrases):
+                return mine[role]
+        return mine.get(family)
 
     def supplement(self, chosen: Variant) -> str:
         """The other variants' text, as extra facts for a rewrite of ``chosen``."""
-        parts = [f"[{v.name}]\n{v.text}" for v in self.variants if v is not chosen and v.text]
+        # Role files share most bullets; said once is enough, and leaves room for all.
+        seen, parts = {ln.strip() for ln in chosen.text.splitlines()}, []
+        for v in self.variants:
+            if v is chosen or not v.text:
+                continue
+            kept = []
+            for line in v.text.splitlines():
+                bullet = line.strip()[:2] in ("- ", "• ", "* ")
+                if not (bullet and line.strip() in seen):
+                    kept.append(line)
+                if bullet:
+                    seen.add(line.strip())
+            parts.append(f"[{v.name}]\n" + "\n".join(kept))
         return "\n\n".join(parts)[:MAX_SUPPLEMENT_CHARS]
 
 
