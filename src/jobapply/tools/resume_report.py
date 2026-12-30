@@ -18,6 +18,7 @@ import os
 import re
 import urllib.parse
 from collections.abc import Callable
+from dataclasses import replace
 
 from src.automation.flows.utils import parse_json_obj
 from src.automation.tools.tw_association_tool import _reject_reason
@@ -354,21 +355,117 @@ def borrowed_skills(text: str, known: str, jd: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _heading(line: str) -> bool:
+    s = line.strip()
+    return s.isupper() and not re.search(r"[|:,]", s) and not _is_bullet(s)
+
+
+def skill_test(known: str) -> Callable[[str], bool]:
+    """Whether an item can stand in a SKILLS line: something the résumé versions
+    list there, a tool or acronym they name (alone or in a phrase: "LLM agents"),
+    or a phrase they use ("data pipelines"). An ordinary word is none of these:
+    the posting's "Sales" and "Technical" match a résumé's "Super Sale" and
+    "non-technical", and stood in SKILLS as if they were skills."""
+    def norm(text: str) -> str:
+        return " ".join(_stem(w) for w in re.findall(r"[a-z0-9+#]+", text.lower()))
+
+    listed: set[str] = set()
+    stated: list[str] = []                          # all but the labels of SKILLS lines
+    inside = False
+    for unit in rt._units(known):
+        if _heading(unit):
+            inside = "SKILL" in unit
+            continue
+        stated.append(unit.split(":", 1)[-1] if inside else unit)
+        if inside:
+            body = _ASIDE.sub(r"\1", unit.split(":", 1)[-1].lstrip("-•* "))
+            for item in re.split(r"[,;()|]", body):
+                listed |= {norm(x) for x in (item, *item.split("/"))}
+    listed.discard("")
+    text_of = "\n".join(stated)
+    prose = " | ".join(norm(p) for p in re.split(r"[,.;:()/|\n]", text_of))
+
+    def named(word: str) -> bool:
+        if rt._is_term(word) or (word.isupper() and len(word) > 1):
+            return rt._stated(known, word)
+        # "Kafka" is a name when no résumé also writes "kafka"; "Enterprise" is not.
+        found = set(re.findall(rf"(?<![\w+#]){re.escape(word)}(?![\w+#])", text_of, re.I))
+        return found == {word}
+
+    def is_skill(item: str) -> bool:
+        item = item.strip(" .")
+        words, key = rt._TOKEN.findall(item), norm(item)
+        if not key or _NO_SKILL.search(item):
+            return False
+        if key in listed:
+            return True
+        if len(words) < 2:
+            return bool(words) and named(words[0])
+        tools = [w for w in words if w.lower() not in _NO_TOOL and w[0].isupper() and named(w)]
+        if any(rt._is_term(w) or w.isupper() for w in tools):
+            return True
+        if any(f" {key} " in f" {whole} " for whole in listed):         # "Cause Analysis"
+            return False
+        initials = "".join(w[0] for w in re.split(r"[ -]+", item))      # "Machine Learning" is ML
+        return bool(tools) or f" {key} " in f" {prose} " or (initials.isupper() and rt._stated(known, initials))
+
+    return is_skill
+
+
+def _split_items(text: str) -> list[str]:
+    """Split at the commas outside parentheses: "AWS (EKS, S3), GCP" is two items."""
+    out, depth, item = [], 0, ""
+    for ch in text:
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0 and ch in ",;|":
+            out.append(item.strip())
+            item = ""
+        else:
+            item += ch
+    return [i for i in (*out, item.strip()) if i]
+
+
 def drop_borrowed_skills(text: str, known: str, jd: str) -> str:
-    """``text`` without its ``borrowed_skills``; a line left empty goes too."""
-    lines, inside = text.splitlines(), False
-    items = borrowed_skills(text, known, jd)
-    out = []
+    """The SKILLS lines without their ``borrowed_skills`` and what is no skill
+    (``skill_test``); a line left empty goes too. A skill the résumés qualify
+    gets its words back: "Go" is "Go (side projects)" wherever it is listed."""
+    borrowed, is_skill = set(borrowed_skills(text, known, jd)), skill_test(known)
+    aside = {m.group(1).lower(): m.group(0)[len(m.group(1)):] for m in _ASIDE.finditer(known)}
+    if "go" in aside:
+        aside["golang"] = aside["go"]
+
+    def keep(name: str) -> bool:
+        return name.strip(" .") not in borrowed and is_skill(name)
+
+    def cleaned(item: str) -> list[str]:
+        m = re.fullmatch(r"([^()]*)\((.*)\)", item)
+        head, inner = (m.group(1).strip(), m.group(2)) if m else (item, "")
+        if head.lower() in aside:
+            return [head + aside[head.lower()]]
+        parts = [p.strip() for p in head.split("/")]
+        if any(p.lower() in aside for p in parts):
+            return [x for p in parts for x in cleaned(p)]
+        if len(parts) > 1 and any(p in borrowed for p in parts):
+            head = "/".join(p for p in parts if keep(p))
+        kept = [x for i in _split_items(inner) for x in cleaned(i)]
+        qualified = [x for x in kept if _ASIDE.fullmatch(x)]     # no brackets inside brackets
+        kept = [x for x in kept if x not in qualified]
+        if not head or not (keep(head) or any(keep(p) for p in head.split("/") if "/" in head)):
+            return kept + qualified
+        return [f"{head} ({', '.join(kept)})" if kept else head, *qualified]
+
+    lines, inside, out = text.splitlines(), False, []
     for line in lines:
-        if line.strip().isupper() and "|" not in line and ":" not in line:
+        if _heading(line):
             inside = "SKILL" in line
-        elif inside:
-            before = line
-            for item in items:
-                line = re.sub(rf"(?<=[:,(])\s*{re.escape(item)}\s*(?:,|(?=\)|$))", "", line)
-            line = re.sub(r",\s*(?=\)|$)", "", line)
-            if line != before and re.search(r":\s*$", line):
+        elif inside and line.strip() and line.count("(") == line.count(")"):
+            lead, body = re.fullmatch(r"(\s*(?:[-•*]\s+)?(?:[^:,(]*:\s*)?)(.*)", line).groups()
+            items = _split_items(body)
+            left = list(dict.fromkeys(x for i in items for x in cleaned(i)))
+            if items and not left:
                 continue
+            if left != items:
+                line = lead + ", ".join(left) + ("," if body.rstrip().endswith(",") else "")
         out.append(line)
     return "\n".join(out)
 
@@ -553,7 +650,7 @@ def misplaced_tools(text: str, known: str) -> list[tuple[str, str]]:
     return out
 
 
-_NO_SKILL = re.compile(r"\b(teams?|standards|assistants?|solutions?|issues|problems)$|^(ai|apache|design|agents?)$|^enterprise-grade\b|^(build|design|develop|write|ship|own)\s", re.I)
+_NO_SKILL = re.compile(r"\b(teams?|engineers|standards|assistants?|solutions?|issues|problems|efficiency)$|^(ai|apache|design|agents?|side projects?)$|^enterprise-grade\b|^(build|design|develop|write|ship|own)\s", re.I)
 
 
 def tidy_skills(text: str) -> str:
@@ -649,6 +746,9 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
     résumé that is safe to send. ``facts`` is every other variant in full: a
     truncated copy makes the check refuse bullets the candidate really wrote."""
     plan = rt.keyword_plan(jd, f"{base}\n{facts}", company=company)
+    # The writer is told to work every supported word in, so it must be a skill.
+    is_skill = skill_test(f"{base}\n{facts}")
+    plan = replace(plan, supported=tuple(w for w in plan.supported if is_skill(w)))
     identity = identity_of(base)
     best, draft, problem, feedback = "", "", "", ""
     for n in range(1, MAX_ATTEMPTS + 1):
