@@ -59,7 +59,8 @@ With `RESUME_SPACE_DIR` set to a clone of a private repo that has `scripts/space
 `resume_path` is that repo's `templates/` folder is saved there: the résumés that passed the fact check,
 their JDs, scores and template versions, committed and pushed by the script. Runs with any other résumé
 path are never copied, so another user's résumé does not end up in your repo. The run log says what was
-saved, or why not; a failure never changes the run.
+saved, or why not; a failure never changes the run, and the result is on the Résumés page either way.
+Without access to the remote, the script still commits on this machine and pushes at the next sync that gets through.
 
 ## Code
 

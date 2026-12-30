@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from src.jobapply.tools.resume_tailor import Tailor, bind_tailor, load_resume_text
 
 RESUME_EXTS = (".pdf", ".docx", ".doc", ".txt", ".md")
-MAX_SUPPLEMENT_CHARS = 20000
+MAX_SUPPLEMENT_CHARS = 30000
 
 # role → (file-name tokens, job-title / JD phrases). Order is the tie-break
 # order for the file-name match only.

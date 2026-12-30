@@ -42,8 +42,12 @@ def save_run(job_type: str, run_id: int, result: dict) -> None:
             date = run.started_at.date().isoformat()
         if not path or Path(path).expanduser().resolve() != root / "templates":
             return
+        script = root / "scripts" / "space.py"
+        if not script.is_file():
+            append_log(run_id, f"Résumé space: not saved: {script} is missing; the result stays on the Résumés page")
+            return
         done = subprocess.run(
-            [sys.executable, str(root / "scripts" / "space.py"), "add", "--run", str(run_id), "--date", date, "--sync"],
+            [sys.executable, str(script), "add", "--run", str(run_id), "--date", date, "--sync"],
             input=json.dumps(result), capture_output=True, text=True, timeout=TIMEOUT_SECS, cwd=root)
         said = (done.stdout if done.returncode == 0 else done.stderr or done.stdout).strip().splitlines()
         append_log(run_id, ("Résumé space: " if done.returncode == 0 else "Résumé space: not saved: ")

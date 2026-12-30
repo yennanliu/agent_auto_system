@@ -59,6 +59,10 @@ def test_a_failure_is_logged_and_never_raised(space, db_session, mocker):
     run_id = _run(db_session, space / "templates")
     resume_space.save_run("resume_tailor", run_id, {"boom": True})
     assert "not saved: no network" in log.call_args.args[1]
+    (space / "scripts" / "space.py").unlink()
+    resume_space.save_run("resume_tailor", run_id, {})
+    assert "is missing" in log.call_args.args[1]
+    (space / "scripts" / "space.py").write_text(SCRIPT)
     mocker.patch.object(resume_space.subprocess, "run", side_effect=TimeoutError)
     resume_space.save_run("resume_tailor", run_id, {})
     assert "not saved (TimeoutError)" in log.call_args.args[1]
