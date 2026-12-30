@@ -219,8 +219,13 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("[", "(").replace("]", ")").strip()
 
 
-def render_issue(country: dict, rows, cache: dict) -> tuple[str, str]:
-    """(title, body) of the country issue."""
+def render_issue(country: dict, rows, cache: dict,
+                 new_note: str | None = None) -> tuple[str, str]:
+    """(title, body) of the country issue.
+
+    ``new_note`` marks a new-roles-only report (scripts/weekly_board_report.py): the title
+    says "new" and the note, which tells what was left out, follows the first paragraph."""
+    new = "new " if new_note else ""
     name, date = country["name"], cache["date"]
     total, top = len(rows), rows[:TOP_N]
     head = f"{total} companies" if total <= TOP_N else f"Top {TOP_N} of {total} companies"
@@ -230,6 +235,7 @@ def render_issue(country: dict, rows, cache: dict) -> tuple[str, str]:
         f"software / AI / ML engineering opening in **{name}**, checked on **{date}**, "
         f"sorted by number of matching roles.",
         "",
+        *([new_note, ""] if new_note else []),
         f"Found by checking about {cache['candidates']:,} candidate board names (harvested "
         f"from {SOURCES_BLURB}) against the public Greenhouse API; "
         f"{len(cache['boards']):,} were live boards. \"Roles\" counts {name}-located titles "
@@ -259,8 +265,8 @@ def render_issue(country: dict, rows, cache: dict) -> tuple[str, str]:
         )
     if total <= TOP_N:
         lines += ["", f"**Only {total} companies:** every Greenhouse board found with a "
-                      f"matching {name} role."]
-    title = (f"{name}: {len(top)} Greenhouse companies with software / AI engineering "
+                      f"{new}matching {name} role."]
+    title = (f"{name}: {len(top)} Greenhouse companies with {new}software / AI engineering "
              f"openings ({date})")
     return title, "\n".join(lines) + "\n"
 

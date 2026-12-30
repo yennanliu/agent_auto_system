@@ -8,6 +8,7 @@ per country listing every board with its `platform:token` ref for `ats_apply`.
     uv run python scripts/ats_region_report.py europe                    # data/ats_reports/europe_<date>.md
     uv run python scripts/ats_region_report.py europe --platform workday
     uv run python scripts/ats_region_report.py asia --create-issue --repo owner/name
+    uv run python scripts/ats_region_report.py asia --role ai            # AI-engineering titles only
 
 A GitHub issue body is capped at 65,536 characters, so a long report is cut into parts:
 the first is the issue body, the rest are posted as comments. A cut falls between table
@@ -45,6 +46,33 @@ NOT_SWE = re.compile(
 
 def is_swe(title: str) -> bool:
     return bool(SWE.search(title)) and not NOT_SWE.search(title)
+
+
+AI_TERM = re.compile(
+    r"\bai\b|\bml\b|machine learning|\bmlops\b|\bllms?\b|\bgen[- ]?ai\b|generative"
+    r"|deep learning|\bnlp\b|computer vision|agentic", re.I)
+AI_ROLE = re.compile(r"engineer|developer|architect|scientist", re.I)
+
+
+def is_ai(title: str) -> bool:
+    """An AI term and an engineering word, minus the same exclusions as `is_swe`."""
+    return bool(AI_TERM.search(title) and AI_ROLE.search(title)) and not NOT_SWE.search(title)
+
+
+# --role: which titles count, and how the report words them.
+ROLES = {
+    "swe": {
+        "match": is_swe, "short": "SWE", "openings": "software-engineering openings",
+        "rule": "- **SWE**: title matches software / backend / full-stack / front-end / platform / "
+                "cloud / DevOps / SRE / data / ML / AI engineer / developer / SDET.",
+    },
+    "ai": {
+        "match": is_ai, "short": "AI engineering", "openings": "AI-engineering openings",
+        "rule": "- **AI engineering**: title has an AI term (AI / ML / machine learning / MLOps / "
+                "LLM / GenAI / deep learning / NLP / computer vision / agentic) and an "
+                "engineering word (engineer / developer / architect / scientist).",
+    },
+}
 
 
 # ── location matching ────────────────────────────────────────────────────────
@@ -281,8 +309,10 @@ def company_of(platform: str, board: str) -> str:
     return board.split(".")[0] if platform == "workday" else board
 
 
-def collect(cache: dict, countries: list[dict], platforms=None) -> dict[str, list[tuple]]:
+def collect(cache: dict, countries: list[dict], platforms=None,
+            role: str = "swe") -> dict[str, list[tuple]]:
     """{country: [(platform, board, roles)]}, boards with most roles first."""
+    wanted = ROLES[role]["match"]
     compiled = [compile_country(c) for c in countries]
     found: dict[str, dict[tuple, list]] = {c["name"]: {} for c in countries}
     for platform, state in (cache.get("platforms") or {}).items():
@@ -291,7 +321,7 @@ def collect(cache: dict, countries: list[dict], platforms=None) -> dict[str, lis
         for board, jobs in (state.get("boards") or {}).items():
             eu_dc, seen = is_eu_datacenter(platform, board), set()
             for job in jobs:
-                if job["url"] in seen or not is_swe(job.get("title") or ""):
+                if job["url"] in seen or not wanted(job.get("title") or ""):
                     continue
                 seen.add(job["url"])
                 for name in countries_of(location_text(job), compiled, eu_dc):
@@ -314,10 +344,10 @@ def _roles(rows) -> int:
     return sum(len(r[2]) for r in rows)
 
 
-def _section_head(name: str, rows, continued: bool = False) -> list[str]:
-    more = " (continued)" if continued else f" — {len(rows)} boards, {_roles(rows)} SWE roles"
+def _section_head(name: str, rows, continued: bool = False, short: str = "SWE") -> list[str]:
+    more = " (continued)" if continued else f" — {len(rows)} boards, {_roles(rows)} {short} roles"
     return [f"### {name}{more}", "",
-            "| Company | SWE roles | Board for `ats_apply` | Example role |",
+            f"| Company | {short} roles | Board for `ats_apply` | Example role |",
             "|---|---:|---|---|"]
 
 
@@ -328,8 +358,14 @@ def _row(platform: str, board: str, roles: list[dict]) -> str:
 
 
 def render(region: str, by_country: dict, cache: dict, platforms=None,
-           max_body: int = MAX_BODY) -> tuple[str, list[str]]:
-    """(title, [issue body, comment, comment, ...])."""
+           max_body: int = MAX_BODY, role: str = "swe",
+           new_note: str | None = None) -> tuple[str, list[str]]:
+    """(title, [issue body, comment, comment, ...]).
+
+    ``new_note`` marks a new-roles-only report (scripts/weekly_board_report.py): the title
+    says "new" and the note, which tells what was left out, follows the first line."""
+    words = ROLES[role]
+    short, new = words["short"], "new " if new_note else ""
     date = cache.get("date", "?")
     live = {k: v for k, v in by_country.items() if v}
     order = sorted(live, key=lambda k: (-_roles(live[k]), k))
@@ -343,32 +379,32 @@ def render(region: str, by_country: dict, cache: dict, platforms=None,
     cands = sum(s.get("candidates", 0) for s in states)
     alive = sum(len(s.get("boards") or {}) for s in states)
 
-    title = (f"{label} employers with SWE openings in {region} "
+    title = (f"{label} employers with {new}{short} openings in {region} "
              f"({len(boards)} boards, {date} scan)")
     intro = [
-        f"{label} employers with **software-engineering openings in {region}**, from the "
+        f"{label} employers with **{new}{words['openings']} in {region}**, from the "
         f"scan of {date}.",
         "",
-        f"**{len(boards)} boards from {len(companies)} companies, {len(urls)} SWE roles** "
+        *([new_note, ""] if new_note else []),
+        f"**{len(boards)} boards from {len(companies)} companies, {len(urls)} {short} roles** "
         f"(some companies run several boards; a board with roles in several countries is "
         f"listed under each).",
         "",
-        "| Country | Boards | SWE roles |",
+        f"| Country | Boards | {short} roles |",
         "|---|---:|---:|",
         *[f"| {k} | {len(live[k])} | {_roles(live[k])} |" for k in order],
         "",
         "### How this was made",
         f"- `{SCAN_COMMAND}` checked {cands:,} candidate boards with the same discovery code "
         f"`ats_apply` runs; {alive:,} are live. Jobs are cached in `data/ats_boards.json`. "
-        f"This report is `uv run python scripts/ats_region_report.py {region.lower()}` over "
-        f"that cache.",
+        f"This report is `uv run python scripts/ats_region_report.py {region.lower()}"
+        f"{'' if role == 'swe' else f' --role {role}'}` over that cache.",
         f"- **{region}**: matched on the job's location text, or the location segment of its "
         f"URL when the text is \"N Locations\". Covers "
         f"{', '.join(c for c in by_country)}. Place names shared with North America "
         f"(Cambridge, Birmingham, ...) count only with a country marker or on a board in "
         f"Workday's EU datacenter (`wd3`).",
-        "- **SWE**: title matches software / backend / full-stack / front-end / platform / "
-        "cloud / DevOps / SRE / data / ML / AI engineer / developer / SDET. Internships, "
+        f"{words['rule']} Internships, "
         "co-ops, students, graduates, trainees, sales, managers and directors are excluded.",
         "- Workday boards are searched for the term \"engineer\" only, so this list is a "
         "lower bound. Counts are as of the scan date; postings close. Seniority, language "
@@ -380,14 +416,14 @@ def render(region: str, by_country: dict, cache: dict, platforms=None,
     parts, cur = [], "\n".join(intro)
     for name in order:
         rows = live[name]
-        block = _section_head(name, rows)
+        block = _section_head(name, rows, short=short)
         block_len = len("\n".join(block))                # kept running: no re-join per row
         for row in rows:
             line = _row(*row)
             if len(cur) + block_len + len(line) + 2 > max_body:
                 if len(block) > 4:                       # flush the rows gathered so far
                     cur += "\n" + "\n".join(block) + "\n"
-                    block = _section_head(name, rows, continued=True)
+                    block = _section_head(name, rows, continued=True, short=short)
                     block_len = len("\n".join(block))
                 parts.append(cur)
                 cur = ""
@@ -417,6 +453,8 @@ def main(argv=None) -> None:
     ap.add_argument("--list", action="store_true", help="list the regions and their countries")
     ap.add_argument("--platform", action="append",
                     help="only this platform's boards (repeatable; default: all in the cache)")
+    ap.add_argument("--role", choices=list(ROLES), default="swe",
+                    help="which titles count: swe (default) or ai (AI-engineering titles only)")
     ap.add_argument("--cache", default=DEFAULT_CACHE)
     ap.add_argument("--out-dir", default=DEFAULT_OUT_DIR)
     ap.add_argument("--create-issue", action="store_true", help="open the issue with `gh`")
@@ -438,8 +476,9 @@ def main(argv=None) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     for key in args.regions:
         region, countries = REGIONS[key]
-        by_country = collect(cache, countries, args.platform)
-        title, parts = render(region, by_country, cache, args.platform)
+        by_country = collect(cache, countries, args.platform, args.role)
+        title, parts = render(region, by_country, cache, args.platform, role=args.role)
+        key += "" if args.role == "swe" else f"_{args.role}"
         files = []
         for i, part in enumerate(parts):
             suffix = "" if i == 0 else f"_part{i + 1}"

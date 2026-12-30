@@ -169,3 +169,52 @@ def test_main_writes_the_report_files(tmp_path, capsys):
 def test_main_without_a_cache_exits(tmp_path):
     with pytest.raises(SystemExit, match="no scan cache"):
         arr.main(["europe", "--cache", str(tmp_path / "missing.json")])
+
+
+# ── --role ai ────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("title", [
+    "AI Engineer", "Senior Machine Learning Engineer", "GenAI Developer", "LLM Research Scientist",
+    "MLOps Engineer", "Agentic AI Architect", "Computer Vision Engineer",
+])
+def test_ai_titles_are_kept(title):
+    assert arr.is_ai(title)
+
+
+@pytest.mark.parametrize("title", [
+    "Senior Software Engineer", "AI Product Manager", "AI Engineering Intern", "AI Sales Engineer",
+    "Mainframe Developer", "Head of AI", "Email Developer",
+])
+def test_non_ai_titles_are_dropped(title):
+    assert not arr.is_ai(title)
+
+
+def _role_cache():
+    return {"date": "2026-12-30", "platforms": {"workday": {"candidates": 1, "boards": {
+        "acme.wd1/Ext": [_job("AI Engineer", "Taipei, Taiwan"),
+                         _job("Backend Engineer", "Taipei, Taiwan")]}}}}
+
+
+def test_role_ai_collects_and_words_the_report_as_ai():
+    by_country = arr.collect(_role_cache(), arr.ASIA, ["workday"], "ai")
+    assert [j["title"] for *_, roles in by_country["Taiwan"] for j in roles] == ["AI Engineer"]
+    title, parts = arr.render("Asia", by_country, _role_cache(), ["workday"], role="ai")
+    assert title == "Workday employers with AI engineering openings in Asia (1 boards, 2026-12-30 scan)"
+    body = parts[0]
+    assert "**AI-engineering openings in Asia**" in body and "| Company | AI engineering roles |" in body
+    assert "ats_region_report.py asia --role ai`" in body and "SWE" not in body
+
+
+def test_the_default_role_is_still_swe():
+    by_country = arr.collect(_role_cache(), arr.ASIA, ["workday"])
+    assert len(by_country["Taiwan"][0][2]) == 2
+    title, parts = arr.render("Asia", by_country, _role_cache(), ["workday"])
+    assert title == "Workday employers with SWE openings in Asia (1 boards, 2026-12-30 scan)"
+    assert "ats_region_report.py asia` over" in parts[0] and "New roles only" not in parts[0]
+
+
+def test_new_note_marks_a_new_roles_report():
+    by_country = arr.collect(_role_cache(), arr.ASIA, ["workday"])
+    title, parts = arr.render("Asia", by_country, _role_cache(), ["workday"], new_note="NOTE HERE")
+    assert "with new SWE openings in Asia" in title
+    assert "**new software-engineering openings in Asia**" in parts[0] and "NOTE HERE" in parts[0]

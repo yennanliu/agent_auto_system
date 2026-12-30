@@ -35,7 +35,8 @@ uv run python scripts/greenhouse_retry.py retry uk germany --since 2026-12-04  #
 uv run python scripts/ats_country_boards.py scan                   # same for Lever / Ashby / Workable / Workday (ats_apply)
 uv run python scripts/ats_country_boards.py report taiwan           # per-country `platform:token` board list for ats_apply
 uv run python scripts/unanswered_questions.py report                # required questions past apply runs couldn't answer; template / save → data/default_answers.txt
-uv run python scripts/ats_region_report.py europe                   # region-wide SWE board report from that cache (europe / asia; --create-issue)
+uv run python scripts/ats_region_report.py europe                   # region-wide SWE board report from that cache (europe / asia; --role ai; --create-issue)
+uv run python scripts/weekly_board_report.py [--create-issue]       # weekly cron: rescan Greenhouse + Workday, one issue per list with only the roles not in report/weekly_boards/seen.json (doc/weekly-board-report.md)
 uv run python scripts/tw104_reconcile.py [--write]                  # read 104 for ledger entries left "pending" (submitted, never confirmed); read-only on 104
 uv run python -m src.jobapply.tracker                               # rebuild the applications read model from stored runs + ledger files (idempotent)
 ```

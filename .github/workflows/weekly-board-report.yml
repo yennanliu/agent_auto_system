@@ -1,0 +1,58 @@
+name: Weekly board report
+
+# Rescans the Greenhouse and Workday boards (scripts/weekly_board_report.py) and opens one
+# issue per list — a Greenhouse list per country, a Workday SWE and AI list per region —
+# holding only the roles no earlier run has listed. A list with nothing new opens no issue.
+# What was listed is remembered in report/weekly_boards/seen.json, committed back to main.
+# No LLM and no API key: titles and locations are matched by rules. See
+# doc/weekly-board-report.md.
+#
+# The scans are throttled on purpose (Greenhouse blocks an IP that reads too fast, Workday
+# answers 429/502 across tenants), so a run takes one to three hours.
+
+on:
+  schedule:
+    - cron: "23 1 * * 1"    # Mondays 01:23 UTC = 09:23 Asia/Taipei (GitHub cron can fire late)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: weekly-board-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies   # the Workday scan runs ats_apply's own discovery code
+        run: uv sync --frozen
+
+      - name: Scan the boards and open the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Greenhouse board names / Workday tenants to leave out, comma separated
+          BOARD_REPORT_EXCLUDE: ${{ vars.BOARD_REPORT_EXCLUDE }}
+        run: |
+          gh label create job-boards --description "Weekly new-roles board lists" --color 0E8A16 2>/dev/null || true
+          uv run python scripts/weekly_board_report.py --create-issue --label job-boards
+
+      - name: Commit what was listed
+        if: always()   # issues opened before a failure are remembered too
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report/weekly_boards
+          if git diff --cached --quiet; then echo "No changes."; exit 0; fi
+          git commit -m "report: weekly board lists $(date -u +%F)"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
