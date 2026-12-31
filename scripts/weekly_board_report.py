@@ -27,6 +27,16 @@ none. `--exclude-board` / `BOARD_REPORT_EXCLUDE` (comma separated) leaves employ
 a Greenhouse board name or a Workday tenant.
 
 Exit 1, with no issue and nothing remembered, when a scan fails or comes back empty.
+
+Workday throttles a datacenter address hard (a GitHub runner checks about 250 boards an
+hour), so the workflow splits the work over jobs, each on its own runner:
+
+    --only greenhouse --create-issue                 the Greenhouse lists, on their own
+    --only workday --scan-only --shard 2/6           one sixth of the Workday boards → a cache file
+    --only workday --workday-shards DIR --create-issue   merge those files, then the Workday lists
+
+A shard that never arrived is reported and left out: its roles are not remembered, so
+next week's run lists them.
 """
 import argparse
 import datetime
@@ -57,6 +67,7 @@ DEFAULT_SEEN = "report/weekly_boards/seen.json"
 DEFAULT_OUT_DIR = "data/weekly_board_reports"
 GREENHOUSE_LEDGER = "data/greenhouse_applied.json"
 ATS_LEDGER = "data/ats_applied.json"
+PLATFORMS = ("greenhouse", "workday")
 SCAN_ATTEMPTS = 3            # the first pass + two `--resume` passes for unanswered boards
 WORKDAY_LISTS = [(region, role) for role in arr.ROLES for region in arr.REGIONS]
 
@@ -133,17 +144,41 @@ def run_scan(script: str, extra: list[str], cache: Path, unanswered) -> None:
     print(f"{script}: giving up on {left} unanswered boards; reporting what answered")
 
 
-def scan_all(greenhouse_cache: Path, ats_cache: Path) -> None:
-    """Both scans side by side: different hosts, each throttled on its own."""
+def scan_all(greenhouse_cache: Path, ats_cache: Path, platforms=PLATFORMS,
+             shard: str | None = None) -> None:
+    """The scans side by side: different hosts, each throttled on its own."""
+    scans = {
+        "greenhouse": ("greenhouse_country_boards.py", [], greenhouse_cache, unanswered_greenhouse),
+        "workday": ("ats_country_boards.py",
+                    ["--platform", "workday", *(["--shard", shard] if shard else [])],
+                    ats_cache, unanswered_workday),
+    }
     with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = [
-            pool.submit(run_scan, "greenhouse_country_boards.py", [], greenhouse_cache,
-                        unanswered_greenhouse),
-            pool.submit(run_scan, "ats_country_boards.py", ["--platform", "workday"], ats_cache,
-                        unanswered_workday),
-        ]
+        jobs = [pool.submit(run_scan, *scans[p]) for p in platforms]
         for job in jobs:
             job.result()
+
+
+def merge_workday_shards(folder: Path, expected: int | None = None) -> dict:
+    """One ats cache from the shard caches under `folder` (any depth); {} when none has a board."""
+    boards, dead, candidates, dates, files = {}, set(), 0, [], sorted(folder.rglob("*.json"))
+    for file in files:
+        cache = json.loads(file.read_text())
+        state = (cache.get("platforms") or {}).get("workday", {})
+        boards.update(state.get("boards", {}))
+        dead |= set(state.get("dead", []))
+        candidates += state.get("candidates", 0)
+        dates.append(cache.get("date"))
+    left = candidates - len(set(boards) | dead)
+    print(f"workday: merged {len(files)} shard file(s): {len(boards):,} live boards, "
+          f"{len(dead):,} not on workday" + (f", {left:,} unanswered" if left > 0 else ""))
+    if expected and len(files) < expected:
+        print(f"workday: {expected - len(files)} of {expected} shards did not arrive; their "
+              f"boards are left out this week")
+    if not boards:
+        return {}
+    return {"date": max(d for d in dates if d), "platforms": {"workday": {
+        "boards": boards, "dead": sorted(dead), "candidates": candidates}}}
 
 
 # ── reports ──────────────────────────────────────────────────────────────────
@@ -247,6 +282,14 @@ def main(argv=None) -> int:
     ap.add_argument("--exclude-board", action="append",
                     help="Greenhouse board / Workday tenant to leave out (repeatable; "
                          "also BOARD_REPORT_EXCLUDE, comma separated)")
+    ap.add_argument("--only", choices=PLATFORMS, help="scan and report this platform only")
+    ap.add_argument("--scan-only", action="store_true", help="scan, then stop: no report")
+    ap.add_argument("--shard", metavar="I/N",
+                    help="scan only shard I of N of the Workday boards (with --scan-only)")
+    ap.add_argument("--workday-shards", metavar="DIR",
+                    help="merge the shard caches under DIR into --ats-cache instead of "
+                         "scanning Workday")
+    ap.add_argument("--expect-shards", type=int, help="how many shard caches DIR should hold")
     ap.add_argument("--seen", default=DEFAULT_SEEN)
     ap.add_argument("--greenhouse-cache", default=gcb.DEFAULT_CACHE)
     ap.add_argument("--ats-cache", default=arr.DEFAULT_CACHE)
@@ -255,16 +298,32 @@ def main(argv=None) -> int:
     ap.add_argument("--out-dir", default=DEFAULT_OUT_DIR)
     args = ap.parse_args(argv)
 
+    if args.shard and not args.scan_only:
+        ap.error("--shard scans a part of the boards: use it with --scan-only, then report "
+                 "from the merged parts with --workday-shards")
+    platforms = [args.only] if args.only else list(PLATFORMS)
     gh_cache_path, ats_cache_path = Path(args.greenhouse_cache), Path(args.ats_cache)
-    if not args.skip_scan:
+    to_scan = [] if args.skip_scan else list(platforms)
+    if args.workday_shards and "workday" in platforms:
+        merged = merge_workday_shards(Path(args.workday_shards), args.expect_shards)
+        if not merged:
+            print("no Workday shard cache has a live board; nothing reported")
+            return 1
+        ats_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        ats_cache_path.write_text(json.dumps(merged))
+        to_scan = [p for p in to_scan if p != "workday"]
+    if to_scan:
         try:
-            scan_all(gh_cache_path, ats_cache_path)
+            scan_all(gh_cache_path, ats_cache_path, to_scan, args.shard)
         except subprocess.CalledProcessError as exc:
             print(f"scan failed ({exc.cmd[1]}, exit {exc.returncode}); nothing reported")
             return 1
+    if args.scan_only:
+        return 0
     gh_cache, ats_cache = _read_json(gh_cache_path), _read_json(ats_cache_path)
     workday = (ats_cache.get("platforms") or {}).get("workday", {})
-    if not gh_cache.get("boards") or not workday.get("boards"):
+    live = {"greenhouse": gh_cache.get("boards"), "workday": workday.get("boards")}
+    if not all(live[p] for p in platforms):
         print("a scan cache has no live boards; nothing reported")
         return 1
 
@@ -272,9 +331,13 @@ def main(argv=None) -> int:
     seen = load_seen(seen_path)
     gh_ledger, wd_ledger = ledger_ids(Path(args.greenhouse_ledger), Path(args.ats_ledger))
     excluded = excluded_boards(args)
-    reports = (
-        greenhouse_reports(gh_cache, seen["greenhouse"] | gh_ledger, excluded, bool(gh_ledger))
-        + workday_reports(ats_cache, seen["workday"] | wd_ledger, excluded, bool(wd_ledger)))
+    reports = []
+    if "greenhouse" in platforms:
+        reports += greenhouse_reports(gh_cache, seen["greenhouse"] | gh_ledger, excluded,
+                                      bool(gh_ledger))
+    if "workday" in platforms:
+        reports += workday_reports(ats_cache, seen["workday"] | wd_ledger, excluded,
+                                   bool(wd_ledger))
     date = datetime.date.today().isoformat()
 
     if args.seed:

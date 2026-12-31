@@ -1,6 +1,7 @@
 """scripts/weekly_board_report.py — new-roles-only lists, the seen store, the cron entry (no network)."""
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -187,6 +188,81 @@ def test_scan_resumes_while_boards_are_unanswered(tmp_path, monkeypatch):
     assert len(runs) == 2 and "--resume" not in runs[0] and "--resume" in runs[1]
 
 
+# ── one platform at a time, Workday in shards ────────────────────────────────
+
+def test_only_one_platform_is_reported_and_remembered(tmp_path, issues):
+    gh, ats = _caches(tmp_path, {"acme": [_gh("acme", 1)]}, {"acme.wd1/Ext": [_wd("acme", "R-1")]})
+    assert _run(tmp_path, gh, ats, "--create-issue", "--only", "greenhouse") == 0
+    seen = json.loads((tmp_path / "seen.json").read_text())
+    assert seen["greenhouse"] == ["1"] and seen["workday"] == []
+    assert issues and all("Workday" not in issue["title"] for issue in issues)
+
+
+def test_only_greenhouse_does_not_need_a_workday_cache(tmp_path, issues):
+    gh, ats = _caches(tmp_path, {"acme": [_gh("acme", 1)]}, {})
+    assert _run(tmp_path, gh, ats, "--create-issue", "--only", "greenhouse") == 0 and issues
+
+
+def test_only_one_platform_is_scanned(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(wbr, "run_scan", lambda script, extra, *_: calls.append((script, extra)))
+    code = wbr.main(["--only", "workday", "--scan-only", "--shard", "2/6",
+                     "--ats-cache", str(tmp_path / "part.json")])
+    assert code == 0
+    assert calls == [("ats_country_boards.py", ["--platform", "workday", "--shard", "2/6"])]
+
+
+def test_a_shard_is_never_reported_as_the_whole(tmp_path):
+    with pytest.raises(SystemExit):
+        wbr.main(["--only", "workday", "--shard", "2/6"])
+
+
+def _shard(folder, name, boards, dead=(), candidates=None):
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text(json.dumps({"date": "2026-12-31", "platforms": {"workday": {
+        "boards": boards, "dead": list(dead),
+        "candidates": len(boards) + len(dead) if candidates is None else candidates}}}))
+
+
+def test_workday_shards_are_merged_then_reported(tmp_path, issues, monkeypatch, capsys):
+    monkeypatch.setattr(wbr, "run_scan", lambda *_: pytest.fail("merging must not scan"))
+    shards = tmp_path / "shards"
+    _shard(shards, "workday_1.json", {"acme.wd1/Ext": [_wd("acme", "R-1")]}, dead=["gone.wd1/x"])
+    _shard(shards, "workday_2.json", {"beta.wd5/Jobs": [_wd("beta", "R-2")]}, candidates=3)
+    ats = tmp_path / "ats.json"
+    code = wbr.main(["--only", "workday", "--workday-shards", str(shards), "--expect-shards", "3",
+                     "--ats-cache", str(ats), "--create-issue",
+                     "--seen", str(tmp_path / "seen.json"), "--out-dir", str(tmp_path / "out")])
+    assert code == 0 and issues
+    state = json.loads(ats.read_text())["platforms"]["workday"]
+    assert set(state["boards"]) == {"acme.wd1/Ext", "beta.wd5/Jobs"}
+    assert state["dead"] == ["gone.wd1/x"] and state["candidates"] == 5
+    assert len(json.loads((tmp_path / "seen.json").read_text())["workday"]) == 2
+    out = capsys.readouterr().out
+    assert "2 unanswered" in out and "1 of 3 shards did not arrive" in out
+
+
+def test_no_shard_with_a_live_board_reports_nothing(tmp_path, issues):
+    shards = tmp_path / "shards"
+    shards.mkdir()
+    code = wbr.main(["--only", "workday", "--workday-shards", str(shards), "--create-issue",
+                     "--ats-cache", str(tmp_path / "ats.json"),
+                     "--seen", str(tmp_path / "seen.json"), "--out-dir", str(tmp_path / "out")])
+    assert code == 1 and issues == [] and not (tmp_path / "seen.json").exists()
+
+
+def test_shards_split_the_boards_without_overlap():
+    acb = wbr._load("ats_country_boards")
+    tokens = [f"tenant{i}.wd{i % 5 + 1}/Site{i}" for i in range(600)]
+    parts = [[t for t in tokens if acb.in_shard(t, (i, 6))] for i in range(1, 7)]
+    assert sorted(t for part in parts for t in part) == sorted(tokens)
+    assert min(len(part) for part in parts) > 60                 # roughly even
+    assert acb.parse_shard("2/6") == (2, 6)
+    for bad in ("0/6", "7/6", "x"):
+        with pytest.raises(Exception):
+            acb.parse_shard(bad)
+
+
 # ── the workflow runs this script ────────────────────────────────────────────
 
 def test_the_weekly_workflow_runs_the_script_and_keeps_the_seen_file():
@@ -195,7 +271,10 @@ def test_the_weekly_workflow_runs_the_script_and_keeps_the_seen_file():
     if not (root / ".github").exists():       # the Docker test image ships no .github/ or report/
         pytest.skip("no .github/ in this tree")
     text = workflow.read_text()
-    assert "scripts/weekly_board_report.py --create-issue" in text
+    assert "scripts/weekly_board_report.py --only greenhouse --create-issue" in text
+    assert "--only workday --workday-shards shards" in text
+    shards = int(re.search(r"WORKDAY_SHARDS: (\d+)", text).group(1))
+    assert f"shard: {list(range(1, shards + 1))}" in text      # the matrix covers every shard
     assert "schedule:" in text and "issues: write" in text and "contents: write" in text
     assert f"git add {Path(wbr.DEFAULT_SEEN).parent}" in text
     assert (root / wbr.DEFAULT_SEEN).exists(), "seed file: without it the first run lists every open role"

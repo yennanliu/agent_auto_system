@@ -20,6 +20,7 @@ Usage:
     uv run python scripts/ats_country_boards.py scan                     # all four platforms
     uv run python scripts/ats_country_boards.py scan --platform workable --limit 50
     uv run python scripts/ats_country_boards.py scan --resume
+    uv run python scripts/ats_country_boards.py scan --platform workday --shard 2/6   # one sixth
     uv run python scripts/ats_country_boards.py report taiwan japan
     uv run python scripts/ats_country_boards.py report --name France \\
         --match "france|paris|lyon" --location "Paris, France, Lyon"
@@ -37,6 +38,7 @@ import re
 import sys
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -119,6 +121,19 @@ def clean(names, platform: str = "") -> list[str]:
     # Workday tokens are <tenant>.<wdN>/<site>; every other platform's has no "/".
     limit = 120 if platform == "workday" else 80
     return sorted({n for n in names if 1 < len(n) < limit and ("/" not in n or platform == "workday")})
+
+
+def parse_shard(text: str) -> tuple[int, int]:
+    """`2/6` → (2, 6): shard 2 of 6, counted from 1."""
+    m = re.fullmatch(r"(\d+)/(\d+)", text.strip())
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise argparse.ArgumentTypeError(f"expected <i>/<n> with 1 <= i <= n, got {text!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def in_shard(token: str, shard: tuple[int, int] | None) -> bool:
+    """By the token's own hash, so shards agree even if their candidate lists differ."""
+    return shard is None or zlib.crc32(token.encode()) % shard[1] == shard[0] - 1
 
 
 def harvest(client: httpx.Client, platforms) -> dict[str, set[str]]:
@@ -204,6 +219,7 @@ def scan(args) -> None:
                           platform)
             delay = max(args.delay, SLOW.get(platform, {}).get("delay", 0))
             workers = min(args.workers, SLOW.get(platform, {}).get("workers", args.workers))
+            cands = [c for c in cands if in_shard(c, args.shard)]
             if args.limit:
                 cands = cands[: args.limit]
             state["candidates"] = len(cands)
@@ -315,6 +331,9 @@ def main() -> None:
     p.add_argument("--resume", action="store_true", help="continue an interrupted scan")
     p.add_argument("--board", action="append", help="extra platform:token to check (repeatable)")
     p.add_argument("--limit", type=int, help="only check the first N candidates per platform")
+    p.add_argument("--shard", type=parse_shard, metavar="I/N",
+                   help="only check shard I of N of the candidates (run the N shards on "
+                        "different machines, then merge their caches)")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--delay", type=float, default=0.5, help="seconds each worker waits per board")
     p.add_argument("--block-pause", type=int, default=120,
