@@ -53,9 +53,11 @@ from collections.abc import Callable
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
+from src.http_status import TRANSIENT_STATUSES
 from src.jobapply.core.board import board_response
 from src.jobapply.tools.ats_apply_tool import Adapter, entry_for, tick
 from src.jobapply.tools.ats_common import (
+    DEMOGRAPHIC_RE,
     clean_company_name,
     company_source_option,
     noop,
@@ -487,6 +489,13 @@ def _same(plan: dict, f: dict) -> bool:
     return have.casefold() == want.casefold()  # "Self-Employed" as re-cased by Workday
 
 
+class WorkdayRefused(RuntimeError):
+    """Workday answered "not now" (HTTP 429 / a bot check) instead of the page."""
+
+
+REFUSED_WAIT_MS = 25_000  # a bot check that clears by itself reloads the page within seconds
+
+
 class Wizard:
     """Drives one tenant's apply wizard on a Playwright page."""
 
@@ -505,6 +514,26 @@ class Wizard:
                 pass
             self.page.wait_for_timeout(500)
         return False
+
+    def _goto(self, url: str) -> None:
+        """Open ``url``. Raises ``WorkdayRefused`` when Workday throttles it.
+
+        The refusal is Cloudflare's "Just a moment…" page. Its script can keep the
+        tab busy for good, and a locator has no time limit then: a dry run sat on
+        ``count()`` for 35 minutes and held the queue (live, 2026-12-31). So the
+        page is never queried here: only the network tells whether it cleared."""
+        p = self.page
+        resp = p.goto(url, wait_until="domcontentloaded", timeout=45000)
+        status = getattr(resp, "status", None)
+        if status not in TRANSIENT_STATUSES:
+            return
+        self.log(f"Workday answered HTTP {status} (bot check): waiting for it to clear")
+        try:
+            p.wait_for_event("response", timeout=REFUSED_WAIT_MS, predicate=lambda r: (
+                r.request.is_navigation_request() and r.frame == p.main_frame and r.ok))
+        except PlaywrightTimeout:
+            raise WorkdayRefused(f"Workday refused the page for now (HTTP {status}, bot check): "
+                                 "try again later") from None
 
     def signed_in(self) -> bool:
         """The header's account menu shows the e-mail. (The menu button exists
@@ -527,7 +556,7 @@ class Wizard:
     def sign_in(self, url: str, email: str, password: str) -> bool:
         p = self.page
         self.email = email
-        p.goto(url, wait_until="domcontentloaded", timeout=45000)
+        self._goto(url)
         pw_box = "input[data-automation-id='password']"
         if not self._wait(lambda: p.locator(pw_box).count() or self.signed_in()
                           or p.locator(_EMAIL_GATE).count() or self.on_wizard(), 25):
@@ -573,7 +602,7 @@ class Wizard:
         (Workday wants the e-mail confirmed first), "exists" or "failed"."""
         p = self.page
         self.email = email
-        p.goto(url, wait_until="domcontentloaded", timeout=45000)
+        self._goto(url)
         create = "[data-automation-id='createAccountSubmitButton']"
         if not self._wait(lambda: p.locator(create).count() or self.signed_in()
                           or p.locator(_EMAIL_GATE).count() or self.on_wizard(), 25):
@@ -666,7 +695,7 @@ class Wizard:
     def open_application(self, job_url: str) -> str:
         """"wizard" (on a fully rendered step), "no_apply" or "timeout"."""
         p = self.page
-        p.goto(job_url, wait_until="domcontentloaded", timeout=45000)
+        self._goto(job_url)
         sel = "[data-automation-id='continueButton'], [data-automation-id='adventureButton']"
         if not self._wait(lambda: p.locator(sel).count(), 20):
             return "no_apply"
@@ -1007,8 +1036,9 @@ class Wizard:
         A resumed draft keeps what an earlier run chose, possibly from an
         older profile ("no sponsorship needed") or rule: a filled field is
         re-planned and corrected when the answer differs, and on a questions
-        step a filled required field with no confident answer now is
-        reported, not trusted. Returns (answers, labels still needing one)."""
+        step (and for a self-identification question on any step) a filled
+        required field with no confident answer now is reported, not trusted.
+        Returns (answers, labels still needing one)."""
         answers: list[dict] = []
         stale: list[str] = []
         tried: set[tuple[str, str]] = set()
@@ -1031,7 +1061,8 @@ class Wizard:
                 plan = None
             if plan:
                 answers.append({"label": todo["label"][:80], "value": plan["value"]})
-            elif todo["value"] and todo["required"] and questions:
+            elif todo["value"] and todo["required"] \
+                    and (questions or DEMOGRAPHIC_RE.search(todo["label"])):
                 stale.append(todo["label"])
         # A later field can re-render the step and clear an earlier answer
         # (Intel's Self Identify: committing the Date unticks the disability
@@ -1047,8 +1078,24 @@ class Wizard:
         return answers, unanswered + [s for s in stale if s not in unanswered]
 
     def save_and_continue(self) -> bool:
-        before = self.step()
-        self.page.locator(_NEXT).first.click()
+        """Save the step and wait for the next one.
+
+        A click can be lost while the page settles after the last field (Lloyds,
+        after its Skills prompt, live 2026-12-31): nothing is sent and no error
+        shows. So click again, but only while no save has left the page."""
+        p, before, sent = self.page, self.step(), []
+
+        def on_request(r) -> None:
+            if r.method != "GET" and "/jobapplication/" in r.url:
+                sent.append(r.url)
+        p.on("request", on_request)
+        try:
+            for _ in range(3):
+                p.locator(_NEXT).first.click()
+                if self._wait(lambda: sent or self.step() != before, 4):
+                    break
+        finally:
+            p.remove_listener("request", on_request)
         if not self._wait(lambda: self.step() != before, 20):
             return False
         return self.wait_for_step(30)

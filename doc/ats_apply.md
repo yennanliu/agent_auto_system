@@ -414,6 +414,8 @@ POST https://<tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs
   searches its requisition id, and is cached per job, not as the whole board.
 - **Throttling.** Workday rate-limits **across companies** with HTTP 429 and no
   `Retry-After` header. Pages are paced 1 s apart, and a 429 backs off (5, 10, 20, 40 s).
+  In the browser the same refusal is a bot-check page ("Just a moment…"): the job waits
+  up to 25 s for it to clear by itself, then fails with "refused the page for now".
   403, 404, 410 and 422 mean the board is disabled, unknown or closed, and are never
   waited on.
 - **Applying needs an account per employer.** Workday has no guest apply: every

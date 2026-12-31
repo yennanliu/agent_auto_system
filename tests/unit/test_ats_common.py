@@ -1119,3 +1119,26 @@ def test_prior_employment_new_phrasings_stay_about_the_hiring_company():
     assert ac.rule_answer("Are you a former government employee?", acme) is None
     assert ac.rule_answer("Are you a former government employee?", {}) is None
     assert ac.rule_answer("Are you a former Genesys employee, intern, or contractor?", acme) is None
+
+
+@pytest.mark.parametrize("options, want", [
+    # Rocket Software, live: a part of another group's name is not the saved answer.
+    (["Middle Eastern/West Asian (United Kingdom)", "White (United Kingdom)", "Not declared"], "Not declared"),
+    (["Asian - Indian", "Asian - Chinese", "Prefer not to say"], "Prefer not to say"),   # which one? never guessed
+    (["White or Asian", "White"], None),
+    (["White", "Asian (Not Hispanic or Latino)", "Prefer not to say"], "Asian (Not Hispanic or Latino)"),
+    (["Asian Indian", "Asian", "Prefer not to say"], "Asian"),
+])
+def test_a_saved_ethnicity_is_never_matched_to_another_group(options, want):
+    profile = {**PROFILE, "extra_answers": [("ethnic", "Asian")]}
+    a = ac.answer_question(Question("q", "Select your ethnic group", "select", True, options), profile)
+    assert (a and a["value"]) == want
+
+
+def test_prior_employment_when_the_job_gives_only_the_companys_initials():
+    """Lloyds, live: the Workday tenant is "lbg" and the question spells the name out."""
+    lbg = {**PROFILE, "job_company": "lbg"}
+    q = "Have you previously worked for {}? If yes, further questions will be shown below."
+    assert ac.rule_answer(q.format("Lloyds Banking Group"), lbg) == "No"
+    assert ac.rule_answer(q.format("Large British Bank"), lbg) is None
+    assert ac.rule_answer(q.format("West Dorset"), {**PROFILE, "job_company": "wd"}) is None

@@ -39,6 +39,19 @@ def match_option(options: list[str], want: str) -> str | None:
     return None
 
 
+def identity_option(options: list[str], want: str) -> str | None:
+    """``match_option`` for a self-identification question, where a near match is
+    a false statement: the option itself, or the only one that starts with
+    ``want``. "Asian" is not "Middle Eastern/West Asian" (Rocket Software, live
+    2026-12-31), nor "Asian - Indian" when "Asian - Chinese" is listed too."""
+    w = (want or "").strip().lower()
+    if not w:
+        return None
+    exact = [o for o in options if o.strip().lower() == w]
+    starts = [o for o in options if re.match(re.escape(w) + r"(?!\w)", o.strip().lower())]
+    return exact[0] if exact else starts[0] if len(starts) == 1 else None
+
+
 # A number in an option or answer: "70,000€" / "70.000" / "70 000" are one
 # number (seventy thousand), not 70 and 0; "60k" is 60,000.
 _AMOUNT_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:[,.\u00a0 ]\d{3})+|\d+(?:\.\d+)?)\s*([kK](?![a-zA-Z]))?(?!\d)")

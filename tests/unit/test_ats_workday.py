@@ -857,3 +857,101 @@ def test_degree_option_prefers_the_plain_level():
     opts = ["Bachelor Degree", "Master Degree", "Master of Arts", "Master of Science"]
     assert degree_option(opts, "Master's Degree") == "Master Degree"
     assert degree_option(opts[2:], "Master's Degree") is None
+
+
+class _RefusedPage:
+    """A tab showing the bot check: any query of the page would block for good."""
+    main_frame = object()
+
+    def __init__(self, status, clears=False):
+        self.status, self.clears = status, clears
+
+    def goto(self, url, **_):
+        return SimpleNamespace(status=self.status)
+
+    def wait_for_event(self, event, *, predicate, timeout):
+        def nav(ok, frame=self.main_frame, navigation=True):
+            return SimpleNamespace(ok=ok, frame=frame, request=SimpleNamespace(
+                is_navigation_request=lambda: navigation))
+        assert event == "response" and timeout
+        # The check's own requests, frames and another refusal are not the page.
+        assert not any(predicate(r) for r in (nav(False), nav(True, frame=object()),
+                                              nav(True, navigation=False)))
+        if not self.clears:
+            raise wd.PlaywrightTimeout("timeout")
+        assert predicate(nav(True))
+
+    def locator(self, *_):
+        raise AssertionError("queried a page that may never answer")
+
+    evaluate = locator
+
+
+@pytest.mark.parametrize("status", [403, 429])
+@pytest.mark.parametrize("open_page", [
+    lambda w: w.sign_in("https://x/apply", "a@b.c", "pw"),
+    lambda w: w.create_account("https://x/apply", "a@b.c", "pw"),
+    lambda w: w.open_application("https://x/job"),
+])
+def test_a_bot_check_page_is_refused_without_being_queried(status, open_page):
+    with pytest.raises(wd.WorkdayRefused, match=f"HTTP {status}.*try again later"):
+        open_page(wd.Wizard(_RefusedPage(status)))
+
+
+def test_a_bot_check_that_clears_by_itself_lets_the_job_go_on():
+    logs = []
+    wd.Wizard(_RefusedPage(429, clears=True), logs.append)._goto("https://x/apply")
+    assert "429" in logs[0]
+
+
+def test_a_normal_page_is_opened_without_waiting():
+    wd.Wizard(SimpleNamespace(goto=lambda *_a, **_k: SimpleNamespace(status=200)))._goto("https://x")
+
+
+def test_a_drafts_identity_answer_we_cannot_confirm_is_reported():
+    """The draft held an ethnicity an earlier run had picked wrongly (Rocket, live)."""
+    field = {"field": "formField-ethnicity", "label": "Your ethnic group", "required": True, "kind": "listbox",
+             "value": "Middle Eastern/West Asian", "options": [], "index": 0}
+    wiz = wd.Wizard(SimpleNamespace(wait_for_timeout=lambda _ms: None))
+    wiz.step = lambda: "current step 4 of 5 Voluntary Disclosures"
+    wiz.fields = lambda: [field]
+    wiz._act = lambda *_: None
+    assert wiz.answer_step({}) == ([], ["Your ethnic group"])
+    field["label"] = "Country"
+    assert wiz.answer_step({}) == ([], [])
+
+
+@pytest.mark.parametrize("lost, sends, clicks, ok", [
+    (0, True, 1, True),
+    (1, True, 2, True),      # the first click did nothing (Lloyds, live)
+    (0, False, 1, False),    # saved, but Workday stayed on the step: never clicked twice
+    (9, True, 3, False),     # nothing ever happens: give up
+])
+def test_save_is_clicked_again_only_while_nothing_was_sent(lost, sends, clicks, ok):
+    class Page:
+        n, listeners = 0, []
+
+        def on(self, _event, fn):
+            self.listeners = [fn]
+
+        def remove_listener(self, *_):
+            self.listeners = []
+
+        def locator(self, _sel):
+            return SimpleNamespace(first=self)
+
+        def click(self):
+            self.n += 1
+            for fn in self.listeners:
+                fn(SimpleNamespace(method="POST", url="https://x/diagnostics/log"))  # not a save
+                if self.n > lost:
+                    fn(SimpleNamespace(method="POST", url="https://x/cxs/jobapplication/x/address"))
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+    page = Page()
+    wiz = wd.Wizard(page)
+    wiz.step = lambda: "2" if sends and page.n > lost else "1"
+    wiz.wait_for_step = lambda *_: True
+    assert (wiz.save_and_continue(), page.n, page.listeners) == (ok, clicks, [])

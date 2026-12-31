@@ -16,6 +16,7 @@ from src.jobapply.core.options import (
     _SOURCE_PREFS,
     degree_level,
     degree_option,
+    identity_option,
     match_option,
     pay_option,
     years_option,
@@ -45,7 +46,8 @@ def to_option(answer, options: list[str], label: str = "") -> str | None:
         return picks[0] if picks else None
     if answer == "__agree__":
         return next((o for o in options if _AGREE_RE.match(o.strip())), None)
-    hit = match_option(options, answer)
+    match = identity_option if DEMOGRAPHIC_RE.search(label or "") else match_option
+    hit = match(options, answer)
     if hit:
         return hit
     if answer.isdigit():
@@ -63,7 +65,7 @@ def to_option(answer, options: list[str], label: str = "") -> str | None:
             or next((o for o in options if re.fullmatch(r"\s*(others?|none( of the above)?)\s*", o, re.I)), None)
     if "," in answer:  # "Taipei, Taiwan" against a country list → "Taiwan"
         for part in reversed(location_parts(answer)):
-            hit = match_option(options, part)
+            hit = match(options, part)
             if hit:
                 return hit
     if answer == "__source__":
