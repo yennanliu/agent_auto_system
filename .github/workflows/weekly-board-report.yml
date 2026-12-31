@@ -7,8 +7,11 @@ name: Weekly board report
 # No LLM and no API key: titles and locations are matched by rules. See
 # doc/weekly-board-report.md.
 #
-# The scans are throttled on purpose (Greenhouse blocks an IP that reads too fast, Workday
-# answers 429/502 across tenants), so a run takes one to three hours.
+# Three kinds of job, because Workday throttles a runner's address to about 250 boards an
+# hour (one job for all ~1,750 boards ran into the 6 hour limit and reported nothing):
+#   greenhouse     scan (~35 min) and open the Greenhouse issues, whatever Workday does
+#   workday-scan   6 shards, each on its own runner, each uploads its part of the cache
+#   workday        merge the parts that arrived and open the Workday issues
 
 on:
   schedule:
@@ -23,29 +26,28 @@ concurrency:
   group: weekly-board-report
   cancel-in-progress: false
 
+env:
+  # Greenhouse board names / Workday tenants to leave out, comma separated
+  BOARD_REPORT_EXCLUDE: ${{ vars.BOARD_REPORT_EXCLUDE }}
+  WORKDAY_SHARDS: 6        # keep in step with the workday-scan matrix
+
 jobs:
-  report:
+  greenhouse:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-
       - uses: astral-sh/setup-uv@v4
         with:
           python-version: "3.12"
-
-      - name: Install dependencies   # the Workday scan runs ats_apply's own discovery code
+      - name: Install dependencies
         run: uv sync --frozen
-
-      - name: Scan the boards and open the issues
+      - name: Scan Greenhouse and open the issues
         env:
           GH_TOKEN: ${{ github.token }}
-          # Greenhouse board names / Workday tenants to leave out, comma separated
-          BOARD_REPORT_EXCLUDE: ${{ vars.BOARD_REPORT_EXCLUDE }}
         run: |
           gh label create job-boards --description "Weekly new-roles board lists" --color 0E8A16 2>/dev/null || true
-          uv run python scripts/weekly_board_report.py --create-issue --label job-boards
-
+          uv run python scripts/weekly_board_report.py --only greenhouse --create-issue --label job-boards
       - name: Commit what was listed
         if: always()   # issues opened before a failure are remembered too
         run: |
@@ -53,6 +55,72 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add report/weekly_boards
           if git diff --cached --quiet; then echo "No changes."; exit 0; fi
-          git commit -m "report: weekly board lists $(date -u +%F)"
+          git commit -m "report: weekly board lists (greenhouse) $(date -u +%F)"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+  workday-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false       # a shard that fails does not stop the others
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+      - name: Install dependencies   # the Workday scan runs ats_apply's own discovery code
+        run: uv sync --frozen
+      - name: Scan shard ${{ matrix.shard }} of the Workday boards
+        run: |
+          mkdir -p shards
+          uv run python scripts/weekly_board_report.py --only workday --scan-only \
+            --shard "${{ matrix.shard }}/${WORKDAY_SHARDS}" \
+            --ats-cache "shards/workday_${{ matrix.shard }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()         # a shard cut short still hands over the boards it checked
+        with:
+          name: workday-shard-${{ matrix.shard }}
+          path: shards/workday_${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  workday:
+    # after `greenhouse` as well, so the two never push seen.json at the same time
+    needs: [greenhouse, workday-scan]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}    # the branch head: with what `greenhouse` just committed
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: workday-shard-*
+          path: shards
+          merge-multiple: true
+      - name: Merge the shards and open the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create job-boards --description "Weekly new-roles board lists" --color 0E8A16 2>/dev/null || true
+          uv run python scripts/weekly_board_report.py --only workday --workday-shards shards \
+            --expect-shards "${WORKDAY_SHARDS}" --create-issue --label job-boards
+      - name: Commit what was listed
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report/weekly_boards
+          if git diff --cached --quiet; then echo "No changes."; exit 0; fi
+          git commit -m "report: weekly board lists (workday) $(date -u +%F)"
           git pull --rebase origin "${GITHUB_REF_NAME}"
           git push origin "HEAD:${GITHUB_REF_NAME}"
