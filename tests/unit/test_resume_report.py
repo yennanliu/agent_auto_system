@@ -517,6 +517,30 @@ def test_noise_leaves_the_skills_lines_and_go_keeps_its_qualifier():
     assert rr.drop_borrowed_skills(bullets, _VERSIONS, "Go.") == bullets
 
 
+def test_a_phrase_of_a_bullet_is_a_keyword_but_not_a_skill_to_list():
+    known = _VERSIONS + "\nEngineer | Hooli | Taiwan | 2020 - 2021\n- Built Hooli dashboards\n"
+    assert rr.skill_test(known)("data pipelines") and not rr.skill_test(known, phrases=False)("data pipelines")
+    iac = "SKILLS\n- Cloud: Infrastructure-as-Code (IaC), AWS"
+    assert rr.drop_borrowed_skills(iac, known + "- Ran Infrastructure-as-Code (IaC) changes\n", "IaC.") == iac
+    line = "SKILLS\n- Data: Kafka, data pipelines, enterprise systems, Hooli, AWS"
+    assert rr.drop_borrowed_skills(line, known, "Kafka.") == "SKILLS\n- Data: Kafka, AWS"
+
+
+_TOP = "ANN LEE\nAI Engineer (LLM) | (+1) 555 010 9999\nann@example.com | example.com/ann\n\nSUMMARY\nBuilds."
+
+
+@pytest.mark.parametrize("draft, want", [
+    (_TOP, _TOP),
+    (_TOP.replace("AI Engineer (LLM) | (+1) 555 010 9999", "AI Engineer"),
+     _TOP.replace("AI Engineer (LLM)", "AI Engineer")),
+    (_TOP.replace("AI Engineer (LLM) | (+1) 555 010 9999\n", ""), _TOP),
+    (_TOP.replace("010 9999", "010 9990"), _TOP),
+    (_TOP.replace(" | example.com/ann", ""), _TOP),
+    (_TOP.replace("ann@example.com | example.com/ann\n", ""), _TOP)])
+def test_a_draft_keeps_every_contact_of_the_template(draft, want):
+    assert rr.own_contacts(draft, _TOP) == want
+
+
 def test_the_writer_is_not_asked_for_words_that_are_no_skill(monkeypatch):
     monkeypatch.setattr(rr.rt, "accept", lambda raw, *a, **k: (raw, ""))
     jd = "Work with Sales and Technical teams. You know Java, Kafka and Sales tools; Technical depth."

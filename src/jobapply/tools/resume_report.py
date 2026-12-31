@@ -360,12 +360,15 @@ def _heading(line: str) -> bool:
     return s.isupper() and not re.search(r"[|:,]", s) and not _is_bullet(s)
 
 
-def skill_test(known: str) -> Callable[[str], bool]:
+def skill_test(known: str, phrases: bool = True) -> Callable[[str], bool]:
     """Whether an item can stand in a SKILLS line: something the résumé versions
     list there, a tool or acronym they name (alone or in a phrase: "LLM agents"),
     or a phrase they use ("data pipelines"). An ordinary word is none of these:
     the posting's "Sales" and "Technical" match a résumé's "Super Sale" and
-    "non-technical", and stood in SKILLS as if they were skills."""
+    "non-technical", and stood in SKILLS as if they were skills.
+
+    ``phrases=False`` is for the SKILLS lines themselves: words a bullet uses
+    ("performance tracking") are a keyword to write in a bullet, not a skill to list."""
     def norm(text: str) -> str:
         return " ".join(_stem(w) for w in re.findall(r"[a-z0-9+#]+", text.lower()))
 
@@ -382,6 +385,8 @@ def skill_test(known: str) -> Callable[[str], bool]:
             for item in re.split(r"[,;()|]", body):
                 listed |= {norm(x) for x in (item, *item.split("/"))}
     listed.discard("")
+    employers = {w.lower() for unit in stated if unit.count("|") >= 2 and not _is_bullet(unit)
+                 for w in rt._TOKEN.findall(unit.split("|")[1])}
     text_of = "\n".join(stated)
     prose = " | ".join(norm(p) for p in re.split(r"[,.;:()/|\n]", text_of))
 
@@ -400,14 +405,14 @@ def skill_test(known: str) -> Callable[[str], bool]:
         if key in listed:
             return True
         if len(words) < 2:
-            return bool(words) and named(words[0])
+            return bool(words) and words[0].lower() not in employers and named(words[0])
         tools = [w for w in words if w.lower() not in _NO_TOOL and w[0].isupper() and named(w)]
         if any(rt._is_term(w) or w.isupper() for w in tools):
             return True
         if any(f" {key} " in f" {whole} " for whole in listed):         # "Cause Analysis"
             return False
         initials = "".join(w[0] for w in re.split(r"[ -]+", item))      # "Machine Learning" is ML
-        return bool(tools) or f" {key} " in f" {prose} " or (initials.isupper() and rt._stated(known, initials))
+        return bool(tools) or (phrases and f" {key} " in f" {prose} ") or (initials.isupper() and rt._stated(known, initials))
 
     return is_skill
 
@@ -429,7 +434,7 @@ def drop_borrowed_skills(text: str, known: str, jd: str) -> str:
     """The SKILLS lines without their ``borrowed_skills`` and what is no skill
     (``skill_test``); a line left empty goes too. A skill the résumés qualify
     gets its words back: "Go" is "Go (side projects)" wherever it is listed."""
-    borrowed, is_skill = set(borrowed_skills(text, known, jd)), skill_test(known)
+    borrowed, is_skill = set(borrowed_skills(text, known, jd)), skill_test(known, phrases=False)
     aside = {m.group(1).lower(): m.group(0)[len(m.group(1)):] for m in _ASIDE.finditer(known)}
     if "go" in aside:
         aside["golang"] = aside["go"]
@@ -442,6 +447,8 @@ def drop_borrowed_skills(text: str, known: str, jd: str) -> str:
         head, inner = (m.group(1).strip(), m.group(2)) if m else (item, "")
         if head.lower() in aside:
             return [head + aside[head.lower()]]
+        if m and head and item.lower() in known.lower():       # "Infrastructure-as-Code (IaC)"
+            return [item]
         parts = [p.strip() for p in head.split("/")]
         if any(p.lower() in aside for p in parts):
             return [x for p in parts for x in cleaned(p)]
@@ -701,6 +708,43 @@ def restore_lines(draft: str, sources: str, jd: str) -> tuple[str, int]:
     return "\n".join(out), len(bad)
 
 
+def own_contacts(text: str, base: str) -> str:
+    """The lines above the first section with every contact of the base's (phone,
+    e-mail, links). The writer sometimes ends the headline at the role, and the
+    phone number that stood after it was gone with no check to miss it."""
+    def top(t: str) -> list[str]:
+        out: list[str] = []
+        for line in t.splitlines():
+            if out and _heading(line):
+                break
+            out.append(line)
+        return out
+
+    def is_contact(piece: str) -> bool:
+        return "@" in piece or len(re.findall(r"\d", piece)) >= 7 or re.search(r"\w\.\w+(?:/|$)", piece) is not None
+
+    def pieces(line: str) -> list[str]:
+        return [p.strip() for p in line.split("|") if p.strip()]
+    head, lines = top(text), text.splitlines()
+    have = {re.sub(r"\s", "", p) for line in head for p in pieces(line)}
+    for row, source in enumerate(top(base)[1:], 1):
+        contacts = [p for p in pieces(source) if is_contact(p)]
+        if all(re.sub(r"\s", "", c) in have for c in contacts):
+            continue
+        role = [p for p in pieces(source) if not is_contact(p)]
+        # The draft's line of the same kind: a headline, or a line of contacts only.
+        at = next((i for i, line in enumerate(head) if i and pieces(line)
+                   and bool(role) == (not is_contact(pieces(line)[0]))), None)
+        if at is None:
+            row = min(row, next((i for i, line in enumerate(head) if not line.strip()), len(head)))
+            lines.insert(row, source.strip())
+            head.insert(row, source.strip())
+        else:
+            kept = [p for p in pieces(head[at]) if not is_contact(p)][:1] if role else []
+            lines[at] = head[at] = " | ".join(kept + contacts)
+    return "\n".join(lines)
+
+
 def exact_headers(text: str, base: str) -> str:
     """Role, education and contact lines ("title | employer | place | dates") as
     the base writes them. They are never the model's to reword, and a slip there
@@ -754,6 +798,7 @@ def tailor(ask: Callable[["rt.KeywordPlan", str], str], base: str, jd: str, fact
     for n in range(1, MAX_ATTEMPTS + 1):
         try:
             raw = exact_headers(ask(plan, f"{KEEP_EVIDENCE}\n\n{feedback}".strip()) or "", base)
+            raw = own_contacts(rt._FENCE.sub("", raw.strip()), base)
             raw = own_headline(tidy_skills(raw), base, f"{base}\n{facts}", title)
             raw = drop_borrowed_skills(raw, f"{base}\n{facts}", jd)
         except Exception:
