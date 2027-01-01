@@ -1,0 +1,16 @@
+Amazon | Software Development Engineer II - Amazon MSK, Managed Streaming Kafka (MSK) | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10640266/software-development-engineer-ii-amazon-msk-managed-streaming-kafka-msk
+Amazon | Software Development Engineer II, AWS Compliance & Security Assurance, AWS Compliance & Security Assurance | Seattle, WA, US | https://www.amazon.jobs/en/jobs/10639823/software-development-engineer-ii-aws-compliance-security-assurance-aws-compliance-security-assurance
+Amazon | Software Development Engineer II, Retail Ad Service | Toronto, ON, CA | https://www.amazon.jobs/en/jobs/10640231/software-development-engineer-ii-retail-ad-service
+Amazon | Software Development Engineer, AWS ElastiCache, ElastiCache | Tel Aviv, IL | https://www.amazon.jobs/en/jobs/10640152/software-development-engineer-aws-elasticache-elasticache
+Amazon | Sr. Software Development Engineer, Leo Autopilot | Austin, TX, US | https://www.amazon.jobs/en/jobs/10640393/sr-software-development-engineer-leo-autopilot
+Dropbox | Infrastructure Software Engineer, Fleet Automation | Remote - US: Select locations | https://jobs.dropbox.com/listing/8522670?gh_jid=8522670
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557151493
+Microsoft | Principal Software Engineer | US | https://apply.careers.microsoft.com/careers/job/1970393557140035
+Microsoft | Principal Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393557075581
+Microsoft | Senior Software Engineer | Redmond, WA, US | https://apply.careers.microsoft.com/careers/job/1970393556639567
+Microsoft | Senior Software Engineer, Red Team Chaos Engineering | Redmond, WA, US; Mountain View, CA, US; New York, NY, US | https://apply.careers.microsoft.com/careers/job/1970393557139716
+Microsoft | Software Engineer II - CoreAI | Hyderabad, TS, IN; Noida, UP, IN; Bengaluru, KA, IN | https://apply.careers.microsoft.com/careers/job/1970393557041948
+Salesforce | LMTS - Lead AI/ML Engineer (LLM Post-Training) | 2 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/India---Bangalore/LMTS---Lead-AI-ML-Engineer--LLM-Post-Training-_JR368314
+Salesforce | Senior Software Engineer, Data Infrastructure | 4 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/California---San-Francisco/Senior-Software-Engineer--Data-Infrastructure_JR365639-1
+Salesforce | Senior Software Engineer, Data Ingestion | 4 Locations | https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/Georgia---Atlanta/Senior-Software-Engineer--Data-Ingestion_JR368008-1
+SpaceX | Software Engineer, Hardware Test & Automation (Starlink) | Redmond, WA | https://boards.greenhouse.io/spacex/jobs/9003982002?gh_jid=9003982002
