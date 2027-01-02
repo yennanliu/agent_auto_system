@@ -14,11 +14,13 @@ from src.jobapply.core.options import (
     _AGREE_RE,
     _DECLINE_RE,
     _SOURCE_PREFS,
+    contradicts_work_status,
     degree_level,
     degree_option,
     identity_option,
     match_option,
     pay_option,
+    work_status_option,
     years_option,
 )
 from src.jobapply.core.rules import (
@@ -29,6 +31,7 @@ from src.jobapply.core.rules import (
     location_parts,
     rule_answer,
     source_option,
+    work_status,
 )
 
 
@@ -61,7 +64,12 @@ def to_option(answer, options: list[str], label: str = "") -> str | None:
     if answer == "No":
         # Sentence-style options: "I have never worked at Robinhood", "I do not…",
         # and a residency list's "Others" ("Citizen / PR / Others").
-        return next((o for o in options if re.search(r"\b(never|not|don.?t|no)\b", o, re.I)), None) \
+        # "None of the above" first, and never one that states a citizenship on
+        # the way: "I am a citizen of Cuba, Iran, … AND I am NOT a U.S. person"
+        # (Snowflake, found before submitting 2027-01-02).
+        none = next((o for o in options if re.match(r"\s*none of (the above|these)\b", o, re.I)), None)
+        return none or next((o for o in options if re.search(r"\b(never|not|don.?t|no)\b", o, re.I)
+                             and not re.search(r"\bi am an? (citizen|national|resident) of\b", o, re.I)), None) \
             or next((o for o in options if re.fullmatch(r"\s*(others?|none( of the above)?)\s*", o, re.I)), None)
     if "," in answer:  # "Taipei, Taiwan" against a country list → "Taiwan"
         for part in reversed(location_parts(answer)):
@@ -193,6 +201,11 @@ def _located_or_relocate_option(label: str, profile: dict, options: list[str]) -
     return None
 
 
+# A prompt for a written answer, never for a word or a place.
+_ESSAY_Q = re.compile(r"\bin (a|one|two|\d)[\w\s–-]{0,12}(paragraphs?|lines|sentences)\b|"
+                      r"\b(tell us about|walk us through) (a|an|the|your experience)\b|^\s*describe (a|an|the)\b")
+
+
 _YES_NO_Q = re.compile(r"\s*(are|am|do|does|did|have|has|had|is|was|were|will|would|can|could|"
                        r"should|shall|may)\b", re.I)
 
@@ -271,6 +284,16 @@ def answer_question(q: Question, profile: dict,
             fallback = rule_answer(label, {**profile, "extra_answers": []})
             if fallback and fallback != "__skip__":
                 pick = to_option(fallback, options, label)
+        status = work_status(label, profile) if ans not in options else None
+        if status and (pick is None or contradicts_work_status(pick, *status)):
+            # Options that are statements: the wording nearest to "No" can be
+            # "…a valid work permit and do NOT need a company to sponsor my
+            # visa" (Teya), and "Yes, I need sponsorship" can land on "Yes, I
+            # have the legal right…" (Lightspeed). Go by what each one says.
+            contradiction = pick is not None
+            pick = work_status_option(options, *status)
+            if pick is None and contradiction:
+                return None
         if pick is None and required and len(options) == 1:
             # A required single-option select ("I agree", "Aceito os
             # termos…") is an acknowledgement — the only way to apply.
@@ -284,6 +307,12 @@ def answer_question(q: Question, profile: dict,
             return None
         return ans_dict([pick] if kind == "multiselect" else pick)
     if kind == "text":
+        if _ESSAY_Q.search(asked) and (isinstance(ans, list) or ans in (
+                "Yes", "No", "__source__", profile.get("location"))):
+            # A word in the prompt matched a short-answer rule: "what language
+            # you used" got "English, Chinese", "how did you find it" (a bug)
+            # got "Company careers page".
+            ans = None
         if isinstance(ans, list):
             ans = ", ".join(ans)
         if ans == "__source__":

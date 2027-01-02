@@ -1002,6 +1002,70 @@ def test_country_named_in_the_question_itself_still_counts():
     assert _sel(q, ["Yes", "No"], f1) == "No"
 
 
+# Found before submitting on Ashby, 2027-01-02: each of these got a false statement.
+UK_JOB = ac.with_job_location({**PROFILE, "location": "Taipei, Taiwan", "needs_sponsorship": True,
+                               "authorized_countries": {"taiwan"}, "citizen_countries": {"taiwan"}}, "London, UK")
+
+
+def test_us_person_question_never_claims_another_citizenship():
+    q = ("Which of the following best describes your “U.S. person” status?")
+    cuba = "I am a citizen of Cuba, Iran, North Korea, or Syria AND I am NOT a U.S. person"
+    other = "None of the above; I am a citizen of a different country"
+    assert ac.to_option("No", ["I am a U.S. person", cuba, other], q) == other
+    assert ac.to_option("No", ["I am a U.S. person", cuba], q) is None
+
+
+@pytest.mark.parametrize("extra", [[], [("right to work", "I hold no working rights and need a work visa")]])
+def test_right_to_work_statements_are_picked_by_what_they_say(extra):
+    opts = ["I have the right to work in the country due to my nationality.",
+            "I have the right to work in the country based on a valid work permit and do not need a company to "
+            "sponsor my visa.",
+            "I have the right to work in the country based on a valid work permit which needs to be sponsored.",
+            "I do not have the right to work in the country and need visa support."]
+    job = {**UK_JOB, "extra_answers": extra}
+    assert _sel("Right to work", opts, job) == opts[3]
+    assert _sel("Right to work", opts[:3], job) is None  # none of them is true: skip
+
+
+def test_eligible_and_sponsorship_in_one_question():
+    q = ("Are you legally eligible to work in the country where this role is advertised and if so, do you require "
+         "visa sponsorship from the Company in order to remain legally eligible to work in this country?")
+    opts = ["Yes, I currently have the legal right to work in the country and do not require visa sponsorship.",
+            "Yes, I currently have the legal right to work in the country, but I will require visa sponsorship.",
+            "No, I am not legally eligible to work in the country and will require visa sponsorship."]
+    assert _sel(q, opts, UK_JOB) == opts[2]
+    assert _sel(q, opts, ac.with_job_location(UK_JOB, "Taipei, Taiwan")) == opts[0]
+
+
+def test_having_a_visa_is_not_needing_one():
+    assert _sel("Do you have a visa to support your right to work in the UK?", ["Yes", "No"], UK_JOB) == "No"
+    assert _sel("Do you need a visa to work in the UK?", ["Yes", "No"], UK_JOB) == "Yes"
+
+
+def test_saved_sponsorship_answer_is_about_the_job_not_home():
+    saved = {**UK_JOB, "extra_answers": [("require sponsorship", "Yes")]}
+    home = "Will you now or in the future require sponsorship for a visa to remain in your current location?"
+    assert _sel(home, ["Yes", "No"], saved) == "No"
+    assert _sel("Will you require sponsorship to work in the UK?", ["Yes", "No"], saved) == "Yes"
+    # an answer saved for exactly this question, or a candidate who is no citizen there, still counts
+    own = {**saved, "extra_answers": [("visa to remain in your current location", "Yes")]}
+    assert _sel(home, ["Yes", "No"], own) == "Yes"
+    assert _sel(home, ["Yes", "No"], {**saved, "citizen_countries": set()}) == "Yes"
+
+
+@pytest.mark.parametrize("label", [
+    "In 2-3 lines, tell us about your experience: what you built, what language you used, and what you owned.",
+    "Tell us about the hardest production issue you've debugged. What was the root cause, and how did you find it?",
+    "In a paragraph, how would you build our index? Include where each part would live: RAM, SSD or object storage.",
+    "Tell us about the most painful on-call workflow you’ve personally experienced.",
+])
+def test_an_essay_prompt_never_gets_a_one_word_rule_answer(label):
+    job = {**UK_JOB, "languages": "English, Chinese", "extra_answers": [("on-call", "Yes")]}
+    assert ac.answer_question(Question("q", label, "text", True, []), job) is None
+    written = {**job, "extra_answers": [(label.split(",")[0].lower(), "I rebuilt the alert routing.")]}
+    assert ac.answer_question(Question("q", label, "text", True, []), written)["value"] == "I rebuilt the alert routing."
+
+
 def test_basis_of_right_to_work_picks_the_sponsorship_statement():
     # BeyondTrust: "No" fuzzy-matched "…work permit NOT requiring sponsorship".
     opts = ["I have the right to work in the country of employment on a permanent basis",

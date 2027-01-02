@@ -455,6 +455,60 @@ _LOCATED_IN_JOB_Q = re.compile(
     r"(job|role|position|opening)")
 
 
+def _work_question(lbl: str) -> tuple[bool, bool]:
+    """Does the question mention (sponsorship, authorization to work)?"""
+    # "Will you require a work permit…" is a sponsorship question, not "do you
+    # have the right to work" — opposite answers.
+    # A sponsorship note in parentheses is fine print, not what is asked
+    # ("…eligible to work where you're planning to work from? (…we are not able
+    # to sponsor visas…)" — Enveritas), unless it qualifies the question
+    # ("…authorized to work in the U.S. (without sponsorship)?").
+    sponsor = re.search(r"sponsor|visa|(require|need)\b.*\bwork permit", re.sub(r"\([^)]*\)?", " ", lbl)) \
+        or re.search(r"\bwithout\b[^.?]{0,40}\b(sponsor|visa)", lbl)
+    auth_q = re.search(r"authori[sz]ed|eligible to work|legally (able|permitted|allowed)|"
+                       r"right to work|work permit", lbl)
+    # "Are you party to an agreement that restricts your right to work for us?"
+    # is a non-compete question, not work authorization (Western Digital, live).
+    if re.search(r"restrict|non-?compete|non-?solicit", lbl):
+        return False, False
+    return bool(sponsor), bool(auth_q)
+
+
+def _work_facts(lbl: str, profile: dict) -> tuple[bool, bool] | None:
+    """(authorized, needs sponsorship) in the country the question is about;
+    None when that country can't be told."""
+    ok = _authorized_for(lbl, profile)
+    if ok is _UNKNOWN:
+        return None
+    # Not authorized in the country at hand means "not authorized there" and
+    # "would need sponsorship there" — never the blanket flags.
+    needs = bool(profile.get("needs_sponsorship")) if ok is not False else True
+    jc = profile.get("job_countries") or set()
+    if ok is True and _RESIDENCE_Q.search(lbl) and "*" not in jc \
+            and not (jc & _home_countries(profile)):
+        # Asked about where you live, for a job in another country: the
+        # needs_sponsorship flag is about the job's country, not home.
+        # (A job at home keeps it: authorized now on a visa can still
+        # need sponsorship later — Intel / F-1.)
+        needs = False
+    if needs and _sponsor_free(lbl, profile):
+        # A citizen / permanent resident of the country at hand never needs
+        # sponsorship there — nor for a worldwide-remote job done from home
+        # (Enveritas, live 2026-12-22: "Yes - I will require sponsorship"
+        # for a Taiwan citizen on a "Global - Remote Work" job).
+        needs = False
+    authorized = bool(profile.get("work_authorized", True)) if ok is None else ok
+    return authorized, needs
+
+
+def work_status(label: str, profile: dict) -> tuple[bool, bool] | None:
+    """``_work_facts`` when ``label`` asks about authorization or sponsorship."""
+    lbl = asked_text(label).lower()
+    if re.search(r"\bcitizen\b|permanent resident|green card|asylee|refugee", lbl) and "sponsor" not in lbl:
+        return None
+    return _work_facts(lbl, profile) if any(_work_question(lbl)) else None
+
+
 def rule_answer(label: str, profile: dict):
     """Heuristic answer for a custom question label, or None when unsure. The
     caller maps the answer onto a select's options when the field is a select.
@@ -484,6 +538,14 @@ def _answer_asked(label: str, profile: dict):
             return "Yes"
         return yes_no(bool(jc) and here <= jc) if jc else "__skip__"
     own = saved_answer(label, profile.get("extra_answers"))
+    home = _home_countries(profile)
+    if own == "Yes" and "sponsor" in lbl and _RESIDENCE_Q.search(lbl) and not countries_in(lbl) \
+            and home and home <= (profile.get("citizen_countries") or set()) \
+            and not saved_answer(label, [(k, a) for k, a in profile["extra_answers"] if _RESIDENCE_Q.search(k.lower())]):
+        # A saved "require sponsorship: Yes" is about the job's country. In your
+        # own, as a citizen, you never need it ("…a visa to remain in your
+        # current location?": SplitMetrics, found before submitting 2027-01-02).
+        return "No"
     if own is not None:
         return own
     prof = _profile_answer(label, profile)
@@ -502,42 +564,17 @@ def _answer_asked(label: str, profile: dict):
     if re.search(r"\bcitizen\b|permanent resident|green card|asylee|refugee", lbl) \
             and not re.search(r"sponsor", lbl):
         return None
-    # "Will you require a work permit…" is a sponsorship question, not "do you
-    # have the right to work" — opposite answers.
-    # A sponsorship note in parentheses is fine print, not what is asked
-    # ("…eligible to work where you're planning to work from? (…we are not able
-    # to sponsor visas…)" — Enveritas), unless it qualifies the question
-    # ("…authorized to work in the U.S. (without sponsorship)?").
-    sponsor = re.search(r"sponsor|visa|(require|need)\b.*\bwork permit", re.sub(r"\([^)]*\)?", " ", lbl)) \
-        or re.search(r"\bwithout\b[^.?]{0,40}\b(sponsor|visa)", lbl)
-    auth_q = re.search(r"authori[sz]ed|eligible to work|legally (able|permitted|allowed)|"
-                       r"right to work|work permit", lbl)
-    # "Are you party to an agreement that restricts your right to work for us?"
-    # is a non-compete question, not work authorization (Western Digital, live).
-    if re.search(r"restrict|non-?compete|non-?solicit", lbl):
-        sponsor = auth_q = None
+    sponsor, auth_q = _work_question(lbl)
     if sponsor or auth_q:
-        ok = _authorized_for(lbl, profile)
-        if ok is _UNKNOWN:
+        facts = _work_facts(lbl, profile)
+        if facts is None:
             return "__skip__"
-        # Not authorized in the country at hand means "not authorized there" and
-        # "would need sponsorship there" — never the blanket flags.
-        needs = bool(profile.get("needs_sponsorship")) if ok is not False else True
-        jc = profile.get("job_countries") or set()
-        if ok is True and _RESIDENCE_Q.search(lbl) and "*" not in jc \
-                and not (jc & _home_countries(profile)):
-            # Asked about where you live, for a job in another country: the
-            # needs_sponsorship flag is about the job's country, not home.
-            # (A job at home keeps it: authorized now on a visa can still
-            # need sponsorship later — Intel / F-1.)
-            needs = False
-        if needs and _sponsor_free(lbl, profile):
-            # A citizen / permanent resident of the country at hand never needs
-            # sponsorship there — nor for a worldwide-remote job done from home
-            # (Enveritas, live 2026-12-22: "Yes - I will require sponsorship"
-            # for a Taiwan citizen on a "Global - Remote Work" job).
-            needs = False
-        authorized = bool(profile.get("work_authorized", True)) if ok is None else ok
+        authorized, needs = facts
+        if not authorized and re.search(r"\b(have|hold|possess)\b[^?.]{0,20}\bvisa\b", lbl) \
+                and not re.search(r"sponsor", lbl):
+            # "Do you have a visa to support your right to work in the UK?" is
+            # not "do you need one" (Runna, found before submitting 2027-01-02).
+            return "No"
         # "Will you require sponsorship…" asks about sponsorship; "Are you
         # authorized to work … without sponsorship?" about authorization.
         if sponsor and "without" not in lbl and re.search(r"\b(require|need|will you|do you)\b", lbl):

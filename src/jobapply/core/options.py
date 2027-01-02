@@ -39,6 +39,47 @@ def match_option(options: list[str], want: str) -> str | None:
     return None
 
 
+_NOT_AUTHORIZED = re.compile(
+    r"\b(not|no|never|lack|don['’]?t)\b[^.;,]{0,40}\b(authori[sz]\w*|eligib\w*|rights?|permit(ted)?|legal(ly)?|entitled)\b", re.I)
+_AUTHORIZED = re.compile(
+    r"\b(yes|i have|i am|i['’]m|i hold|already have|currently (have|hold))\b[^.;]{0,50}"
+    r"\b(authori[sz]\w*|eligib\w*|rights?|permit(ted)?|legal(ly)?|entitled|citizen|permanent resident)\b", re.I)
+_NEEDS_NO_SPONSOR = re.compile(
+    r"\b(not|never|don['’]?t|won['’]?t)\b[^.;,]{0,25}\b(require|need)|\bwithout\b[^.;,]{0,40}\b(sponsor|visa)|"
+    r"\bno\b[^.;,]{0,15}\bsponsor", re.I)
+_NEEDS_SPONSOR = re.compile(r"\b(require|need)s?\b[^.;]{0,60}\b(sponsor\w*|visa|work permit)", re.I)
+
+
+def work_status_claims(option: str) -> tuple[bool | None, bool | None]:
+    """What a statement option says: (authorized to work, needs sponsorship),
+    None for what it leaves out. "I have the right to work … based on a valid
+    work permit and do not need a company to sponsor my visa" → (True, False)."""
+    if _NOT_AUTHORIZED.search(option):
+        # "not authorized … without sponsorship" says nothing on top of that.
+        rest = re.sub(r"\bwithout\b.*", "", option, flags=re.I)
+        authorized: bool | None = False
+    else:
+        rest, authorized = option, True if _AUTHORIZED.search(option) else None
+    if _NEEDS_NO_SPONSOR.search(rest):
+        return authorized, False
+    return authorized, True if _NEEDS_SPONSOR.search(rest) else None
+
+
+def contradicts_work_status(option: str, authorized: bool, needs_sponsorship: bool) -> bool:
+    said = work_status_claims(option)
+    return any(s is not None and s != fact for s, fact in zip(said, (authorized, needs_sponsorship), strict=True))
+
+
+def work_status_option(options: list[str], authorized: bool, needs_sponsorship: bool) -> str | None:
+    """The one option whose statement fits the facts and says the most; None
+    when two fit equally well."""
+    fits = [(sum(c is not None for c in work_status_claims(o)), o) for o in options
+            if not contradicts_work_status(o, authorized, needs_sponsorship)]
+    best = max((n for n, _ in fits), default=0)
+    top = [o for n, o in fits if n == best]
+    return top[0] if best and len(top) == 1 else None
+
+
 def identity_option(options: list[str], want: str) -> str | None:
     """``match_option`` for a self-identification question, where a near match is
     a false statement: the option itself, or the only one that starts with
