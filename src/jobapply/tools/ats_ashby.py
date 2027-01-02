@@ -372,11 +372,12 @@ def fill(page, answers: list[dict], log, net: SubmitWatch | None = None) -> list
                 city = (location_parts(value) or [value])[0]
                 if not pick_autocomplete(page, box.locator("input").first, city, "[role='option']",
                                          want=value, also=(city,)):
-                    # "Please select your current country of residence" may list
-                    # countries only (SplitMetrics, live 2027-01-02).
-                    country = home_country(value) if re.search(r"\bcountry\b", label, re.I) else ""
+                    # Some boards set the field to countries only, whatever its
+                    # label says (SplitMetrics, Block Labs, live 2027-01-02).
+                    # ``whole``: never "Taiwan, Eastern Cape, South Africa".
+                    country = home_country(value)
                     if not country or not pick_autocomplete(page, box.locator("input").first, country,
-                                                            "[role='option']", want=country):
+                                                            "[role='option']", want=country, whole=True):
                         failed.append(label)
             elif kind == "date":
                 el = box.locator("input").first

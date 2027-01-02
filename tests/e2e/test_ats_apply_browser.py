@@ -386,13 +386,15 @@ def test_ashby_fills_real_form_and_confirms(site, page, resume):
     assert any(k.startswith("I acknowledge") for k in acks) and "I confirm I have read the above." in acks
 
 
-@pytest.mark.parametrize("label, status", [
-    ("Please select your current country of residence", "submitted"), ("Location", "failed")])
-def test_ashby_location_picker_listing_countries_only(site, page, resume, label, status):
-    """SplitMetrics, live 2027-01-02: typing the city found nothing."""
+@pytest.mark.parametrize("label, places, status", [
+    ("Please select your current country of residence", ["United Kingdom", "United States"], "submitted"),
+    ("Location", ["United Kingdom", "United States"], "submitted"),
+    ("Location", ["United States, Eastern Cape, South Africa"], "failed")])  # a namesake, not the country
+def test_ashby_location_picker_listing_countries_only(site, page, resume, label, places, status):
+    """SplitMetrics, Block Labs, live 2027-01-02: typing the city found nothing."""
     adapter, job, answers = _ashby_job(site, resume)
     next(a for a in answers if a["kind"] == "location")["label"] = label
-    page.add_init_script("window.__places = ['United Kingdom', 'United States'];")
+    page.add_init_script(f"window.__places = {json.dumps(places)};")
     entry = adapter.apply(page, job, answers, dry_run=False, log=print)
     assert entry["status"] == status, entry.get("reason")
     if status == "submitted":
