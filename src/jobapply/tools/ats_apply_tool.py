@@ -406,11 +406,12 @@ def tick(locator) -> None:
 
 
 def pick_autocomplete(page, input_locator, typed: str, option_selector: str,
-                      want: str = "", also: tuple[str, ...] = ()) -> bool:
+                      want: str = "", also: tuple[str, ...] = (), whole: bool = False) -> bool:
     """Type into an async autocomplete and click the suggestion matching
     ``want`` (then each of ``also``, e.g. just the city). With no ``want`` the
     first suggestion is taken. Returns False — clicking nothing — when no
-    suggestion appears or none matches: a stranger's option is never picked."""
+    suggestion appears or none matches: a stranger's option is never picked.
+    ``whole`` takes only an option that is exactly ``want``."""
     from src.jobapply.tools.ats_common import match_option
     input_locator.click(timeout=5000)
     try:
@@ -430,6 +431,8 @@ def pick_autocomplete(page, input_locator, typed: str, option_selector: str,
         return False
     if want:
         def _match(w: str) -> str | None:
+            if whole:
+                return next((t for t in texts if t.lower() == w.strip().lower()), None)
             # A fallback like a bare city prefers "Taipei, Taipei City, TWN"
             # (first part == the city) over a shorter "Taipei County, TWN".
             exact_head = [t for t in texts if t.split(",")[0].strip().lower() == w.strip().lower()]
