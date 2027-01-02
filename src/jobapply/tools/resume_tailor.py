@@ -968,14 +968,16 @@ def _same_words(a: str, b: str) -> bool:
     return SequenceMatcher(None, words(a), words(b), autojunk=False).ratio() >= 0.97
 
 
-def tailored_name(profile: dict) -> str:
-    """The file name a recruiter sees: ``<First>_<Last>_Resume.pdf``."""
+def tailored_name(profile: dict, tag: str = "") -> str:
+    """The file name a recruiter sees: ``<First>_<Last>_Resume.pdf``, or
+    ``…_Resume_<tag>.pdf`` where files must be told apart (``job_resumes``)."""
     name = "_".join(re.sub(r"[^\w-]+", "-", (profile.get(k) or "").strip())
                     for k in ("first_name", "last_name")).strip("_-") or "Candidate"
-    return f"{name}_Resume.pdf"
+    tag = re.sub(r"[^A-Za-z0-9-]+", "-", tag or "").strip("-")
+    return f"{name}_Resume_{tag}.pdf" if tag else f"{name}_Resume.pdf"
 
 
-def tailored_pdf(text: str, profile: dict, job_data: dict, browser_type) -> str:
+def tailored_pdf(text: str, profile: dict, job_data: dict, browser_type, tag: str = "") -> str:
     """``text`` as a PDF (``tailored_name``) in its own folder beside the text copies; "" on any failure or when the PDF
     doesn't read back as the same text. Never raises.
 
@@ -994,7 +996,7 @@ def tailored_pdf(text: str, profile: dict, job_data: dict, browser_type) -> str:
                 break
             except FileExistsError:
                 continue
-        path = os.path.join(folder, tailored_name(profile))
+        path = os.path.join(folder, tailored_name(profile, tag))
         browser = browser_type.launch(headless=True)
         try:
             page = browser.new_page()

@@ -159,7 +159,7 @@ describe('submit builds the payload per job type', () => {
     assert.equal(body.name, 'Tasker 提案: 110,101001 (dry-run)');
     assert.deepEqual(body.payload, {
       category_ids: '110,101001', min_charge: 2000, max_charge: 3000, max_cases: 5, dry_run: true,
-      task_filter: 'python', ...LLM,
+      tailor_resume: false, task_filter: 'python', ...LLM,
     });
 
     const cases = [
@@ -180,11 +180,12 @@ describe('submit builds the payload per job type', () => {
       val('tw104-keyword', ' python '); val('tw104-area', '台北'); val('tw104-max', '7');
       val('tw104-max-pages', ''); chk('tw104-remote', true); chk('tw104-dry-run', false);
       val('tw104-cover', ' 您好 '); val('tw104-filter', '');
+      chk('tw104-tailor', true); val('tw104-resume-path', ' /cv ');
     });
     assert.equal(body.name, '104 應徵: python');
     assert.deepEqual(body.payload, {
       keyword: 'python', max_applications: 7, max_pages: 10, remote: true, part_time: false,
-      dry_run: false, area: '台北', cover_letter: '您好', ...LLM,
+      dry_run: false, tailor_resume: true, resume_path: '/cv', area: '台北', cover_letter: '您好', ...LLM,
     });
     fetchMock.reset();
     assert.equal(await submitAs('tw104_apply'), null);
@@ -196,7 +197,7 @@ describe('submit builds the payload per job type', () => {
     assert.equal(body.name, 'LinkedIn 應徵: FDE (dry-run)');
     assert.deepEqual(body.payload, {
       keywords: 'FDE', years_experience: 3, max_applications: 5, max_pages: 10, remote: false,
-      expand_keywords: false, include_external: false, external_only: false, dry_run: true, location: 'Taiwan', nationality: 'Taiwanese',
+      expand_keywords: false, include_external: false, external_only: false, dry_run: true, tailor_resume: false, location: 'Taiwan', nationality: 'Taiwanese',
       task_filter: 'AI, software, backend, python, cloud, infra', ...LLM,
     });
   });
@@ -212,7 +213,7 @@ describe('submit builds the payload per job type', () => {
     assert.equal(body.name, 'LinkedIn 應徵: Forward Deployed Engineer, AI Engineer');
     assert.deepEqual(body.payload, {
       keywords: 'Forward Deployed Engineer, AI Engineer', years_experience: 0, max_applications: 5,
-      max_pages: 3, remote: true, expand_keywords: true, include_external: true, external_only: true, dry_run: false, phone: '0912',
+      max_pages: 3, remote: true, expand_keywords: true, include_external: true, external_only: true, dry_run: false, tailor_resume: false, phone: '0912',
       job_types: 'part-time, contract', ...LLM,
     });
     fetchMock.reset();
@@ -454,7 +455,7 @@ describe('rerun', () => {
       id: 11, name: 'LI <old>', job_type: 'linkedin_apply',
       payload: JSON.stringify({
         keywords: 'FDE', expand_keywords: true, years_experience: 0, max_applications: 9,
-        remote: true, dry_run: false, nationality: 'Japanese', resume_path: '/r.pdf', job_types: 'part-time',
+        remote: true, dry_run: false, nationality: 'Japanese', resume_path: '/r.pdf', tailor_resume: true, api_only: 'kept', job_types: 'part-time',
         include_external: true, external_only: true, llm_provider: 'anthropic', llm_model: 'claude-sonnet-5-5',
       }),
     });
@@ -477,7 +478,9 @@ describe('rerun', () => {
     assert.equal($('li-max-pages').value, '10');
     assert.equal($('llm-provider').value, 'anthropic');
     assert.equal($('llm-model').value, 'claude-sonnet-5-5');
-    assert.deepEqual(jobs.rerunCtx, { jobId: 11, jobName: 'LI <old>', jobType: 'linkedin_apply', extras: { resume_path: '/r.pdf' } });
+    assert.deepEqual(jobs.rerunCtx, { jobId: 11, jobName: 'LI <old>', jobType: 'linkedin_apply', extras: { api_only: 'kept' } });
+    assert.equal($('li-tailor').checked, true);
+    assert.equal($('li-resume-path').value, '/r.pdf');
     assert.equal($('rerun-banner').querySelector('strong').textContent, 'LI <old>');
 
     // Submitting carries the non-form key over; form-owned keys reflect the form.
@@ -485,7 +488,9 @@ describe('rerun', () => {
     chk('li-expand', false);
     await submit();
     const body = jobPosts().at(-1).body;
+    assert.equal(body.payload.api_only, 'kept');
     assert.equal(body.payload.resume_path, '/r.pdf');
+    assert.equal(body.payload.tailor_resume, true);
     assert.equal(body.payload.keywords, 'AI Engineer');
     assert.equal(body.payload.expand_keywords, false);
     assert.equal(body.payload.llm_provider, 'anthropic');

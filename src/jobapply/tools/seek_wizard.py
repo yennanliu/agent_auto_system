@@ -229,13 +229,16 @@ class SessionError(RuntimeError):
 
 def walk_wizard(driver, job: dict, plan_fn: Callable[[list[Question]], tuple[list[dict], list[str]]],
                 *, cover_letter: str = "", resume_name: str = "", dry_run: bool = True,
-                on_submit: Callable[[], bool] | None = None, log: Callable = noop) -> dict:
+                on_submit: Callable[[], bool] | None = None, log: Callable = noop,
+                resume_file: Callable[[], str] | None = None) -> dict:
     """Walk one Quick Apply wizard. ``driver`` does the browser work
     (``open``, ``snapshot``, ``choose_documents``, ``fill``, ``click``,
     ``wait_success``); this function decides. Returns a result entry whose
     ``status`` is prepared · submitted · unconfirmed · skipped · failed ·
     session_expired · blocked. ``on_submit`` is called immediately before the
-    Submit click (the ledger marks the job "pending"); False → not sent."""
+    Submit click (the ledger marks the job "pending"); False → not sent.
+    ``resume_file()`` makes this job's tailored résumé ("" = none); it is uploaded at
+    the documents step, except in a dry run (Seek keeps uploads)."""
     entry = {k: job.get(k, "") for k in ("job_id", "url", "title", "company", "location")}
     driver.open(job)
     last = None
@@ -276,6 +279,12 @@ def walk_wizard(driver, job: dict, plan_fn: Callable[[list[Question]], tuple[lis
             for note in driver.choose_documents(resume_name=resume_name,
                                                 cover_letter=_personalise(cover_letter, job)) or []:
                 log(f"  · {note}")
+            if resume_file is not None and "resume_tailored" not in entry:
+                path = resume_file()
+                sent = bool(path) and (dry_run or driver.upload_resume(path))
+                entry.update(resume_tailored=sent, **({"resume_file": path} if sent else {}))
+                log("  · tailored résumé: " + ("made, not uploaded (dry run)" if sent and dry_run
+                                               else "uploaded" if sent else "not used — a saved one is sent"))
             if repeats == 1 and form_errors(html):
                 return {**entry, "status": "skipped", "submitted": False,
                         "reason": "documents step rejected: " + "; ".join(form_errors(html))}

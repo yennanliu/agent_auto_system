@@ -1,4 +1,5 @@
 import json
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -9,6 +10,7 @@ from src.automation.progress import append_log
 from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.crews.linkedin_keyword_crew.crew import LinkedInKeywordCrew
 from src.jobapply.crews.linkedin_relevance_crew.crew import LinkedInRelevanceCrew
+from src.jobapply.flows.greenhouse_apply_flow import job_resumes, report_tailoring
 from src.jobapply.tools.linkedin_apply_tool import (
     MAX_SEARCH_TERMS,
     run_linkedin_apply,
@@ -63,6 +65,9 @@ class LinkedInApplyState(BaseModel):
     nationality: str = "Taiwanese"  # default answer to nationality/citizenship questions
     years_experience: int = 3      # default answer to "years of experience" questions
     task_filter: str = ""          # optional 2nd gate: LLM relevance filter (nat-lang)
+    tailor_resume: bool | None = None  # upload a résumé rewritten for each job; None = the admin switch
+    resume_path: str = ""          # résumé file / folder to tailor from (default ATS_RESUME_PATH)
+    tailor_job_type: ClassVar[str] = "linkedin_apply"
     max_applications: int = 5
     max_pages: int = 10
     dry_run: bool = True           # safety: don't click final Submit unless explicitly false
@@ -146,6 +151,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             relevance_fn = RelevanceGate(
                 ask_judge, _parse_verdict, lambda m: append_log(self.state.run_id, m))
 
+        resumes = None if self.state.external_only else job_resumes(self.state, _get_llm, meter)
         append_log(self.state.run_id, "Loading LinkedIn session and scanning jobs...")
         result = run_linkedin_apply(
             keywords=terms,
@@ -161,6 +167,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             include_external=self.state.include_external,
             external_only=self.state.external_only,
             relevance_fn=relevance_fn,
+            **({"resumes": resumes} if resumes else {}),
             log=lambda m: append_log(self.state.run_id, m),
         )
 
@@ -170,6 +177,7 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             resolve_external(result, log=lambda m: append_log(self.state.run_id, m))
 
         report_gate(result, relevance_fn)
+        report_tailoring(result, resumes)
         self.state.usage = meter.total
         append_log(self.state.run_id, "LinkedIn apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

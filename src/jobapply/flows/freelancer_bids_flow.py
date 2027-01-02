@@ -10,6 +10,7 @@ with a drafted proposal and a suggested bid to review and paste.
 import json
 import os
 import re
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -19,7 +20,7 @@ from src.automation.flows.utils import UsageMeter, kickoff_crew
 from src.automation.progress import append_log
 from src.jobapply.crews.freelancer_proposal_crew.crew import FreelancerProposalCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
-from src.jobapply.flows.greenhouse_apply_flow import _parse_verdict
+from src.jobapply.flows.greenhouse_apply_flow import _parse_verdict, job_resumes
 from src.jobapply.tools import freelancer_tool as ft
 
 _SKIP_RE = re.compile(r"^\s*SKIP\s*:\s*(.*)", re.I | re.S)
@@ -32,6 +33,15 @@ def parse_proposal(text: str) -> tuple[str, str]:
     if m:
         return "", (m.group(1).strip().splitlines() or ["background doesn't fit"])[0][:200]
     return text, ""
+
+
+def with_resume(background: str, resumes, title: str, post: str) -> str:
+    """The writer's facts: the background, plus the résumé for this post when
+    tailoring is on."""
+    resume = resumes.facts(title, post) if resumes else ""
+    if not resume:
+        return background
+    return f"{background}\n\nRésumé:\n{resume}"
 
 
 def _money_range(lo, hi, sign: str) -> str:
@@ -60,6 +70,11 @@ class FreelancerBidsState(BaseModel):
     max_bids: int = 50                 # skip projects with more bids than this (0 = any)
     max_drafts: int = 5                # proposals to draft this run
     candidate_background: str = ""     # the only facts the drafts may use (required)
+    # Rewrite the résumé for each post and give it to the proposal writer as facts.
+    # None = the admin switch.
+    tailor_resume: bool | None = None
+    resume_path: str = ""              # résumé file / folder (default ATS_RESUME_PATH)
+    tailor_job_type: ClassVar[str] = "freelancer_bids"
     proposal_template: str = ""        # optional reusable text (links / sign-off kept)
     task_filter: str = ""              # optional LLM relevance gate
     # Opt-in: place each drafted bid with the user's token (FREELANCER_OAUTH_TOKEN).
@@ -105,6 +120,7 @@ class FreelancerBidsFlow(FlowMixin, Flow[FreelancerBidsState]):
             log(f"No LLM available ({exc}).")
 
         meter.track(llm)
+        resumes = job_resumes(st, lambda: llm, meter)
 
         def _kick(crew_cls, inputs):
             result = kickoff_crew(crew_cls(llm=llm).crew(), inputs)
@@ -153,7 +169,8 @@ class FreelancerBidsFlow(FlowMixin, Flow[FreelancerBidsState]):
                     "project_title": p["title"], "project_budget": budget_text(p),
                     "project_skills": ", ".join(p["skills"]) or "(none tagged)",
                     "project_description": p["description"][:3000] or "(no description)",
-                    "candidate_background": st.candidate_background,
+                    "candidate_background": with_resume(
+                        st.candidate_background, resumes, p["title"], p["description"]),
                     "proposal_template": st.proposal_template.strip() or "(none)",
                     "previous_error": st.previous_error or "(none)"})
             except Exception as exc:  # noqa: BLE001 — one project never sinks the run
@@ -187,6 +204,8 @@ class FreelancerBidsFlow(FlowMixin, Flow[FreelancerBidsState]):
 
         if bid_client is not None:
             bid_client.close()
+        if resumes:
+            warnings.extend(resumes.warnings)
         st.usage = meter.total
         placed = sum(1 for d in drafted if (d.get("bid") or {}).get("status") == "placed")
         sent = f"{placed} bid(s) placed" if st.submit_bids else "not submitted"

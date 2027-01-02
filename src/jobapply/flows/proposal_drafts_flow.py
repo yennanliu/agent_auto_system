@@ -11,6 +11,7 @@ on the outside world (``side_effects="none"``).
 import json
 import os
 import re
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -20,8 +21,8 @@ from src.automation.flows.utils import UsageMeter, kickoff_crew
 from src.automation.progress import append_log
 from src.jobapply.crews.freelancer_proposal_crew.crew import FreelancerProposalCrew
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
-from src.jobapply.flows.freelancer_bids_flow import parse_proposal
-from src.jobapply.flows.greenhouse_apply_flow import _parse_verdict
+from src.jobapply.flows.freelancer_bids_flow import parse_proposal, with_resume
+from src.jobapply.flows.greenhouse_apply_flow import _parse_verdict, job_resumes
 
 MAX_POSTS = 25
 _SEPARATOR_RE = re.compile(r"^\s*-{3,}\s*$", re.M)
@@ -80,6 +81,11 @@ class ProposalDraftsState(BaseModel):
     candidate_background: str = ""     # the only facts the drafts may use (required)
     platform: str = "Contra"           # where the posts are from (wording only)
     language: str = "English"          # language of the drafts
+    # Rewrite the résumé for each post and give it to the proposal writer as facts.
+    # None = the admin switch.
+    tailor_resume: bool | None = None
+    resume_path: str = ""              # résumé file / folder (default ATS_RESUME_PATH)
+    tailor_job_type: ClassVar[str] = "proposal_drafts"
     proposal_template: str = ""        # optional reusable text (links / sign-off kept)
     task_filter: str = ""              # optional LLM relevance gate
     max_drafts: int = 10
@@ -126,6 +132,7 @@ class ProposalDraftsFlow(FlowMixin, Flow[ProposalDraftsState]):
         llm, _p, _m = resolve_llm(st.llm_provider or None, st.llm_model or None, temperature=0.5)
 
         meter.track(llm)
+        resumes = job_resumes(st, lambda: llm, meter)
 
         def _kick(crew_cls, inputs):
             result = kickoff_crew(crew_cls(llm=llm).crew(), inputs)
@@ -159,7 +166,8 @@ class ProposalDraftsFlow(FlowMixin, Flow[ProposalDraftsState]):
                     "project_budget": "(see the description)",
                     "project_skills": "(not tagged; see the description)",
                     "project_description": post["description"][:3000] or "(no description)",
-                    "candidate_background": st.candidate_background,
+                    "candidate_background": with_resume(
+                        st.candidate_background, resumes, post["title"], post["description"]),
                     "proposal_template": st.proposal_template.strip() or "(none)",
                     "previous_error": st.previous_error or "(none)"})
             except Exception as exc:  # noqa: BLE001 — one post never sinks the run
@@ -173,6 +181,8 @@ class ProposalDraftsFlow(FlowMixin, Flow[ProposalDraftsState]):
             drafted.append({**_brief(post), "proposal": proposal})
             log(f"✓ drafted: {post['title'][:60]}")
 
+        if resumes:
+            warnings.extend(resumes.warnings)
         st.usage = meter.total
         summary = (f"{len(posts)} post(s) read, {len(drafted)} proposal(s) drafted, "
                    f"{len(skipped)} skipped.")

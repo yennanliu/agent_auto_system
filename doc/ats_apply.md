@@ -476,7 +476,32 @@ POST https://<tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs
 
 ## Tailored résumé (`tailor_resume`)
 
-Off by default. Where a form lets the candidate paste the résumé as plain text —
+Off by default. **Every apply type** can use it; which ones do is set in two places:
+
+1. **Admin → Résumé tailoring**: one switch per automation, plus one per platform inside
+   `ats_apply` (platform switches are on, so they follow the `ats_apply` one). Stored in the
+   DB, used from the next run on, no restart (`settings_store.resume_tailor_on`).
+2. **The run**: `tailor_resume` true / false wins over the switch; left out of the payload
+   (an API call, an older scheduled job), the switch decides. For `ats_apply`,
+   `tailor_platforms` ("ashby, workday") replaces the platform switches for that run.
+
+| Site | What it gets |
+|---|---|
+| Greenhouse | the text, pasted ("Enter manually") |
+| Ashby, Workable, Recruitee, Teamtailor, Lever | the PDF replaces the planned résumé upload, once every question has an answer |
+| Workday, SmartRecruiters | the PDF, uploaded on the wizard's résumé page |
+| LinkedIn Easy Apply | the PDF, uploaded at the résumé step. LinkedIn keeps uploads: the file name carries the job id (`…_Resume_ref<id>.pdf`) and the picker never sends one job's file to another |
+| Seek / JobStreet | the PDF, uploaded at the documents step (same naming) |
+| 104 | no upload exists, only résumés saved on the site: up to 5 of the most relevant checked bullets go below the 自我推薦信, never changing the letter, within its 2,000 characters |
+| Tasker, Freelancer, proposal drafts | no résumé on the site: the text (without email or phone) is the proposal writer's extra facts |
+
+On LinkedIn and Seek a **dry run** makes the PDF but does not upload it. Any failure — no
+job description, a rewrite that fails the fact check, an upload the page never lists — uses
+what the run would send without tailoring. `tools/job_resumes.py` holds the shared part.
+The LinkedIn and Seek upload steps are tested on local stand-in pages only, not yet on the
+live sites.
+
+How the rewrite works: where a form lets the candidate paste the résumé as plain text —
 today Greenhouse's **Enter manually** beside the upload (`resume_text`), in both
 `greenhouse_apply` and `ats_apply` — the LLM (`ResumeTailorCrew`) rewrites the
 résumé for that one job and the filler pastes it instead of uploading the
@@ -486,8 +511,7 @@ make sure an ATS extracts the same words, and uploaded as
 `<First>_<Last>_Resume.pdf` (kept under `data/tailored_resumes/pdf/`;
 `applied[].resume_tailored` / `resume_file`). In a resumed draft the
 tailored PDF replaces a file named like one in the résumé library (left by an
-earlier run); any other attachment is kept. Lever / Ashby / Workable / … keep uploading the picked library
-variant (see below).
+earlier run); any other attachment is kept.
 
 **What the rewrite is for** — the three readers of a résumé, in one LLM call:
 
@@ -592,7 +616,8 @@ role variants of the same résumé, e.g. `swe_template.pdf`, `ai_eng_template.pd
   job description (Greenhouse); no signal ("Staff Engineer") → the swe variant.
   Logged as `📄 résumé for '<title>': <file> (title: …)`; `applied[].resume` names it.
 - **File forms** (Lever, Ashby, Workable, Recruitee, Teamtailor, SmartRecruiters,
-  Workday, Seek link-outs) upload the picked variant.
+  Workday, Seek link-outs) upload the picked variant, or its tailored PDF with
+  `tailor_resume` on.
 - **Paste forms** with `tailor_resume` on rewrite the picked variant and receive the
   other variants as supplementary facts — the rewrite may borrow a bullet or skill
   from them. `accept()` checks numbers and JD skills against the union of the

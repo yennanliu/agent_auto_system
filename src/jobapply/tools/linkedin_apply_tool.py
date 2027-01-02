@@ -168,6 +168,7 @@ def run_linkedin_apply(
     log: Callable[[str], None] | None = None,
     state_path: str | None = None,
     posting_fn: Callable | None = None,
+    resumes=None,
 ) -> dict:
     """Load the saved LinkedIn session and auto-apply to Easy Apply jobs matching
     a keyword.
@@ -188,7 +189,10 @@ def run_linkedin_apply(
     job at all — so LinkedIn's daily Easy Apply limit can't stop the scan — and
     ``max_applications`` then counts the external jobs on an ATS ``ats_apply``
     supports: feed ``ats_boards`` to an ``ats_apply`` step to apply to them.
-    ``posting_fn(page, job_id) -> dict`` overrides the posting lookup (tests)."""
+    ``posting_fn(page, job_id) -> dict`` overrides the posting lookup (tests).
+
+    ``resumes`` (``job_resumes.JobResumes``) uploads a résumé rewritten for each job
+    at the form's résumé step; None keeps the résumés saved on LinkedIn."""
     from playwright.sync_api import sync_playwright
 
     log = log or _noop
@@ -439,7 +443,8 @@ def run_linkedin_apply(
                                         f"{ext['ats'] or 'employer site'} — listed in external[]")
                                 continue
 
-                            entry = _apply_to_job(page, job, profile, dry_run, log, warnings)
+                            entry = _apply_to_job(page, job, profile, dry_run, log, warnings,
+                                                  **({"resumes": resumes} if resumes else {}))
                             if entry.get("status") == _LIMIT_STATUS:
                                 limit_hit = True
                                 msg = ("LinkedIn daily Easy Apply limit reached — stopping; "

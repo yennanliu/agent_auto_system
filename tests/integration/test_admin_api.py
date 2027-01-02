@@ -173,6 +173,32 @@ async def test_set_eval_judge_unknown_model(client):
                              json={"provider": "gemini", "model": "gemini/nope"})).status_code == 400
 
 
+# ── Résumé tailoring switches ─────────────────────────────────────────────────
+
+async def test_resume_tailor_switches_drive_the_run_form_default(client):
+    data = (await client.get("/api/admin/resume-tailor")).json()["targets"]
+    on = {t["key"]: t["enabled"] for t in data}
+    assert on["linkedin_apply"] is False and on["ats_apply:lever"] is True
+    resp = await client.put("/api/admin/resume-tailor",
+                            json={"enabled": {"linkedin_apply": True, "ats_apply:lever": False}})
+    on = {t["key"]: t["enabled"] for t in resp.json()["targets"]}
+    assert on["linkedin_apply"] is True and on["ats_apply:lever"] is False and on["ats_apply"] is False
+    autos = {a["job_type"]: a for a in
+             (await client.get("/api/automations/manifest")).json()["automations"]}
+    assert autos["linkedin_apply"]["tailor_default"] is True
+    assert autos["seek_apply"]["tailor_default"] is False and "tailor_default" not in autos["web_scraper"]
+
+
+async def test_resume_tailor_rejects_an_unknown_switch(client):
+    resp = await client.put("/api/admin/resume-tailor", json={"enabled": {"nope": True}})
+    assert resp.status_code == 400 and "nope" in resp.json()["detail"]
+
+
+async def test_resume_tailor_switches_are_admin_only(user_client):
+    assert (await user_client.get("/api/admin/resume-tailor")).status_code == 403
+    assert (await user_client.put("/api/admin/resume-tailor", json={"enabled": {}})).status_code == 403
+
+
 # ── Per-automation run enforcement ────────────────────────────────────────────
 
 async def test_user_can_create_allowed_job(user_client):

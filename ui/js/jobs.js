@@ -20,6 +20,16 @@ import { CURRENT_USER } from './auth.js';
 
 // ── Form submit ───────────────────────────────────────────────────────────────
 
+// The résumé-tailoring inputs of a hand-written form. Always explicit, so the run does
+// what its form showed even if the admin switch changes later.
+function tailorFields(prefix) {
+  const path = document.getElementById(`${prefix}-resume-path`).value.trim();
+  return {
+    tailor_resume: document.getElementById(`${prefix}-tailor`).checked,
+    ...(path ? { resume_path: path } : {}),
+  };
+}
+
 runForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const jobType = document.getElementById('job-type').value;
@@ -113,6 +123,7 @@ runForm.addEventListener('submit', async (e) => {
       max_charge: maxCharge,
       max_cases: parseInt(document.getElementById('tasker-max-cases').value, 10) || 5,
       dry_run: document.getElementById('tasker-dry-run').checked,
+      ...tailorFields('tasker'),
       ...(template ? { proposal_template: template } : {}),
       ...(taskFilter ? { task_filter: taskFilter } : {}),
     };
@@ -131,6 +142,7 @@ runForm.addEventListener('submit', async (e) => {
       remote: document.getElementById('tw104-remote').checked,
       part_time: document.getElementById('tw104-part-time').checked,
       dry_run: document.getElementById('tw104-dry-run').checked,
+      ...tailorFields('tw104'),
       ...(area ? { area } : {}),
       ...(coverLetter ? { cover_letter: coverLetter } : {}),
       ...(taskFilter ? { task_filter: taskFilter } : {}),
@@ -156,6 +168,7 @@ runForm.addEventListener('submit', async (e) => {
       include_external: document.getElementById('li-include-external').checked,
       external_only: document.getElementById('li-external-only').checked,
       dry_run: document.getElementById('li-dry-run').checked,
+      ...tailorFields('li'),
       ...(location ? { location } : {}),
       ...(nationality ? { nationality } : {}),
       ...(phone ? { phone } : {}),
@@ -321,11 +334,13 @@ const RERUN_FIELD_MAP = {
     category_ids: 'tasker-categories', min_charge: 'tasker-min', max_charge: 'tasker-max',
     max_cases: 'tasker-max-cases', dry_run: 'tasker-dry-run',
     proposal_template: 'tasker-template', task_filter: 'tasker-filter',
+    tailor_resume: 'tasker-tailor', resume_path: 'tasker-resume-path',
   },
   tw104_apply: {
     keyword: 'tw104-keyword', area: 'tw104-area', max_applications: 'tw104-max',
     max_pages: 'tw104-max-pages', remote: 'tw104-remote', part_time: 'tw104-part-time',
     dry_run: 'tw104-dry-run', cover_letter: 'tw104-cover', task_filter: 'tw104-filter',
+    tailor_resume: 'tw104-tailor', resume_path: 'tw104-resume-path',
   },
   linkedin_apply: {
     keywords: 'li-keywords', location: 'li-location', nationality: 'li-nationality',
@@ -333,6 +348,7 @@ const RERUN_FIELD_MAP = {
     max_pages: 'li-max-pages', remote: 'li-remote', dry_run: 'li-dry-run', task_filter: 'li-filter',
     expand_keywords: 'li-expand', job_types: 'li-job-types', include_external: 'li-include-external',
     external_only: 'li-external-only',
+    tailor_resume: 'li-tailor', resume_path: 'li-resume-path',
   },
   email_collect: {
     query: 'lead-query', region: 'lead-region', industry: 'lead-industry', offer: 'lead-offer',

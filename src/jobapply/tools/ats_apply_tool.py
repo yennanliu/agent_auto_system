@@ -68,7 +68,7 @@ from src.jobapply.tools.ats_resolver import resolve_employers as find_employer_b
 from src.jobapply.tools.ats_router import SUPPORTED, BoardRef, parse_board_ref
 from src.jobapply.tools.resume_library import available as resume_available
 from src.jobapply.tools.resume_library import bind_resumes
-from src.jobapply.tools.resume_tailor import Tailor
+from src.jobapply.tools.resume_tailor import Tailor, tailored_pdf, tailored_text
 
 DEFAULT_LEDGER_PATH = "data/ats_applied.json"
 USER_AGENT = "agent-auto-system/ats-apply"
@@ -104,6 +104,15 @@ class Adapter:
     # runner skips load_form / plan and calls apply_live, which plans each step
     # in the browser with the same answer rules.
     plans_in_browser = False
+    # False when the adapter puts the tailored résumé in itself (Greenhouse pastes
+    # it, Workday and SmartRecruiters upload it mid-wizard); True = the runner swaps
+    # the planned résumé upload for the tailored PDF, using ``description()``.
+    swaps_resume_file = True
+
+    def description(self, client, job: dict) -> str:
+        """The job's full description (text or HTML), for tailoring the résumé.
+        "" when the platform gives none: the original file is then uploaded."""
+        return ""
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         """All open jobs on the board as ``[{platform, token, job_id, title,
@@ -175,6 +184,44 @@ def _skip_if_seen(seen: str | None, job: dict, jid: str, log: Callable) -> bool:
         job.update(status="skipped", reason="already applied (ledger)")
         log(f"↷ {jid}: already applied — next")
     return True
+
+
+def use_tailored_resume(adapter, client, page, job: dict, profile: dict, answers: list[dict],
+                        log: Callable) -> dict:
+    """Point the planned résumé upload at this job's tailored PDF. Returns the entry
+    fields to report ({} when tailoring is off or the form takes no résumé file).
+    Called once every question has an answer, so a skipped job costs no LLM call."""
+    original = profile.get("resume_path")
+    uploads = [a for a in answers if a.get("kind") == "file" and a.get("value") == original]
+    if profile.get("tailor_resume") is None or not original or not uploads \
+            or not getattr(adapter, "swaps_resume_file", False):
+        return {}
+    try:
+        jd = adapter.description(client, job)
+    except Exception as exc:  # noqa: BLE001 — tailoring must never cost the application
+        jd = ""
+        log(f"⚠ {job_ref(job)}: could not read the job description ({type(exc).__name__})")
+    path = tailored_file(page, job, profile, job.get("company") or "", jd, log)
+    for a in uploads if path else []:
+        a["value"] = path
+    return {"resume_tailored": bool(path), **({"resume_file": path} if path else {})}
+
+
+def tailored_file(page, job: dict, profile: dict, employer: str, description: str,
+                  log: Callable) -> str:
+    """The résumé tailored to this job as a PDF (``tailor_resume``), or "" to
+    use the original: no job description, a rewrite that failed the fact
+    check, or a PDF that couldn't be made. Never raises."""
+    if not description:
+        log("no job description to tailor the résumé to: using the original")
+        return ""
+    data = {"id": job["job_id"], "title": job["title"], "content": description,
+            "company_name": employer or job.get("company") or ""}
+    text = tailored_text(profile, data)
+    path = tailored_pdf(text, profile, data, page.context.browser.browser_type) if text else ""
+    if text and not path:
+        log("⚠ the tailored résumé couldn't be made into a PDF: using the original")
+    return path
 
 
 def discover_with_hint(adapter, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
@@ -578,6 +625,7 @@ def run_ats_apply(
     relevance_fn: Callable[[str, str], tuple[bool, str]] | None = None,
     answer_fn: Callable[[str, str, list[str], dict], str] | None = None,
     resume_tailor: Tailor | None = None,
+    tailor_on: Callable[[str], bool] | None = None,
     log: Callable[[str], None] | None = None,
     ledger_path: str | None = None,
     client=None,
@@ -754,8 +802,8 @@ def run_ats_apply(
             current_start=current_start,
         )
         # One résumé file, or a folder of role variants: one picked per job
-        # (uploaded as is; forms with a paste option — Greenhouse today — get
-        # it tailored when tailor_resume is on).
+        # (uploaded as is, or tailored to the job when tailor_resume is on and
+        # ``tailor_on(platform)`` doesn't leave this platform out).
         for_job = bind_resumes(resume_tailor, resume_path, profile, log, warnings)
         ledger = load_ledger(ledger_path)
         # "Have you applied to <Company> before?" is a fact the ledger knows.
@@ -839,6 +887,8 @@ def run_ats_apply(
                             return answer_fn(label, kind, options, _job) if answer_fn else ""
 
                         job_profile = for_job(job["title"])
+                        if tailor_on is not None and not tailor_on(job["platform"]):
+                            job_profile = {**job_profile, "tailor_resume": None}
                         if job_profile.get("resume_variant"):
                             job["resume"] = job_profile["resume_variant"]
 
@@ -878,7 +928,10 @@ def run_ats_apply(
                                     "answer — next (add them to extra_answers)")
                                 skipped.append(job)
                                 continue
+                            tailored = use_tailored_resume(adapter, client, _page(), job,
+                                                           job_profile, answers, log)
                             entry = adapter.apply(_page(), job, answers, dry_run, log)
+                            entry.update(tailored)
                         if job.get("resume"):
                             entry.setdefault("resume", job["resume"])
                         if entry.get("status") == "needs_verification":

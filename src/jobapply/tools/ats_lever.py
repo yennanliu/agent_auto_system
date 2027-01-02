@@ -112,6 +112,12 @@ class LeverAdapter(Adapter):
     manual_reason = ("its application form is protected by hCaptcha, which is never solved "
                      "automatically — open apply_url to apply by hand")
 
+    def __init__(self):
+        self._descriptions: dict[str, str] = {}     # job_id → description, from the listing
+
+    def description(self, client, job: dict) -> str:
+        return self._descriptions.get(job["job_id"], "")
+
     def manual_reason_for(self, job: dict, profile: dict | None = None) -> str | None:
         return None if os.getenv("ATS_LEVER_AUTO_APPLY", "0") == "1" else self.manual_reason
 
@@ -131,6 +137,9 @@ class LeverAdapter(Adapter):
                 continue
             cats = p.get("categories") or {}
             base = f"{_JOBS[ref.region]}/{ref.company}/{jid}"
+            self._descriptions[jid] = "\n".join([p.get("description") or "", *(
+                f"<p>{x.get('text') or ''}</p><ul>{x.get('content') or ''}</ul>"
+                for x in p.get("lists") or [])]).strip()
             jobs.append({
                 "platform": self.platform, "token": ref.company, "job_id": jid,
                 "region": ref.region,

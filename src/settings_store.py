@@ -37,6 +37,7 @@ _ENABLED_KEY = "enabled_automations"
 _LLM_KEY_PREFIX = "llm_key:"
 _EVAL_JUDGE_KEY = "eval_judge"
 _COVER_LETTERS_KEY = "tw104_cover_letters"
+_RESUME_TAILOR_KEY = "resume_tailor"
 
 _COVER_LETTER_MAX = 2000   # matches 104's own 自我推薦信 limit
 _COVER_LETTERS_MAX_COUNT = 50
@@ -208,6 +209,48 @@ def set_eval_judge(provider: str | None, model: str | None) -> None:
         delete_setting(_EVAL_JUDGE_KEY)
         return
     set_setting(_EVAL_JUDGE_KEY, json.dumps({"provider": provider, "model": model or None}))
+
+
+# ── Résumé tailoring, per automation ──────────────────────────────────────────
+
+def get_resume_tailor() -> dict[str, bool]:
+    """Every tailoring switch with its effective value. A type is off until an admin
+    turns it on; a part (one ATS platform) is on, so it follows its type."""
+    from src.automation import spec
+    try:
+        stored = json.loads(get_setting(_RESUME_TAILOR_KEY) or "{}")
+    except (ValueError, TypeError):
+        stored = {}
+    stored = stored if isinstance(stored, dict) else {}
+    return {t["key"]: bool(stored.get(t["key"], bool(t["part"])))
+            for t in spec.resume_tailor_targets()}
+
+
+def set_resume_tailor(values: dict[str, bool]) -> None:
+    """Change the switches named in ``values``; the rest keep theirs."""
+    current = get_resume_tailor()
+    unknown = sorted(set(values) - set(current))
+    if unknown:
+        raise ValueError(f"unknown résumé-tailoring switch: {', '.join(unknown)}")
+    set_setting(_RESUME_TAILOR_KEY, json.dumps({**current, **{k: bool(v) for k, v in values.items()}}))
+
+
+def resume_tailor_on(job_type: str, part: str = "") -> bool:
+    """The switch for a type, or for one part of it (regardless of the type's own)."""
+    return get_resume_tailor().get(f"{job_type}:{part}" if part else job_type, False)
+
+
+def with_tailor_defaults(entries: list[dict]) -> list[dict]:
+    """Manifest entries with the switches applied: ``tailor_default`` on the types that
+    tailor, and the same value as their ``tailor_resume`` field's default."""
+    switches = get_resume_tailor()
+    for e in entries:
+        if e["job_type"] in switches:
+            e["tailor_default"] = switches[e["job_type"]]
+            for f in e["fields"]:
+                if f["name"] == "tailor_resume":
+                    f["default"] = e["tailor_default"]
+    return entries
 
 
 # ── 104 cover-letter (自我推薦信) patterns ─────────────────────────────────────

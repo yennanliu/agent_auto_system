@@ -140,9 +140,29 @@ class AutomationSpec:
     # is UI-only for tokens. Enforced in src/side_effects.py.
     side_effects: str = "none"  # "none" | "external"
     safe_overrides: dict | None = field(default=None, hash=False, compare=False)
+    # Résumé tailoring: what the tailored résumé becomes on this site, in words for
+    # Admin → Résumé tailoring; "" = the type has no such step. ``resume_tailor_parts``
+    # are switches inside one type (ats_apply: one per platform). The switches are
+    # the run's default; see settings_store.resume_tailor_on.
+    resume_tailor: str = ""
+    resume_tailor_parts: tuple[tuple[str, str], ...] = ()
 
 
 REGISTRY: dict[str, AutomationSpec] = {}
+
+_TAILOR_HELP = ("Rewrites your résumé toward each job — reordering and rewording only, never adding facts. "
+                "Any problem falls back to what the run does without it. Default: Admin → Résumé tailoring.")
+
+
+def _tailor_field(what: str) -> Field:
+    return Field("tailor_resume", "checkbox", "Tailor résumé to each job (LLM)", default=False,
+                 help=f"{what} {_TAILOR_HELP}")
+
+
+_TAILOR_RESUME_PATH = Field(
+    "resume_path", "text", "Résumé File or Folder (for tailoring)", placeholder="/path/to/resumes",
+    help="On the server. Blank = ATS_RESUME_PATH from .env. A folder of role variants picks the one "
+         "matching each job.")
 
 # The apply types fold their results into the applications read model.
 _TRACK_APPLICATIONS = "src.jobapply.tracker:record_result"
@@ -273,6 +293,18 @@ def canaries() -> dict[str, Canary]:
     """job_type → drift canary, for the automations that declare one."""
     ensure_plugins_loaded()
     return {jt: s.canary for jt, s in REGISTRY.items() if s.canary is not None}
+
+
+def resume_tailor_targets() -> list[dict]:
+    """Every résumé-tailoring switch: ``[{key, job_type, part, label, how}]``, a
+    type's own switch (``part`` = "") before its parts."""
+    out = []
+    for jt, s in REGISTRY.items():
+        if s.resume_tailor:
+            out.append({"key": jt, "job_type": jt, "part": "", "label": s.name, "how": s.resume_tailor})
+            out += [{"key": f"{jt}:{part}", "job_type": jt, "part": part, "label": label, "how": ""}
+                    for part, label in s.resume_tailor_parts]
+    return out
 
 
 def manifest() -> list[dict]:
@@ -510,6 +542,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    resume_tailor="Tasker takes no résumé: the tailored résumé gives the proposal writer its facts",
     job_type="tasker_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to tasker.com.tw cases', custom_ui=True, name="Tasker 自動提案", icon="🧰",
     flow_module="src.jobapply.flows.tasker_apply_flow", flow_class="TaskerApplyFlow",
     start_log="Loading tasker.com.tw session...", temperature=0.5, browser=True,
@@ -531,6 +564,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    resume_tailor="104 only takes a résumé saved on the site: the most relevant tailored bullets are added to the 自我推薦信",
     job_type="tw104_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to 104.com.tw job openings', custom_ui=True, name="104 自動應徵", icon="💼",
     flow_module="src.jobapply.flows.tw104_apply_flow", flow_class="TW104ApplyFlow",
     start_log="Loading 104.com.tw session...", temperature=0.2, browser=True,
@@ -556,6 +590,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    resume_tailor="Uploads a tailored PDF at the résumé step (LinkedIn keeps it in your saved résumés)",
     job_type="linkedin_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "external", "skipped"), desc='Auto-apply to LinkedIn Easy Apply jobs', custom_ui=True, name="LinkedIn Easy Apply", icon="🔗",
     flow_module="src.jobapply.flows.linkedin_apply_flow", flow_class="LinkedInApplyFlow",
     start_log="Loading LinkedIn session...", temperature=0.2, browser=True,
@@ -589,6 +624,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    resume_tailor="Pastes the tailored résumé as text",
     job_type="greenhouse_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc='Auto-apply to jobs on Greenhouse boards', name="Greenhouse Apply", icon="🌱",
     flow_module="src.jobapply.flows.greenhouse_apply_flow", flow_class="GreenhouseApplyFlow",
     start_log="Discovering Greenhouse jobs...", temperature=0.2, browser=True,
@@ -701,14 +737,14 @@ register(AutomationSpec(
                    "llm_answered on a dry run before submitting."),
         Field("task_filter", "textarea", "Relevance Filter (LLM)",
               placeholder="Only backend / platform roles; no management"),
-        Field("tailor_resume", "checkbox", "Tailor résumé to each job (LLM, plain-text paste)",
+        Field("tailor_resume", "checkbox", "Tailor résumé to each job (LLM)",
               default=False,
-              help="Where a form lets you paste the résumé as text (Greenhouse's 'Enter manually'), "
-                   "the LLM rewrites your résumé toward that job's description — reordering and "
-                   "rewording only, never adding facts — and pastes it. Reads the résumé file's text "
-                   "(.pdf / .txt / .md; a scanned PDF is read by the LLM). With a folder of role "
-                   "variants, the picked one is the base and the others may lend it a bullet. "
-                   "Any problem falls back to uploading the file."),
+              help="The LLM rewrites your résumé toward each job's description — reordering and "
+                   "rewording only, never adding facts — and it is pasted where the form takes text "
+                   "(Greenhouse's 'Enter manually'), else uploaded as a PDF. Reads the résumé file's "
+                   "text (.pdf / .txt / .md; a scanned PDF is read by the LLM). With a folder of role "
+                   "variants, the picked one is the base and the others may lend it a bullet. Any "
+                   "problem falls back to the original file. Default: Admin → Résumé tailoring."),
         Field("max_applications", "number", "Max Applications (1–200)", default=5, min=1, max=200),
         Field("max_per_board", "number", "Max Applications Per Company (0 = no cap)", default=0, min=0, max=50),
         Field("max_scans_per_board", "number", "Max Jobs Examined Per Company (0 = no cap)", default=0, min=0, max=500,
@@ -729,6 +765,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    resume_tailor="No résumé on the site: the tailored résumé gives the proposal writer its facts",
     job_type="freelancer_bids", side_effects="external", safe_overrides={"submit_bids": False}, result_hook=_TRACK_APPLICATIONS, summary_lists=("drafted", "skipped"), desc="Find Freelancer.com projects and draft bid proposals",
     name="Freelancer Bids", icon="🪙",
     flow_module="src.jobapply.flows.freelancer_bids_flow", flow_class="FreelancerBidsFlow",
@@ -771,6 +808,8 @@ register(AutomationSpec(
         Field("max_drafts", "number", "Proposals To Draft (1–25)", default=5, min=1, max=25),
         Field("proposal_template", "textarea", "Proposal Template (optional)",
               help="Reusable text (portfolio links, sign-off) kept verbatim; the rest is tailored."),
+        _tailor_field("The proposal may also use facts from your résumé, rewritten toward the post."),
+        _TAILOR_RESUME_PATH,
         Field("task_filter", "textarea", "Relevance Filter (LLM, optional)",
               placeholder="Only backend / data work; no WordPress"),
         Field("submit_bids", "checkbox", "Place the bids (uses FREELANCER_OAUTH_TOKEN)", default=False,
@@ -788,6 +827,7 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    resume_tailor="The tailored résumé gives the proposal writer its facts",
     job_type="proposal_drafts", result_hook=_TRACK_APPLICATIONS, summary_lists=("drafted", "skipped"),
     desc="Paste freelance job posts (Contra, Lancers, Wishket…) and get a tailored proposal for each",
     name="Proposal Drafts", icon="✍️",
@@ -823,6 +863,8 @@ register(AutomationSpec(
         Field("max_drafts", "number", "Proposals To Draft (1–25)", default=10, min=1, max=25),
         Field("proposal_template", "textarea", "Proposal Template (optional)",
               help="Reusable text (portfolio links, sign-off) kept verbatim; the rest is tailored."),
+        _tailor_field("The proposal may also use facts from your résumé, rewritten toward the post."),
+        _TAILOR_RESUME_PATH,
         Field("task_filter", "textarea", "Relevance Filter (LLM, optional)",
               placeholder="Only backend / AI / full-stack work; no design-only jobs"),
     ),
@@ -871,6 +913,10 @@ register(AutomationSpec(
 ))
 
 register(AutomationSpec(
+    resume_tailor="Uploads a tailored PDF (Greenhouse: pasted as text), per platform below",
+    resume_tailor_parts=(("greenhouse", "Greenhouse"), ("ashby", "Ashby"), ("workable", "Workable"),
+                         ("workday", "Workday"), ("smartrecruiters", "SmartRecruiters"),
+                         ("recruitee", "Recruitee"), ("teamtailor", "Teamtailor"), ("lever", "Lever")),
     job_type="ats_apply", side_effects="external",
     # Even a dry run registers a candidate account at each Workday employer when
     # create_workday_accounts is on, so the safe mode pins that off too.
@@ -957,7 +1003,12 @@ register(AutomationSpec(
                    help="Blank = ATS_RESUME_PATH (or GREENHOUSE_RESUME_PATH) from .env. A folder "
                         "(or comma-separated files) of role variants — e.g. swe / ai / infra — "
                         "picks the one matching each job title."),)
-            if f.name == "resume_path" else (f,)
+            if f.name == "resume_path" else
+            (f, Field("tailor_platforms", "text", "Tailor Only On These Platforms",
+                      placeholder="ashby, workday",
+                      help="With résumé tailoring on: comma-separated platforms to tailor for; the others "
+                           "get the original file. Blank = the switches in Admin → Résumé tailoring."))
+            if f.name == "tailor_resume" else (f,)
         )
     ),
     help_note=(
@@ -975,6 +1026,7 @@ _SEEK_CANARY_QUERY = quote(
     safe="").replace("SEED", "{seed}")
 
 register(AutomationSpec(
+    resume_tailor="Uploads a tailored PDF at the documents step (Seek keeps it in your saved résumés)",
     job_type="seek_apply", side_effects="external", safe_overrides={"dry_run": True}, result_hook=_TRACK_APPLICATIONS, summary_lists=("applied", "skipped"), desc="Quick Apply to Seek (AU/NZ) and JobStreet (SG/MY/PH/ID) jobs",
     name="Seek Quick Apply", icon="🦘",
     flow_module="src.jobapply.flows.seek_apply_flow", flow_class="SeekApplyFlow",
@@ -1047,8 +1099,11 @@ register(AutomationSpec(
         Field("last_name", "text", "Last Name (link-out jobs)"),
         Field("email", "text", "Email (link-out jobs)"),
         Field("phone", "text", "Phone (link-out jobs)"),
-        Field("resume_path", "text", "Resume Path On Server (link-out jobs)", placeholder="/path/to/resume.pdf",
-              help="Blank = ATS_RESUME_PATH from .env."),
+        Field("resume_path", "text", "Resume Path On Server (link-out jobs, tailoring)",
+              placeholder="/path/to/resume.pdf",
+              help="Blank = ATS_RESUME_PATH from .env. A folder of role variants picks one per job."),
+        _tailor_field("Uploads the tailored PDF instead of using a résumé saved on Seek; Seek keeps the "
+                      "upload in your profile. A dry run writes the PDF but doesn't upload it."),
         Field("dry_run", "checkbox", "Dry run — stop at Seek's review step, don't Submit", default=True),
     ),
     help_note=(

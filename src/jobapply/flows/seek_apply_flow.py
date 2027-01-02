@@ -7,6 +7,7 @@ jobs on a supported ATS are handed to ``run_ats_apply`` when the run has the
 contact details an ATS form needs."""
 import json
 from functools import partial
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 
@@ -17,6 +18,8 @@ from src.jobapply.flows.greenhouse_apply_flow import (
     GreenhouseApplyState,
     attach_llm_answers,
     build_llm_callbacks,
+    job_resumes_from,
+    report_tailoring,
 )
 from src.jobapply.tools.ats_common import build_profile
 from src.jobapply.tools.seek_apply_tool import resolve_site, run_seek_apply
@@ -41,6 +44,7 @@ class SeekApplyState(GreenhouseApplyState):
     resume_name: str = ""           # pick this saved Seek résumé (substring); blank = Seek's default
     route_offsite: bool = True      # link-out jobs on Greenhouse / Lever / … → ATS Apply
     salary_expectation: str = ""    # e.g. "120000" — picks the nearest salary band
+    tailor_job_type: ClassVar[str] = "seek_apply"
 
 
 class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
@@ -61,9 +65,9 @@ class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
     @listen(validate_payload)
     def execute_apply(self, _):
         st = self.state
-        # tailor_fn unused: Seek applies with the résumé saved on the account.
-        relevance_fn, answer_fn, _tailor_fn, usage_acc = build_llm_callbacks(st)
+        relevance_fn, answer_fn, tailor_fn, usage_acc = build_llm_callbacks(st)
         log = partial(append_log, st.run_id)
+        resumes = job_resumes_from(st, tailor_fn)
         profile = build_profile(
             first_name=st.first_name, last_name=st.last_name, email=st.email,
             cover_letter_text=st.cover_letter, resume_path=st.resume_path,
@@ -73,6 +77,7 @@ class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
         ats_apply_fn = None
         if st.route_offsite:
             if st.first_name.strip() and st.last_name.strip() and st.email.strip():
+                from src.jobapply.flows.ats_apply_flow import tailor_switch
                 from src.jobapply.tools.ats_apply_tool import run_ats_apply
 
                 def ats_apply_fn(*, boards: str, max_applications: int) -> dict:  # noqa: F811
@@ -80,7 +85,7 @@ class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
                         boards=boards, first_name=st.first_name, last_name=st.last_name,
                         email=st.email, resume_path=st.resume_path, cover_letter=st.cover_letter,
                         max_applications=max_applications, dry_run=st.dry_run,
-                        answer_fn=answer_fn, log=log,  # relevance was judged on Seek already
+                        answer_fn=answer_fn, resume_tailor=tailor_fn, tailor_on=tailor_switch(), log=log,  # relevance was judged on Seek already
                         **{f: getattr(st, f) for f in _PROFILE_FIELDS},
                     )
             else:
@@ -93,9 +98,11 @@ class SeekApplyFlow(FlowMixin, Flow[SeekApplyState]):
             max_applications=st.max_applications, max_pages=st.max_pages,
             cover_letter=st.cover_letter, resume_name=st.resume_name, dry_run=st.dry_run,
             relevance_fn=relevance_fn, answer_fn=answer_fn, ats_apply_fn=ats_apply_fn, log=log,
+            **({"resumes": resumes} if resumes else {}),
         )
         attach_llm_answers(result, answer_fn)
         report_gate(result, relevance_fn)
+        report_tailoring(result, resumes)
         self.state.usage = usage_acc
         append_log(st.run_id, "Seek apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

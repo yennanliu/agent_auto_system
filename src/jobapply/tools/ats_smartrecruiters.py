@@ -33,7 +33,7 @@ import json
 import re
 from collections.abc import Callable
 
-from src.jobapply.tools.ats_apply_tool import Adapter, entry_for, tick
+from src.jobapply.tools.ats_apply_tool import Adapter, entry_for, tailored_file, tick
 from src.jobapply.tools.ats_common import (
     DEMOGRAPHIC_RE,
     Question,
@@ -123,16 +123,20 @@ class SmartRecruitersAdapter(Adapter):
 
     # ── apply (in the browser) ───────────────────────────────────────────────
 
-    def apply_url(self, job: dict) -> str:
-        """The one-click apply page: the posting detail's ``applyUrl``."""
+    def posting(self, job: dict) -> dict:
+        """The posting detail, {} when it can't be read."""
         import httpx
         try:
             resp = httpx.get(f"{_API}/{job['token']}/postings/{job['job_id']}", timeout=25)
             resp.raise_for_status()
-            url = resp.json().get("applyUrl") or ""
-        except Exception:  # noqa: BLE001 — the job page's own "?oga=true" opens the same form
-            url = ""
-        return url or f"{job['url']}?oga=true"
+            return resp.json() or {}
+        except Exception:  # noqa: BLE001 — the form opens without it
+            return {}
+
+    def apply_url(self, job: dict) -> str:
+        """The one-click apply page: the posting detail's ``applyUrl``; without it
+        the job page's own "?oga=true" opens the same form."""
+        return self.posting(job).get("applyUrl") or f"{job['url']}?oga=true"
 
     def apply_live(self, page, job: dict, profile: dict, answer_fn, dry_run: bool,
                    log: Callable = noop) -> dict:
@@ -155,6 +159,13 @@ class SmartRecruitersAdapter(Adapter):
                 "timeout": {"status": "failed", "reason": "the apply form didn't load"},
             }[opened]))
             return entry
+        if profile.get("tailor_resume") is not None and profile.get("resume_path"):
+            # The résumé is page 1, before the questions can be read: a job skipped on
+            # page 2 has already paid for its rewrite.
+            path = tailored_file(page, job, profile, job.get("company") or "",
+                                 posting_description(self.posting(job)), log)
+            entry.update(resume_tailored=bool(path), **({"resume_file": path} if path else {}))
+            profile = {**profile, "resume_path": path or profile["resume_path"]}
         missing = form.fill_standard(profile)
         entry["answers"].extend(form.answers)
         if missing:
@@ -177,6 +188,15 @@ class SmartRecruitersAdapter(Adapter):
                 return entry
         entry["answers"].extend({"label": t or "Consent", "value": "checked"} for t in form.tick_consent())
         return form.finish(entry, jid, dry_run)
+
+
+def posting_description(posting: dict) -> str:
+    """The posting's own sections as HTML (the company blurb is left out)."""
+    sections = (posting.get("jobAd") or {}).get("sections") or {}
+    return "\n".join(f"<p>{s.get('title') or ''}</p>{s.get('text') or ''}"
+                     for s in (sections.get(k) or {} for k in
+                               ("jobDescription", "qualifications", "additionalInformation"))
+                     if s.get("text"))
 
 
 # ── answering one screening question (pure: unit-tested) ─────────────────────

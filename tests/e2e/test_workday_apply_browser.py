@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from src.jobapply.tools import ats_apply_tool
 from src.jobapply.tools import ats_workday as wd
 from src.jobapply.tools.ats_common import build_profile
 from src.jobapply.tools.resume_tailor import load_resume_text
@@ -186,7 +187,7 @@ def test_without_a_tailored_text_the_original_is_uploaded(site, browser, resume,
 
 def test_a_failed_pdf_uploads_the_original(site, browser, resume, monkeypatch):
     base, _ = site
-    monkeypatch.setattr(wd, "tailored_pdf", lambda *_a: "")
+    monkeypatch.setattr(ats_apply_tool, "tailored_pdf", lambda *_a: "")
     ctx = browser.new_context()
     entry, state = _run(ctx, base, {**_profile(resume, FACTS), "tailor_resume": lambda _d: TAILORED})
     assert entry["resume_tailored"] is False and state["files"] == ["cv.pdf"]

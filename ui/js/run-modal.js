@@ -165,5 +165,8 @@ export function selectJobType(type) {
       addPipelineStep('email_sender');
     }
   }
+  // Hand-written forms: start from the admin switch (generic forms get it as the field default).
+  const tailor = document.getElementById(`fields-${type}`)?.querySelector('[data-tailor]');
+  if (tailor) tailor.checked = !!entry?.tailor_default;
   if (type === 'tw104_apply') loadTw104CoverLetters();
 }

@@ -31,6 +31,7 @@ function adminSwitch(tab) {
   document.getElementById('admin-keys').hidden  = tab !== 'keys';
   document.getElementById('admin-judge').hidden = tab !== 'judge';
   document.getElementById('admin-autos').hidden = tab !== 'autos';
+  document.getElementById('admin-tailor').hidden = tab !== 'tailor';
   document.getElementById('admin-custom').hidden = tab !== 'custom';
   document.getElementById('admin-sessions').hidden = tab !== 'sessions';
   document.getElementById('admin-concurrency').hidden = tab !== 'concurrency';
@@ -38,6 +39,7 @@ function adminSwitch(tab) {
   if (tab === 'keys')  renderAdminKeys();
   if (tab === 'judge') renderAdminJudge();
   if (tab === 'autos') renderAdminAutos();
+  if (tab === 'tailor') renderAdminTailor();
   if (tab === 'custom') renderAdminCustom();
   if (tab === 'sessions') renderAdminSessions();
   if (tab === 'concurrency') renderAdminConcurrency();
@@ -518,6 +520,44 @@ async function renderAdminAutos() {
     if (CURRENT_USER) CURRENT_USER.enabled_automations = (await r.json()).enabled;
     const lp = document.getElementById('lp-autos');
     if (lp) delete lp.dataset.rendered;  // force the landing grid to re-filter
+  });
+}
+
+// Which apply automations rewrite the résumé for each job. Saved per click.
+async function renderAdminTailor() {
+  const el = document.getElementById('admin-tailor');
+  const resp = await fetch('/api/admin/resume-tailor');
+  if (!resp.ok) { el.innerHTML = '<div class="loading-state">Failed to load.</div>'; return; }
+  const { targets } = await resp.json();
+  const typeOn = Object.fromEntries(targets.filter(t => !t.part).map(t => [t.job_type, t.enabled]));
+  const row = t => `
+    <tr>
+      <td style="${t.part ? 'padding-left:2rem' : ''}">${t.part ? '' : '<strong>'}${escHtml(t.label)}${t.part ? '' : '</strong>'}</td>
+      <td class="muted">${escHtml(t.how)}</td>
+      <td style="text-align:right"><input type="checkbox" data-tailor-key="${escHtml(t.key)}"
+        aria-label="Tailor résumé: ${escHtml(t.label)}" ${t.enabled ? 'checked' : ''}
+        ${t.part && !typeOn[t.job_type] ? 'title="Applies when this automation or a run turns tailoring on"' : ''} /></td>
+    </tr>`;
+  el.innerHTML = `
+    <p class="muted" style="margin-bottom:0.75rem">
+      Where the LLM rewrites your résumé toward each job before applying (rewording and reordering only, fact-checked;
+      on any problem the original is used). These are the defaults: a run's own <em>Tailor résumé</em> checkbox wins.
+      Changes apply from the next run, including scheduled jobs that don't set it. Each tailored job costs extra LLM calls.
+    </p>
+    <table class="admin-table">
+      <thead><tr><th>Automation</th><th>What it does there</th><th style="text-align:right">Tailor</th></tr></thead>
+      <tbody>${targets.map(row).join('')}</tbody>
+    </table>`;
+  el.querySelectorAll('[data-tailor-key]').forEach(box => {
+    box.onchange = async () => {
+      const r = await fetch('/api/admin/resume-tailor', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: { [box.dataset.tailorKey]: box.checked } }),
+      });
+      if (!r.ok) showToast((await r.json().catch(() => ({}))).detail || 'Save failed', 'error');
+      else await loadManifest();   // the run forms' default
+      renderAdminTailor();
+    };
   });
 }
 

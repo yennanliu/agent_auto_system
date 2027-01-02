@@ -823,7 +823,7 @@ def test_a_school_name_never_picks_another_university():
 # ── tailored résumé ─────────────────────────────────────────────────────────
 
 def test_tailored_file_needs_a_description_and_names_the_employer(monkeypatch):
-    monkeypatch.setattr(wd, "tailored_pdf", lambda text, *_a: f"/x/{text}.pdf")
+    monkeypatch.setattr(ats, "tailored_pdf", lambda text, *_a: f"/x/{text}.pdf")
     page = SimpleNamespace(context=SimpleNamespace(browser=SimpleNamespace(browser_type=None)))
     job = {"job_id": "Eng_R1", "title": "Eng", "company": "acme"}
     seen = []

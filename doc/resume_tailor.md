@@ -71,3 +71,9 @@ Without access to the remote, the script still commits on this machine and pushe
 `src/jobapply/flows/resume_tailor_flow.py` (steps) · `tools/resume_report.py` (reading, retries,
 review parsing, diff) · `crews/resume_report_crew/` (locator, reviewer) ·
 `src/routers/resume_reports.py` · `ui/js/resumes.js`
+
+## In the apply automations
+
+This job type only reports. The same rewrite and fact check can run inside every apply
+automation, switched per automation in **Admin → Résumé tailoring** or per run with
+`tailor_resume`: see [ats_apply.md](ats_apply.md#tailored-résumé-tailor_resume).

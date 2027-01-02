@@ -161,9 +161,42 @@ def _fill_cover_letter(popup, cover_letter: str, log: Callable,
         log(f"  · could not fill 自我推薦信 ({exc}) — using site default")
 
 
+_DESCRIPTION_JS = """() => ['.job-description__content', '.job-requirement']
+  .map(s => (document.querySelector(s) || {}).innerText || '').join('\\n').trim()"""
+
+
+def _read_description(page) -> str:
+    """工作內容 + 條件要求 of the open job page, "" when unreadable."""
+    try:
+        return str(page.evaluate(_DESCRIPTION_JS) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _add_highlights(popup, job: dict, jd: str, resumes, log: Callable, warnings: list) -> bool:
+    """Add the tailored résumé's most relevant bullets below the letter already in
+    the form (ours, or the site's 系統預設). 104's form takes no résumé file, so the
+    letter is where tailoring can reach the employer. Never raises."""
+    try:
+        box = _first_visible(popup, _COVER_LETTER_SELECTORS)
+        if box is None:
+            return False
+        letter = box.input_value(timeout=3000) or ""
+        text = resumes.with_highlights(letter, job, jd, _COVER_LETTER_MAX)
+        if text == letter.strip():
+            log(f"  · {job['job_id']}: no tailored highlights added")
+            return False
+        box.fill(text, timeout=6000)
+        log(f"  · {job['job_id']}: tailored highlights added to 自我推薦信 ({len(text)} chars)")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        warnings.append(f"{job['job_id']}: tailored highlights not added ({type(exc).__name__})")
+        return False
+
+
 def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
                   log: Callable, warnings: list, on_submit: Callable | None = None,
-                  answer_fn: Callable | None = None) -> dict:
+                  answer_fn: Callable | None = None, resumes=None) -> dict:
     """Drive the apply funnel for a single job. Returns a result entry. The final
     確認送出 is skipped in dry-run. Success is ONLY a confirmed /job/apply/done/
     URL — a click alone is never trusted. ``on_submit`` is called immediately
@@ -207,6 +240,8 @@ def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
         entry.update(status="skipped", submitted=False, reason="already applied (已應徵)")
         return entry
 
+    jd = _read_description(page) if resumes is not None else ""
+
     # Clicking 應徵 usually opens the application in a new tab; handle both a
     # popup and same-tab navigation.
     popup = None
@@ -237,6 +272,9 @@ def _apply_to_job(context, page, job: dict, cover_letter: str, dry_run: bool,
                                 + "; ".join(q[:60] for q in unanswered[:3]))
             log(f"↷ {job['job_id']}: {len(unanswered)} 公司提問 without a saved answer — not sent")
             return entry
+
+        if resumes is not None:
+            entry["resume_tailored"] = _add_highlights(popup, job, jd, resumes, log, warnings)
 
         if dry_run:
             entry.update(status="prepared", submitted=False, reason="dry_run")
@@ -343,6 +381,7 @@ def run_tw104_apply(
     state_path: str | None = None,
     ledger_path: str | None = None,
     answer_fn: Callable[[str, str, list[str], dict], str] | None = None,
+    resumes=None,
 ) -> dict:
     """Load the saved 104 session and auto-apply to open jobs matching a keyword.
 
@@ -352,7 +391,10 @@ def run_tw104_apply(
     of new jobs (up to ``max_pages``). See the module docstring.
 
     ``answer_fn(label, kind, options, job) -> str`` answers a required 公司提問 the
-    saved answers miss ("" = declined); without it such a job is skipped."""
+    saved answers miss ("" = declined); without it such a job is skipped.
+
+    ``resumes`` (``job_resumes.JobResumes``) adds the most relevant bullets of a
+    résumé rewritten for the job to its letter."""
     from playwright.sync_api import sync_playwright
 
     log = log or _noop
@@ -484,7 +526,8 @@ def run_tw104_apply(
                                 continue
                             entry = _apply_to_job(ctx, page, job, cover_letter, dry_run, log,
                                                   warnings, None if dry_run else claim.submitting,
-                                                  *((answer_fn,) if answer_fn else ()))
+                                                  *((answer_fn,) if answer_fn else ()),
+                                                  **({"resumes": resumes} if resumes else {}))
                             if tally.record(entry):
                                 if entry.get("submitted"):
                                     claim.confirmed()

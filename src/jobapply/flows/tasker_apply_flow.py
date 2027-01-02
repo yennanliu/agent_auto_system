@@ -1,4 +1,5 @@
 import json
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -9,6 +10,7 @@ from src.automation.progress import append_log
 from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.crews.tasker_apply_crew.crew import TaskerProposalCrew
 from src.jobapply.crews.tasker_relevance_crew.crew import TaskerRelevanceCrew
+from src.jobapply.flows.greenhouse_apply_flow import job_resumes, report_tailoring
 from src.jobapply.tools.tasker_apply_tool import (
     _DEFAULT_TEMPLATE,
     _MIN_CHARGE_FLOOR,
@@ -29,6 +31,11 @@ class TaskerApplyState(BaseModel):
     max_charge: int = 0
     proposal_template: str = ""     # optional base/fallback for the LLM writer
     task_filter: str = ""           # optional 2nd gate: LLM relevance filter (nat-lang)
+    # Rewrite the résumé for each post and give it to the proposal writer as facts.
+    # None = the admin switch.
+    tailor_resume: bool | None = None
+    resume_path: str = ""              # résumé file / folder (default ATS_RESUME_PATH)
+    tailor_job_type: ClassVar[str] = "tasker_apply"
     max_cases: int = 5
     dry_run: bool = True            # safety: don't click 送出提案 unless explicitly false
     run_id: int = 0
@@ -78,6 +85,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
 
         meter = UsageMeter()
         meter.track(llm)
+        resumes = job_resumes(self.state, lambda: llm, meter)
 
         def proposal_fn(title: str, description: str) -> str:
             if llm is None:
@@ -92,6 +100,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
                     "min_charge": self.state.min_charge,
                     "max_charge": self.state.max_charge,
                     "proposal_template": template,
+                    "candidate_resume": (resumes.facts(title, description) if resumes else "") or "(none)",
                     "previous_error": self.state.previous_error,
                 })
                 meter.add(result)
@@ -143,6 +152,7 @@ class TaskerApplyFlow(FlowMixin, Flow[TaskerApplyState]):
         )
 
         report_gate(result, relevance_fn)
+        report_tailoring(result, resumes)
         self.state.usage = meter.total
         append_log(self.state.run_id, "Tasker apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)
