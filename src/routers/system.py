@@ -3,6 +3,7 @@ from pathlib import Path
 import yaml
 from fastapi import APIRouter, Depends, HTTPException
 
+from src import settings_store
 from src.auth import assert_can_run, require_user
 from src.models import User
 
@@ -1007,7 +1008,8 @@ def get_automations_manifest():
     from src import custom_automations
     from src.automation import spec
 
-    return {"automations": spec.manifest() + custom_automations.manifest_entries()}
+    return {"automations": settings_store.with_tailor_defaults(spec.manifest())
+            + custom_automations.manifest_entries()}
 
 
 @router.get("/automations/{job_type}/schema")

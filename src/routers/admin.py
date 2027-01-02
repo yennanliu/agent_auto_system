@@ -50,6 +50,10 @@ class EvalJudgeUpdate(BaseModel):
     model: str | None = None     # falsy → the provider's default model
 
 
+class ResumeTailorUpdate(BaseModel):
+    enabled: dict[str, bool]    # switch key → on; switches left out keep their value
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _public(user: User) -> dict:
@@ -256,6 +260,31 @@ def set_eval_judge(data: EvalJudgeUpdate):
         raise HTTPException(status_code=400, detail="Unknown model for provider")
     settings_store.set_eval_judge(provider, model)
     return _eval_judge_payload()
+
+
+# ── Résumé tailoring switches ─────────────────────────────────────────────────
+
+def _resume_tailor_payload() -> dict:
+    from src.automation import spec
+
+    on = settings_store.get_resume_tailor()
+    return {"targets": [{**t, "enabled": on[t["key"]]} for t in spec.resume_tailor_targets()]}
+
+
+@router.get("/admin/resume-tailor")
+def get_resume_tailor():
+    return _resume_tailor_payload()
+
+
+@router.put("/admin/resume-tailor")
+def set_resume_tailor(data: ResumeTailorUpdate):
+    """Which apply automations tailor the résumé by default. Takes effect on the
+    next run, no restart; a run that sets ``tailor_resume`` itself wins."""
+    try:
+        settings_store.set_resume_tailor(data.enabled)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _resume_tailor_payload()
 
 
 # ── Run concurrency (per-automation queues + global ceilings) ─────────────────

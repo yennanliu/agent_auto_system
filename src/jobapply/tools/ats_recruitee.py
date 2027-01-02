@@ -80,6 +80,12 @@ class RecruiteeAdapter(Adapter):
     platform = "recruitee"
     label = "Recruitee"
 
+    def __init__(self):
+        self._descriptions: dict[str, str] = {}     # job_id → description, from the listing
+
+    def description(self, client, job: dict) -> str:
+        return self._descriptions.get(job["job_id"], "")
+
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{api_base(ref.company)}/")
         board_response(resp, "Recruitee company")
@@ -91,6 +97,8 @@ class RecruiteeAdapter(Adapter):
             where = o.get("location") or ", ".join(x for x in (o.get("city"), o.get("country")) if x)
             if o.get("remote"):
                 where = f"{where} (Remote)".strip()
+            self._descriptions[slug] = "\n".join(
+                o.get(k) or "" for k in ("description", "requirements")).strip()
             jobs.append({
                 "platform": self.platform, "token": ref.company, "job_id": slug,
                 "title": (o.get("title") or "").strip()[:200] or slug,

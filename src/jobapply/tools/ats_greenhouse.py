@@ -19,6 +19,7 @@ _API = "https://boards-api.greenhouse.io/v1/boards"
 class GreenhouseAdapter(Adapter):
     platform = "greenhouse"
     label = "Greenhouse"
+    swaps_resume_file = False     # pasted as text by greenhouse_answers.plan_answers
 
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{_API}/{ref.company}/jobs")

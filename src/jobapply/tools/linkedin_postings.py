@@ -117,9 +117,40 @@ def job_type_skip_reason(posting: dict, wanted: set[str], wanted_label: str) -> 
     return f"job type {label} not in {wanted_label}"
 
 
+def parse_description(data) -> str:
+    """The job description in a jobPostings response, or ""."""
+    try:
+        data = json.loads(data) if isinstance(data, (str, bytes)) else data
+    except (ValueError, TypeError):
+        return ""
+    for d in _walk_json(data):
+        desc = d.get("description")
+        if isinstance(desc, dict) and isinstance(desc.get("text"), str) and desc["text"].strip():
+            return desc["text"].strip()
+    return ""
+
+
+def fetch_description(page, job_id: str, log) -> str:
+    """The job's description from the posting API: one request, charged to the
+    shared budget. "" on a failure; pacing.LinkedInStop passes through."""
+    pacing.spend(log, sleep=lambda secs: page.wait_for_timeout(secs * 1000))
+    try:
+        return parse_description(_posting_json(page, job_id))
+    except pacing.LinkedInStop:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log(f"  · {job_id}: job description unavailable ({type(exc).__name__})")
+        return ""
+
+
 def _fetch_job_posting(page, job_id: str) -> dict:
-    """GET the posting JSON through the page's browser context (session cookies).
-    Raises on any failure — the caller fails open."""
+    """The posting's fields (``parse_job_posting``). Raises on any failure — the
+    caller fails open."""
+    return parse_job_posting(_posting_json(page, job_id))
+
+
+def _posting_json(page, job_id: str) -> str:
+    """GET the posting JSON through the page's browser context (session cookies)."""
     csrf = ""
     for c in page.context.cookies(_BASE):
         if c.get("name") == "JSESSIONID":
@@ -133,7 +164,7 @@ def _fetch_job_posting(page, job_id: str) -> dict:
     pacing.stop_if_throttled(resp.status)
     if not resp.ok:
         raise RuntimeError(f"HTTP {resp.status}")
-    return parse_job_posting(resp.text())
+    return resp.text()
 
 
 def external_entry(job: dict, posting: dict) -> dict:

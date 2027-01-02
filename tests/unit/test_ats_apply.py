@@ -793,7 +793,8 @@ def test_ats_apply_registered_with_shared_fields():
     names = [f.name for f in spec.fields]
     after_boards = ("boards", "sources", "exclude_keywords", "employment_types", "remote_scope", "include_unknown_type",
                     "resolve_employers", "expand_career_pages")
-    assert names == [n for f in gh.fields for n in (after_boards if f.name == "boards" else (f.name,))]
+    extra = {"boards": after_boards, "tailor_resume": ("tailor_resume", "tailor_platforms")}
+    assert names == [n for f in gh.fields for n in extra.get(f.name, (f.name,))]
     assert not next(f for f in spec.fields if f.name == "boards").required   # boards or sources
     assert "lever:palantir" in next(f for f in spec.fields if f.name == "boards").placeholder
     assert spec.canary and spec.canary.source == "src.jobapply.tools.ats_lever"

@@ -337,6 +337,25 @@ def test_live_run_submits_after_marking_pending():
     assert order[-2:] == ["pending", "submit"]           # ledgered BEFORE the click
 
 
+@pytest.mark.parametrize("made, uploads, dry_run, want, uploaded", [
+    ("/t.pdf", True, False, {"resume_tailored": True, "resume_file": "/t.pdf"}, ["/t.pdf"]),
+    ("/t.pdf", False, False, {"resume_tailored": False}, ["/t.pdf"]),   # the saved one is sent
+    ("", True, False, {"resume_tailored": False}, []),                  # no usable rewrite
+    ("/t.pdf", True, True, {"resume_tailored": True, "resume_file": "/t.pdf"}, []),  # dry run: no upload
+])
+def test_tailored_resume_at_the_documents_step(made, uploads, dry_run, want, uploaded):
+    d = FakeDriver([DOCS, REVIEW])
+    sent = []
+    d.upload_resume = lambda path: sent.append(path) or uploads
+    e = sk.walk_wizard(d, JOB, _plan, dry_run=dry_run, resume_file=lambda: made)
+    assert e["status"] == ("prepared" if dry_run else "submitted")
+    assert {k: e[k] for k in ("resume_tailored", "resume_file") if k in e} == want and sent == uploaded
+
+
+def test_no_tailoring_reports_nothing():
+    assert "resume_tailored" not in sk.walk_wizard(FakeDriver([DOCS, REVIEW]), JOB, _plan)
+
+
 def test_lost_claim_never_clicks_submit():
     d = FakeDriver([DOCS, REVIEW])
     e = sk.walk_wizard(d, JOB, _plan, dry_run=False, on_submit=lambda: False)

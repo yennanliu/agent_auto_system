@@ -1,5 +1,6 @@
 import json
 from types import SimpleNamespace
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
@@ -10,7 +11,12 @@ from src.automation.progress import append_log
 from src.jobapply.core.gate import NoJudge, RelevanceGate, report_gate
 from src.jobapply.crews.tw104_area_crew.crew import TW104AreaCrew
 from src.jobapply.crews.tw104_relevance_crew.crew import TW104RelevanceCrew
-from src.jobapply.flows.greenhouse_apply_flow import attach_llm_answers, build_llm_callbacks
+from src.jobapply.flows.greenhouse_apply_flow import (
+    attach_llm_answers,
+    build_llm_callbacks,
+    job_resumes,
+    report_tailoring,
+)
 from src.jobapply.tools.tw104_apply_tool import run_tw104_apply
 from src.jobapply.tools.tw104_area import CANONICAL_NAMES, resolve_area
 
@@ -38,9 +44,9 @@ def _company_question_answerer(state) -> tuple:
     so that part of the shared builder is switched off."""
     if not ((state.candidate_background or "").strip() or state.answer_from_resume):
         return None, {}
-    facts = SimpleNamespace(
-        **state.model_dump(), work_authorized=True, needs_sponsorship=False,
-        authorized_countries="Taiwan", citizen_countries="Taiwan", tailor_resume=False)
+    facts = SimpleNamespace(**{
+        **state.model_dump(), "work_authorized": True, "needs_sponsorship": False,
+        "authorized_countries": "Taiwan", "citizen_countries": "Taiwan", "tailor_resume": False})
     facts.task_filter = ""
     _relevance, answer_fn, _tailor, usage = build_llm_callbacks(facts)
     return answer_fn, usage
@@ -63,6 +69,10 @@ class TW104ApplyState(BaseModel):
     candidate_background: str = ""
     answer_from_resume: bool = False
     resume_path: str = ""
+    # Add the most relevant bullets of a résumé rewritten for the job to the letter
+    # (104's form takes no résumé file). None = the admin switch.
+    tailor_resume: bool | None = None
+    tailor_job_type: ClassVar[str] = "tw104_apply"
     extra_answers: str = ""
     first_name: str = ""
     last_name: str = ""
@@ -162,6 +172,8 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
 
         answer_fn, answer_usage = _company_question_answerer(self.state)
 
+        resumes = job_resumes(self.state, _get_llm, meter)
+
         append_log(self.state.run_id, "Loading 104.com.tw session and scanning jobs...")
         result = run_tw104_apply(
             keyword=self.state.keyword,
@@ -176,12 +188,14 @@ class TW104ApplyFlow(FlowMixin, Flow[TW104ApplyState]):
             relevance_fn=relevance_fn,
             log=lambda m: append_log(self.state.run_id, m),
             answer_fn=answer_fn,
+            **({"resumes": resumes} if resumes else {}),
         )
         attach_llm_answers(result, answer_fn)
         for key in meter.total:
             meter.total[key] += answer_usage.get(key, 0)
 
         report_gate(result, relevance_fn)
+        report_tailoring(result, resumes)
         self.state.usage = meter.total
         append_log(self.state.run_id, "104 apply run complete, formatting result...")
         return json.dumps(result, ensure_ascii=False)

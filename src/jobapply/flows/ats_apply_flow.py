@@ -3,9 +3,11 @@ listed for manual apply). Same profile, LLM gates and safety rules as
 ``greenhouse_apply`` — only the runner differs (``run_ats_apply`` routes each
 board to its platform adapter)."""
 import json
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 
+from src import settings_store
 from src.automation.flows.base import FlowMixin
 from src.automation.progress import append_log
 from src.jobapply.core.gate import report_gate
@@ -15,6 +17,16 @@ from src.jobapply.flows.greenhouse_apply_flow import (
     build_llm_callbacks,
 )
 from src.jobapply.tools.ats_apply_tool import run_ats_apply
+from src.jobapply.tools.ats_common import split_list
+
+
+def tailor_switch(platforms: str = ""):
+    """``(platform) -> bool``: the run's own list, else the admin switches."""
+    only = {p.strip().lower() for p in split_list(platforms)}
+    if only:
+        return lambda platform: platform in only
+    switches = settings_store.get_resume_tailor()
+    return lambda platform: switches.get(f"ats_apply:{platform}", True)
 
 
 class ATSApplyState(GreenhouseApplyState):
@@ -31,6 +43,8 @@ class ATSApplyState(GreenhouseApplyState):
     resolve_employers: bool = True   # look up board leads on the employer's own ATS board
     expand_career_pages: bool = False   # a careers page naming one whole board → that board, keyword-filtered
     create_workday_accounts: bool = False
+    tailor_platforms: str = ""      # tailor only on these; blank = the admin switches
+    tailor_job_type: ClassVar[str] = "ats_apply"
 
 
 class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
@@ -80,6 +94,7 @@ class ATSApplyFlow(FlowMixin, Flow[ATSApplyState]):
             max_scans_per_board=st.max_scans_per_board, dry_run=st.dry_run,
             create_workday_accounts=st.create_workday_accounts,
             relevance_fn=relevance_fn, answer_fn=answer_fn, resume_tailor=tailor_fn,
+            tailor_on=tailor_switch(st.tailor_platforms),
             log=lambda m: append_log(st.run_id, m),
         )
         attach_llm_answers(result, answer_fn)

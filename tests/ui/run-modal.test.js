@@ -32,7 +32,7 @@ const MANIFEST = [
       { name: 'opt', type: 'text', label: 'Optional', required: false, default: null, options: [] },
     ] },
   { job_type: 'google_form_fill', name: 'Form Fill', icon: '📋', desc: 'Fill a form', custom_ui: true, fields: [], steps: [] },
-  { job_type: 'linkedin_apply', name: 'LinkedIn', icon: '🔗', desc: 'Easy Apply', custom_ui: true, fields: [], steps: [] },
+  { job_type: 'linkedin_apply', name: 'LinkedIn', icon: '🔗', desc: 'Easy Apply', custom_ui: true, tailor_default: true, fields: [], steps: [] },
   { job_type: 'tw104_apply', name: '104', icon: '💼', desc: '104', custom_ui: true, fields: [], steps: [] },
   { job_type: 'profit_health_check', name: '利潤健檢', icon: '🧾', desc: 'csv', custom_ui: true, fields: [], steps: [] },
   { job_type: 'pipeline', name: 'Pipeline', icon: '🔗', desc: 'Chain', custom_ui: true, fields: [], steps: [] },
@@ -168,6 +168,15 @@ describe('selectJobType', () => {
     assert.deepEqual(visibleFieldsets(), ['fields-google_form_fill']);
     assert.ok(generic().classList.contains('hidden'));
     assert.equal(generic().innerHTML, '');
+  });
+
+  test('the résumé-tailoring checkbox starts from the admin switch', () => {
+    $('li-tailor').checked = false;
+    rm.selectJobType('linkedin_apply');      // tailor_default: true
+    assert.equal($('li-tailor').checked, true);
+    $('tw104-tailor').checked = true;
+    rm.selectJobType('tw104_apply');         // no tailor_default
+    assert.equal($('tw104-tailor').checked, false);
   });
 
   test('a type missing from the manifest falls back to its bespoke form', () => {

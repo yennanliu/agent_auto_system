@@ -1,9 +1,11 @@
 """The LinkedIn Easy Apply funnel (DOM): open the modal, fill each step, submit or
 discard, and recognise the daily limit.
 """
+import os
 from collections.abc import Callable
 
 from src.jobapply.tools.ats_common import first_visible as _first_visible
+from src.jobapply.tools.linkedin_postings import fetch_description
 from src.jobapply.tools.linkedin_session import _open, _stop_if_refused
 
 # DOM selectors, kept as fallback-in-order lists because LinkedIn A/B-tests its
@@ -187,7 +189,6 @@ _FILL_JS = r"""
     const norm = s => ' ' + (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
     const has = (s, kw) => s.includes(' ' + kw + ' ');
     const title = norm(profile.job_title);
-    if (title.trim() === '') return;
     // Each resume radio's OWN file name: climb to the nearest ancestor whose
     // text holds exactly one file name (the card) so we don't grab the whole
     // list. Radios that don't isolate to a single file are ignored.
@@ -200,10 +201,21 @@ _FILL_JS = r"""
       }
       return '';
     };
-    const resumes = Array.from(modal.querySelectorAll("input[type='radio']"))
+    const cards = Array.from(modal.querySelectorAll("input[type='radio']"))
       .map(r => ({ r, name: norm(fileName(r)) }))
       .filter(o => o.name.trim() !== '');
-    if (resumes.length < 2) return;  // 0-1 resume: nothing to choose
+    const choose = o => { if (o && !o.r.checked) { o.r.click(); filled++; } };
+    // This job's tailored résumé, uploaded a moment ago.
+    if (profile.resume_file) {
+      const mine = cards.find(o => o.name.includes(norm(profile.resume_file)));
+      if (mine) { choose(mine); return; }
+    }
+    // LinkedIn keeps uploads, and pre-checks the latest one: a résumé tailored to
+    // another job (job_resumes.FILE_TAG) must never go to this one.
+    const isOther = o => / resume ref\w+ pdf /.test(o.name);
+    const resumes = cards.filter(o => !isOther(o));
+    const stuck = cards.some(o => o.r.checked && isOther(o));
+    if (!stuck && (resumes.length < 2 || title.trim() === '')) return;  // nothing to choose
     // role = title signals; matches a resume whose name carries the role or its
     // common abbreviation. Order matters — first matching role wins.
     const GENERAL = ['swe', 'sde', 'software', 'general'];
@@ -222,11 +234,15 @@ _FILL_JS = r"""
       { title: ['software', 'swe', 'sde', 'developer', 'engineer'], file: GENERAL },
     ];
     const role = ROLES.find(R => R.title.some(kw => has(title, kw)));
-    if (!role) return;  // unknown role → keep LinkedIn's default
+    const general = resumes.find(o => GENERAL.some(kw => has(o.name, kw)));
+    if (!role) {  // unknown role → keep LinkedIn's default, unless it is another job's
+      if (stuck) choose(general || resumes[0]);
+      return;
+    }
     // A role with no résumé of its own (no frontend CV) → the general one.
     const pick = resumes.find(o => role.file.some(kw => has(o.name, kw)))
-      || resumes.find(o => GENERAL.some(kw => has(o.name, kw)));
-    if (pick && !pick.r.checked) { pick.r.click(); filled++; }
+      || general || (stuck ? resumes[0] : null);
+    choose(pick);
   })();
 
   const yrs = String(profile.years != null ? profile.years : 3);
@@ -405,8 +421,87 @@ def _dismiss_post_submit(page, log: Callable) -> None:
             pass
 
 
+# The open job page's description: the block under its "About the job" heading, or
+# the older layouts' containers. "" when neither is there.
+_DESCRIPTION_JS = r"""
+() => {
+  const text = el => (el && el.innerText || '').trim();
+  for (const sel of ['#job-details', '.jobs-description__content', '.jobs-description']) {
+    const t = text(document.querySelector(sel));
+    if (t.length > 200) return t;
+  }
+  const head = Array.from(document.querySelectorAll('h1, h2, h3, h4'))
+    .find(h => /^about the job$/i.test(text(h)));
+  for (let el = head && head.parentElement, i = 0; el && i < 5; el = el.parentElement, i++) {
+    if (el === document.body || el.tagName === 'MAIN') break;
+    const t = text(el);
+    if (t.length > 200) return t;
+  }
+  return '';
+}
+"""
+
+_UPLOAD_TIMEOUT_MS = 20000
+
+
+def _read_description(page) -> str:
+    try:
+        return str(page.evaluate(_DESCRIPTION_JS) or "")
+    except Exception:  # noqa: BLE001 — the posting API is the fallback
+        return ""
+
+
+def _resume_input(page):
+    """The modal page's résumé file input (usually hidden behind an "Upload
+    resume" button), or None. Cover-letter uploads are left alone."""
+    try:
+        inputs = page.locator(_MODAL_SELECTOR).locator("input[type='file']")
+        for i in range(inputs.count()):
+            box = inputs.nth(i)
+            about = box.evaluate(
+                "e => [e.id, e.name, e.getAttribute('aria-label'), "
+                "...Array.from(e.labels || []).map(l => l.innerText)].join(' ')") or ""
+            if "cover" not in about.lower():
+                return box
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _upload_tailored(page, box, path: str) -> bool:
+    """Upload ``path`` and wait until the modal lists it. False on any failure."""
+    name = os.path.basename(path)
+    try:
+        box.set_input_files(path, timeout=8000)
+        shown = page.locator(_MODAL_SELECTOR).get_by_text(name, exact=False).first
+        shown.wait_for(state="visible", timeout=_UPLOAD_TIMEOUT_MS)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _tailor_step(page, box, job: dict, jd: str, resumes, dry_run: bool,
+                 log: Callable, warnings: list) -> dict:
+    """Make this job's résumé and upload it. Returns the entry fields to report. A
+    dry run makes the file but doesn't upload it: LinkedIn keeps every upload."""
+    jid = job["job_id"]
+    path = resumes.pdf(job, jd or fetch_description(page, jid, log),
+                       page.context.browser.browser_type)
+    if not path:
+        return {"resume_tailored": False}
+    if dry_run:
+        log(f"  · {jid}: tailored résumé made, not uploaded (dry run): {path}")
+    elif not _upload_tailored(page, box, path):
+        warnings.append(f"{jid}: the tailored résumé could not be uploaded; used a saved one")
+        log(f"⚠ {jid}: tailored résumé not uploaded — using a saved one")
+        return {"resume_tailored": False}
+    else:
+        log(f"  · {jid}: tailored résumé uploaded")
+    return {"resume_tailored": True, "resume_file": path}
+
+
 def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
-                  log: Callable, warnings: list) -> dict:
+                  log: Callable, warnings: list, resumes=None) -> dict:
     """Drive the Easy Apply funnel for a single job. Returns a result entry. The
     final Submit is skipped in dry-run. Success is ONLY a confirmed "application
     was sent" banner — a click alone is never trusted."""
@@ -441,6 +536,7 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
             else "no Easy Apply button (external apply or job closed)")
         return entry
 
+    jd = _read_description(page) if resumes is not None else ""
     try:
         apply_btn.click(timeout=6000)
     except Exception as exc:  # noqa: BLE001
@@ -477,6 +573,12 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
                              reason="modal page did not load (no Next/Review/Submit "
                                     f"button after {_STEP_READY_TIMEOUT_MS // 1000}s)")
                 return entry
+
+            box = _resume_input(page) if resumes is not None and "resume_tailored" not in entry else None
+            if box is not None:
+                entry.update(_tailor_step(page, box, job, jd, resumes, dry_run, log, warnings))
+                if entry["resume_tailored"] and not dry_run:
+                    fill_profile["resume_file"] = os.path.basename(entry["resume_file"])
 
             # Fill this page's fields with defaults now that it has rendered, then
             # give React a beat to settle before reading/clicking the button.

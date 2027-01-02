@@ -79,6 +79,12 @@ class TeamtailorAdapter(Adapter):
     platform = "teamtailor"
     label = "Teamtailor"
 
+    def __init__(self):
+        self._descriptions: dict[str, str] = {}     # job_id → description, from the listing
+
+    def description(self, client, job: dict) -> str:
+        return self._descriptions.get(job["job_id"], "")
+
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"https://{ref.company}.teamtailor.com/jobs.json")
         board_response(resp, "Teamtailor company")
@@ -95,6 +101,7 @@ class TeamtailorAdapter(Adapter):
                     jp = json.loads(jp)
                 except ValueError:
                     jp = {}
+            self._descriptions[m.group(1)] = it.get("content_html") or jp.get("description") or ""
             jobs.append({
                 "platform": self.platform, "token": ref.company, "job_id": m.group(1),
                 "title": (it.get("title") or jp.get("title") or "").strip()[:200] or m.group(1),

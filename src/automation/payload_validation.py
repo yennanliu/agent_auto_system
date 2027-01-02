@@ -85,13 +85,13 @@ def schema_from_fields(fields: list[dict], *, title: str = "") -> dict:
 
 def manifest_entry(job_type: str) -> dict | None:
     """The manifest entry (built-in spec or enabled custom automation) for a type."""
-    from src import custom_automations
+    from src import custom_automations, settings_store
     from src.automation import spec
 
     if custom_automations.is_custom(job_type):
         entries = custom_automations.manifest_entries()
     else:
-        entries = spec.manifest()
+        entries = settings_store.with_tailor_defaults(spec.manifest())
     return next((e for e in entries if e["job_type"] == job_type), None)
 
 

@@ -254,6 +254,18 @@ _DOCUMENTS_JS = r"""
       notes.push('résumé: ' + o.text.trim());
     } else { notes.push("résumé '" + resumeName + "' not found — Seek's default kept"); }
   }
+  // Seek keeps uploads and pre-selects the latest: a résumé tailored to another job
+  // (job_resumes.FILE_TAG) is swapped for the first of the candidate's own.
+  const other = o => /resume[_ ]ref\w+/i.test(o.text);
+  for (const s of document.querySelectorAll('select')) {
+    const cur = s.options[s.selectedIndex];
+    if (!cur || !other(cur)) continue;
+    const own = Array.from(s.options).find(o => o.value && !o.disabled && !other(o) && /\.(pdf|docx?|rtf|txt)\b/i.test(o.text));
+    if (own) {
+      s.value = own.value; s.dispatchEvent(new Event('change', { bubbles: true }));
+      notes.push('résumé: ' + own.text.trim());
+    } else { notes.push("⚠ the only saved résumé is one tailored to another job"); }
+  }
   if (coverText) {
     const w = pick(/write.*cover letter/i);
     if (w) {
@@ -276,6 +288,10 @@ class PlaywrightWizard:
 
     def __init__(self, page, base: str):
         self.page, self.base = page, base
+
+    @property
+    def browser_type(self):
+        return self.page.context.browser.browser_type
 
     def open(self, job: dict) -> None:
         self.page.goto(f"{self.base}/job/{job['job_id']}/apply", wait_until="domcontentloaded",
@@ -305,6 +321,38 @@ class PlaywrightWizard:
             else:
                 out.setdefault("notes", []).append("cover-letter text box not found")
         return out.get("notes") or []
+
+    def upload_resume(self, path: str) -> bool:
+        """Upload a résumé file and wait until the page lists it. UNVERIFIED against
+        a logged-in session; on False the saved résumé chosen before stands."""
+        page, name = self.page, os.path.basename(path)
+        radios = page.locator("input[type='radio']")
+        try:
+            before = [i for i in range(radios.count()) if radios.nth(i).is_checked()]
+        except Exception:  # noqa: BLE001
+            return False
+        try:
+            option = page.get_by_label(re.compile(r"upload.*r[eé]sum[eé]", re.I)).first
+            if option.count() and option.get_attribute("type") == "radio":
+                option.check(timeout=5000, force=True)
+                page.wait_for_timeout(500)
+            files = page.locator("input[type='file']")
+            for i in range(files.count()):
+                about = files.nth(i).evaluate(
+                    "e => [e.id, e.name, e.getAttribute('aria-label')].join(' ')") or ""
+                if "cover" in about.lower():
+                    continue
+                files.nth(i).set_input_files(path, timeout=8000)
+                page.get_by_text(name, exact=False).first.wait_for(state="visible", timeout=20000)
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        for i in before:            # back to the saved résumé
+            try:
+                radios.nth(i).check(timeout=3000, force=True)
+            except Exception:  # noqa: BLE001
+                pass
+        return False
 
     def fill(self, answers: list[dict]) -> None:
         for a in answers:
@@ -434,6 +482,7 @@ def run_seek_apply(
     ledger_path: str | None = None,
     client=None,
     wizard_factory: Callable[[], object] | None = None,
+    resumes=None,
 ) -> dict:
     """Search one Seek / JobStreet market and Quick Apply to up to
     ``max_applications`` matching jobs (see the module docstring).
@@ -443,7 +492,9 @@ def run_seek_apply(
     ``walk_wizard`` and is called lazily — at most once — the first time a job
     needs the browser; it defaults to a headed Chrome with the saved session.
     ``ats_apply_fn(boards=..., max_applications=...)`` applies to link-out jobs
-    on a supported ATS; without it they are listed as manual leads."""
+    on a supported ATS; without it they are listed as manual leads.
+    ``resumes`` (``job_resumes.JobResumes``) uploads a résumé rewritten for each job
+    instead of the one saved on the account."""
     import httpx
 
     log = log or noop
@@ -566,9 +617,15 @@ def run_seek_apply(
                         _flag["v"] = _claim.submitting()  # "pending" on disk before the click
                         return _flag["v"]
 
+                    tailored = {}
+                    if resumes is not None:
+                        def _resume(_job=job, _jd=(details or {}).get("content") or ""):
+                            return resumes.pdf(_job, _jd, _wizard().browser_type)
+                        tailored = {"resume_file": _resume}
                     entry = walk_wizard(_wizard(), job, _plan, cover_letter=cover_letter,
                                         resume_name=resume_name, dry_run=dry_run,
-                                        on_submit=None if dry_run else _on_submit, log=log)
+                                        on_submit=None if dry_run else _on_submit, log=log,
+                                        **tailored)
                     entry["employer_questions"] = job.get("employer_questions", [])
                     status = entry.get("status")
                     if status in ("prepared", "submitted"):

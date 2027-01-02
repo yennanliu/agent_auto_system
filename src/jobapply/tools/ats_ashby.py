@@ -65,6 +65,12 @@ class AshbyAdapter(Adapter):
     platform = "ashby"
     label = "Ashby"
 
+    def __init__(self):
+        self._descriptions: dict[str, str] = {}     # job_id → description, from the listing
+
+    def description(self, client, job: dict) -> str:
+        return self._descriptions.get(job["job_id"], "")
+
     def discover(self, client, ref: BoardRef, search: tuple[str, ...] = ()) -> list[dict]:
         resp = client.get(f"{_BOARD_API}/{ref.company}", params={"includeCompensation": "false"})
         board_response(resp, "Ashby job board")
@@ -80,6 +86,7 @@ class AshbyAdapter(Adapter):
             if j.get("isRemote") and "remote" not in where.lower():
                 where = f"{where} (Remote)".strip()
             base = f"{_JOBS}/{ref.company}/{jid}"
+            self._descriptions[jid.lower()] = j.get("descriptionHtml") or j.get("descriptionPlain") or ""
             jobs.append({
                 "platform": self.platform, "token": ref.company, "job_id": jid.lower(),
                 "title": (j.get("title") or "").strip()[:200] or jid,

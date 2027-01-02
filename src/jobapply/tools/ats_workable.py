@@ -90,6 +90,12 @@ class WorkableAdapter(Adapter):
         resp.raise_for_status()
         return str((resp.json() or {}).get("shortcode") or "")
 
+    def description(self, client, job: dict) -> str:
+        resp = client.get(f"{_BASE}/api/v2/accounts/{job['token']}/jobs/{job['job_id']}")
+        resp.raise_for_status()
+        data = resp.json() or {}
+        return "\n".join(data.get(k) or "" for k in ("description", "requirements")).strip()
+
     def load_form(self, client, job: dict) -> list[dict]:
         resp = client.get(f"{_BASE}/api/v1/jobs/{job['job_id']}/form")
         resp.raise_for_status()

@@ -94,3 +94,11 @@ tables above. Save one page of each step (`page.content()`) to replace the synth
 * One run per type at a time (one browser session per site — `per_type_default.browser`).
 * No daily-limit detection: Seek publishes none. Keep `max_applications` small.
 * JobsDB HK / TH are not supported (their API answers 403).
+
+## Tailored résumé
+
+With `tailor_resume` on (the run's checkbox, else Admin → Résumé tailoring), the documents
+step uploads a PDF rewritten for the job instead of using the saved résumé; a dry run makes
+the file but doesn't upload it. If the upload isn't confirmed by the page, the saved résumé
+(`resume_name`, else Seek's default) is sent. Not yet verified on a logged-in Seek session.
+See [ats_apply.md](ats_apply.md#tailored-résumé-tailor_resume).

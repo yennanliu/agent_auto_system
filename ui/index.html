@@ -461,6 +461,7 @@
     <button class="cat-tab" data-adm="keys">LLM Keys</button>
     <button class="cat-tab" data-adm="judge">Verification LLM</button>
     <button class="cat-tab" data-adm="autos">Automations</button>
+    <button class="cat-tab" data-adm="tailor">Résumé tailoring</button>
     <button class="cat-tab" data-adm="custom">Custom</button>
     <button class="cat-tab" data-adm="sessions">Sessions</button>
     <button class="cat-tab" data-adm="concurrency">Concurrency</button>
@@ -471,6 +472,7 @@
     <div id="admin-keys" class="admin-panel" hidden><div class="loading-state">Loading…</div></div>
     <div id="admin-judge" class="admin-panel" hidden><div class="loading-state">Loading…</div></div>
     <div id="admin-autos" class="admin-panel" hidden><div class="loading-state">Loading…</div></div>
+    <div id="admin-tailor" class="admin-panel" hidden><div class="loading-state">Loading…</div></div>
     <div id="admin-custom" class="admin-panel" hidden><div class="loading-state">Loading…</div></div>
     <div id="admin-sessions" class="admin-panel" hidden><div class="loading-state">Loading…</div></div>
     <div id="admin-concurrency" class="admin-panel" hidden><div class="loading-state">Loading…</div></div>
@@ -597,6 +599,11 @@
 上方為初步估價，實際費用可依細節討論調整。期待與您合作，謝謝！</textarea></div>
         <div class="field"><label>任務篩選條件（第二道關卡，選填）</label><textarea id="tasker-filter" rows="3" placeholder="留空 = 不篩選，套用該分類下所有可提案案件。填寫後，AI 會在提案前先判斷每個案件是否符合此條件，不符合的直接跳過。例：只接 Python / 後端 / 爬蟲 / 資料處理類案件；不接美編、翻譯、行政、純前端切版。">AI, software, app, website, cloud, infra, python</textarea></div>
         <div class="field" style="display:flex;align-items:center;gap:0.5rem">
+          <input type="checkbox" id="tasker-tailor" data-tailor style="width:auto;margin:0" />
+          <label for="tasker-tailor" style="margin:0">依案件客製履歷：AI 依案件內容整理履歷（只重寫、不新增事實），供撰寫提案時引用</label>
+        </div>
+        <div class="field"><label>履歷檔案或資料夾（伺服器路徑，選填）</label><input type="text" id="tasker-resume-path" placeholder="留空 = 使用 .env 的 ATS_RESUME_PATH" /></div>
+        <div class="field" style="display:flex;align-items:center;gap:0.5rem">
           <input type="checkbox" id="tasker-dry-run" checked style="width:auto;margin:0" />
           <label for="tasker-dry-run" style="margin:0">試跑模式 (dry-run)：只填寫、不按「送出提案」</label>
         </div>
@@ -636,6 +643,11 @@
           <div style="font-size:0.72rem;color:var(--text-muted);margin-top:0.3rem"><span id="tw104-cover-count">0</span>/2000 字。可將常用內容「儲存為範本」，下次執行從上方下拉選單載入重用。</div>
         </div>
         <div class="field"><label>任務篩選條件（第二道關卡，選填）</label><textarea id="tw104-filter" rows="3" placeholder="留空 = 不篩選，套用該關鍵字下所有可應徵職缺。填寫後，AI 會在應徵前先判斷每個職缺是否符合此條件，不符合的直接跳過。例：只投遞後端 / Python / 資料工程職缺；不投業務、行政、純前端。">AI, software, backend, python, cloud, infra</textarea></div>
+        <div class="field" style="display:flex;align-items:center;gap:0.5rem">
+          <input type="checkbox" id="tw104-tailor" data-tailor style="width:auto;margin:0" />
+          <label for="tw104-tailor" style="margin:0">依職缺客製履歷：104 表單不能上傳檔案，AI 會把最相關的履歷重點附在自我推薦信後</label>
+        </div>
+        <div class="field"><label>履歷檔案或資料夾（伺服器路徑，選填）</label><input type="text" id="tw104-resume-path" placeholder="留空 = 使用 .env 的 ATS_RESUME_PATH" /></div>
         <div class="field" style="display:flex;align-items:center;gap:0.5rem">
           <input type="checkbox" id="tw104-dry-run" checked style="width:auto;margin:0" />
           <label for="tw104-dry-run" style="margin:0">試跑模式 (dry-run)：只準備、不按「確認送出」</label>
@@ -678,6 +690,11 @@
           <label for="li-external-only" style="margin:0">External-apply jobs only（只收集外部應徵職缺，完全不開啟 Easy Apply，不受每日 Easy Apply 上限影響；Max applications 改為計算 ats_apply 支援的職缺數。可接在 Pipeline 裡，用 {{steps.0.result.ats_boards}} 交給 ats_apply 送出）</label>
         </div>
         <div class="field"><label>Relevance filter (2nd gate, optional)</label><textarea id="li-filter" rows="3" placeholder="留空 = 不篩選，套用該關鍵字下所有 Easy Apply 職缺。填寫後，AI 會在應徵前先判斷每個職缺是否符合此條件，不符合的直接跳過。e.g. Only backend / Python / cloud roles; skip sales, front-end-only.">AI, software, backend, python, cloud, infra</textarea></div>
+        <div class="field" style="display:flex;align-items:center;gap:0.5rem">
+          <input type="checkbox" id="li-tailor" data-tailor style="width:auto;margin:0" />
+          <label for="li-tailor" style="margin:0">Tailor résumé to each job: uploads a rewritten PDF at the résumé step（LinkedIn 會保留上傳檔；dry-run 只產生檔案、不上傳）</label>
+        </div>
+        <div class="field"><label>Résumé file or folder (server path, optional)</label><input type="text" id="li-resume-path" placeholder="留空 = 使用 .env 的 ATS_RESUME_PATH" /></div>
         <div class="field" style="display:flex;align-items:center;gap:0.5rem">
           <input type="checkbox" id="li-dry-run" checked style="width:auto;margin:0" />
           <label for="li-dry-run" style="margin:0">Dry-run: fill the form but do NOT click Submit</label>

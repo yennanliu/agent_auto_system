@@ -1,10 +1,12 @@
 import json
 import os
 import re
+from typing import ClassVar
 
 from crewai.flow.flow import Flow, listen, start
 from pydantic import BaseModel
 
+from src import settings_store
 from src.automation.flows.base import FlowMixin
 from src.automation.flows.utils import UsageMeter, kickoff_crew
 from src.automation.flows.utils import parse_json_obj as _parse_json_obj
@@ -16,6 +18,7 @@ from src.jobapply.crews.greenhouse_answer_crew.crew import AnswerCheckCrew, Gree
 from src.jobapply.crews.greenhouse_relevance_crew.crew import GreenhouseRelevanceCrew
 from src.jobapply.crews.resume_tailor_crew.crew import ResumeTailorCrew
 from src.jobapply.tools.greenhouse_apply_tool import run_greenhouse_apply
+from src.jobapply.tools.job_resumes import JobResumes, default_resume_path
 from src.jobapply.tools.resume_library import resume_files
 from src.jobapply.tools.resume_tailor import (
     Tailor,
@@ -166,7 +169,7 @@ def build_llm_callbacks(state) -> tuple:
     ``(relevance_fn, answer_fn, tailor_fn, usage_acc)``. ``relevance_fn`` is
     None unless ``task_filter`` is set; ``answer_fn`` is None unless
     ``candidate_background`` is set or ``answer_from_resume`` found résumé text;
-    ``tailor_fn`` is None unless ``tailor_resume`` is. Shared by the Greenhouse and multi-ATS apply flows; the LLM is resolved
+    ``tailor_fn`` is None unless résumé tailoring is on. Shared by the Greenhouse and multi-ATS apply flows; the LLM is resolved
     lazily, so a run using neither makes no LLM call."""
     meter = UsageMeter()
 
@@ -321,54 +324,94 @@ def build_llm_callbacks(state) -> tuple:
             answer_fn.answered = answered
             answer_fn.declined = declined
 
-    # ── Tailored résumé (forms with a paste-résumé option) ──
-    tailor_fn = None
-    if state.tailor_resume:
-        llm = _get_llm()
-        if llm is None:
-            append_log(state.run_id, "tailor_resume is on but no LLM is available; "
-                                     "uploading the résumé file as is.")
-        else:
-            identity = {"first_name": state.first_name, "last_name": state.last_name,
-                        "email": state.email}
-
-            def rewrite(resume_text: str, job_data: dict, supplement: str = "") -> str:
-                title = job_data.get("title") or ""
-                jd = job_description(job_data)
-                if not jd:
-                    return ""
-
-                def ask(plan, feedback: str) -> str:
-                    result = kickoff_crew(ResumeTailorCrew(llm=llm).crew(), {
-                        "job_title": title, "company": job_data.get("company_name") or "",
-                        "job_description": jd, "resume": resume_text,
-                        "supplement": supplement or "(none)",
-                        "keywords": ", ".join(plan.supported) or "(none)",
-                        "avoid": ", ".join(plan.unsupported) or "(none)",
-                        "feedback": feedback,
-                    })
-                    meter.add(result)
-                    return (result.raw if hasattr(result, "raw") else str(result)) or ""
-
-                text = tailor_with_checks(ask, resume_text, jd, supplement, identity,
-                                          log=lambda m: append_log(state.run_id, m),
-                                          title=title,
-                                          company=job_data.get("company_name") or "")
-                if text:
-                    copy = save_copy(text, job_data)
-                    if copy:
-                        append_log(state.run_id, f"  tailored copy: {copy}")
-                return text
-
-            def read_pdf(path: str) -> str:
-                from crewai_files import PDFFile  # crewai[file-processing]
-                raw = llm.call([{"role": "user", "content": _READ_PDF_PROMPT,
-                                 "files": {"resume": PDFFile(source=path)}}])
-                text = str(raw or "").strip()
-                return "" if "NO_DOCUMENT" in text[:40] else text
-
-            tailor_fn = Tailor(rewrite=rewrite, read_pdf=read_pdf)
+    tailor_fn = build_tailor(state, _get_llm, meter)
     return relevance_fn, answer_fn, tailor_fn, meter.total
+
+
+def tailoring_on(state) -> bool:
+    """Does this run tailor the résumé? Its own ``tailor_resume`` wins; unset, the
+    switch for its job type decides (Admin → Résumé tailoring)."""
+    asked = getattr(state, "tailor_resume", None)
+    if asked is not None:
+        return bool(asked)
+    job_type = getattr(state, "tailor_job_type", "")
+    return bool(job_type) and settings_store.resume_tailor_on(job_type)
+
+
+def build_tailor(state, get_llm, meter) -> Tailor | None:
+    """The run's résumé rewriter, or None when tailoring is off or has no LLM.
+    ``get_llm()`` returns the run's LLM or None."""
+    if not tailoring_on(state):
+        return None
+    llm = get_llm()
+    if llm is None:
+        append_log(state.run_id, "tailor_resume is on but no LLM is available; "
+                                 "using the résumé as is.")
+        return None
+    identity = {k: getattr(state, k, "") for k in ("first_name", "last_name", "email")}
+
+    def rewrite(resume_text: str, job_data: dict, supplement: str = "") -> str:
+        title = job_data.get("title") or ""
+        jd = job_description(job_data)
+        if not jd:
+            return ""
+
+        def ask(plan, feedback: str) -> str:
+            result = kickoff_crew(ResumeTailorCrew(llm=llm).crew(), {
+                "job_title": title, "company": job_data.get("company_name") or "",
+                "job_description": jd, "resume": resume_text,
+                "supplement": supplement or "(none)",
+                "keywords": ", ".join(plan.supported) or "(none)",
+                "avoid": ", ".join(plan.unsupported) or "(none)",
+                "feedback": feedback,
+            })
+            meter.add(result)
+            return (result.raw if hasattr(result, "raw") else str(result)) or ""
+
+        text = tailor_with_checks(ask, resume_text, jd, supplement, identity,
+                                  log=lambda m: append_log(state.run_id, m),
+                                  title=title,
+                                  company=job_data.get("company_name") or "")
+        if text:
+            copy = save_copy(text, job_data)
+            if copy:
+                append_log(state.run_id, f"  tailored copy: {copy}")
+        return text
+
+    def read_pdf(path: str) -> str:
+        from crewai_files import PDFFile  # crewai[file-processing]
+        raw = llm.call([{"role": "user", "content": _READ_PDF_PROMPT,
+                         "files": {"resume": PDFFile(source=path)}}])
+        text = str(raw or "").strip()
+        return "" if "NO_DOCUMENT" in text[:40] else text
+
+    return Tailor(rewrite=rewrite, read_pdf=read_pdf)
+
+
+def job_resumes(state, get_llm, meter) -> JobResumes | None:
+    """Tailored résumés for the sites that don't share the ATS form profile (104,
+    LinkedIn, Seek, freelance proposals); None when tailoring is off or can't run."""
+    return job_resumes_from(state, build_tailor(state, get_llm, meter))
+
+
+def job_resumes_from(state, tailor: Tailor | None) -> JobResumes | None:
+    """``job_resumes`` for a flow that already has its ``Tailor``."""
+    if tailor is None:
+        return None
+    path = default_resume_path(getattr(state, "resume_path", ""))
+    if not resume_files(path):
+        append_log(state.run_id, f"⚠ tailor_resume is on but no résumé file was found ('{path or 'unset'}'): "
+                                 "set resume_path or ATS_RESUME_PATH. Not tailoring.")
+        return None
+    append_log(state.run_id, "Résumé tailoring is on.")
+    return JobResumes(tailor, path, {k: getattr(state, k, "") for k in ("first_name", "last_name", "email")},
+                      lambda m: append_log(state.run_id, m))
+
+
+def report_tailoring(result: dict, resumes: JobResumes | None) -> None:
+    """Put what went wrong while tailoring into the run's ``warnings``."""
+    if resumes is not None and resumes.warnings and isinstance(result, dict):
+        result["warnings"] = [*(result.get("warnings") or []), *resumes.warnings]
 
 
 class GreenhouseApplyState(BaseModel):
@@ -411,7 +454,8 @@ class GreenhouseApplyState(BaseModel):
     answer_from_resume: bool = False  # the answerer also reads the résumé text (on even without a background)
     llm_answer_scope: str = "all"   # "all", or "select" = the LLM only picks among a question's options
     llm_sensitive: str = "answer"   # authorization / pay / dates / licences…: "answer" (flagged) or "skip"
-    tailor_resume: bool = False     # paste a JD-tailored résumé where the form allows plain text
+    tailor_resume: bool | None = None  # rewrite the résumé for each job; None = the admin switch
+    tailor_job_type: ClassVar[str] = "greenhouse_apply"
     task_filter: str = ""           # optional 2nd gate: LLM relevance filter (nat-lang)
     max_applications: int = 5
     max_per_board: int = 0          # cap per company (0 = no cap)

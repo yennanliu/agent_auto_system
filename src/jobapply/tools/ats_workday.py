@@ -55,7 +55,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from src.http_status import TRANSIENT_STATUSES
 from src.jobapply.core.board import board_response
-from src.jobapply.tools.ats_apply_tool import Adapter, entry_for, tick
+from src.jobapply.tools.ats_apply_tool import Adapter, entry_for, tailored_file, tick
 from src.jobapply.tools.ats_common import (
     DEMOGRAPHIC_RE,
     clean_company_name,
@@ -67,7 +67,7 @@ from src.jobapply.tools.ats_common import (
     with_job_location,
 )
 from src.jobapply.tools.ats_router import BoardRef
-from src.jobapply.tools.resume_tailor import tailored_name, tailored_pdf, tailored_text
+from src.jobapply.tools.resume_tailor import tailored_name
 
 PAGE = 20                  # Workday's maximum page size
 MAX_PAGES_LISTING = 10     # no search terms: the first 200 jobs
@@ -318,23 +318,6 @@ class WorkdayAdapter(Adapter):
 
     def apply(self, page, job, answers, dry_run, log):  # pragma: no cover
         raise NotImplementedError("Workday plans in the browser (apply_live)")
-
-
-def tailored_file(page, job: dict, profile: dict, employer: str, description: str,
-                  log: Callable) -> str:
-    """The résumé tailored to this job as a PDF (``tailor_resume``), or "" to
-    use the original: no job description, a rewrite that failed the fact
-    check, or a PDF that couldn't be made. Never raises."""
-    if not description:
-        log("no job description to tailor the résumé to: using the original")
-        return ""
-    data = {"id": job["job_id"], "title": job["title"], "content": description,
-            "company_name": employer or job.get("company") or ""}
-    text = tailored_text(profile, data)
-    path = tailored_pdf(text, profile, data, page.context.browser.browser_type) if text else ""
-    if text and not path:
-        log("⚠ the tailored résumé couldn't be made into a PDF: using the original")
-    return path
 
 
 def attach_resume(wiz: "Wizard", job: dict, profile: dict, log: Callable) -> dict:

@@ -17,6 +17,7 @@ const S = {
   autosPutStatus: 200,
   judge: null,
   judgeStatus: 200,
+  tailor: [],
   conc: null,
   concStatus: 200,
   errors: {},          // "METHOD path" → [status, body] | () => Response (reset per test)
@@ -43,6 +44,9 @@ const routes = [
     : jsonResponse({ detail: 'nope' }, { status: S.autosPutStatus }))],
   ['GET', '/api/admin/eval-judge', () => (S.judgeStatus === 200 ? S.judge : S.judgeStatus)],
   ['PUT', '/api/admin/eval-judge', (u, i, call) => err('PUT', call.path) || S.judge],
+  ['GET', '/api/admin/resume-tailor', () => ({ targets: S.tailor })],
+  ['PUT', '/api/admin/resume-tailor', (u, i, call) => err('PUT', call.path) || { targets: S.tailor }],
+  ['GET', '/api/automations/manifest', () => ({ automations: [] })],
   ['GET', '/api/admin/concurrency', () => (S.concStatus === 200 ? S.conc : S.concStatus)],
   ['GET', '/api/runs', () => []],
 ];
@@ -108,7 +112,7 @@ test('loadAdminPage opens the Users tab first and wires tab clicks once', async 
   loadAdminPage();  // second call must not double-wire the tab listener
   await until(() => $('admin-add-user'), 'users table');
   assert.equal($('admin-users').hidden, false);
-  for (const id of ['admin-keys', 'admin-judge', 'admin-autos', 'admin-custom', 'admin-sessions', 'admin-concurrency']) {
+  for (const id of ['admin-keys', 'admin-judge', 'admin-autos', 'admin-tailor', 'admin-custom', 'admin-sessions', 'admin-concurrency']) {
     assert.equal($(id).hidden, true, `${id} hidden`);
   }
   assert.ok(document.querySelector('#admin-tabs [data-adm="users"]').classList.contains('active'));
@@ -593,6 +597,41 @@ test('Automations: load failure shows an inline error', async () => {
   switchTab('autos');
   await until(() => /Failed to load\./.test($('admin-autos').textContent), 'error');
   S.autosStatus = 200;
+});
+
+// ── Résumé tailoring ──────────────────────────────────────────────────────────
+
+const TAILOR = () => [
+  { key: 'linkedin_apply', job_type: 'linkedin_apply', part: '', label: 'LinkedIn <b>', how: 'Uploads a PDF', enabled: false },
+  { key: 'ats_apply', job_type: 'ats_apply', part: '', label: 'ATS Apply', how: 'PDF', enabled: true },
+  { key: 'ats_apply:lever', job_type: 'ats_apply', part: 'lever', label: 'Lever', how: '', enabled: true },
+];
+
+test('Résumé tailoring: one switch per automation and platform, saved on click', async () => {
+  S.tailor = TAILOR();
+  switchTab('tailor');
+  await until(() => $('admin-tailor').querySelector('[data-tailor-key]'), 'tailor table');
+  const boxes = () => [...$('admin-tailor').querySelectorAll('[data-tailor-key]')];
+  assert.deepEqual(boxes().map((b) => [b.dataset.tailorKey, b.checked]),
+    [['linkedin_apply', false], ['ats_apply', true], ['ats_apply:lever', true]]);
+  assert.equal($('admin-tailor').querySelector('td b'), null, 'labels escaped');
+
+  fetchMock.reset();
+  S.tailor[0].enabled = true;
+  click(boxes()[0]);
+  await until(() => fetchMock.callsTo('/api/admin/resume-tailor', 'GET').length, 're-read after the save');
+  assert.deepEqual(fetchMock.callsTo('/api/admin/resume-tailor', 'PUT')[0].body, { enabled: { linkedin_apply: true } });
+  assert.equal(fetchMock.callsTo('/api/automations/manifest', 'GET').length, 1, 'run forms get the new default');
+});
+
+test('Résumé tailoring: a refused save goes back to the stored value', async () => {
+  S.tailor = TAILOR();
+  switchTab('tailor');
+  await until(() => $('admin-tailor').querySelector('[data-tailor-key]'), 'tailor table');
+  S.errors['PUT /api/admin/resume-tailor'] = [400, { detail: 'unknown switch' }];
+  click($('admin-tailor').querySelector('[data-tailor-key]'));
+  await flush(10);
+  assert.equal($('admin-tailor').querySelector('[data-tailor-key]').checked, false);
 });
 
 // ── Eval judge ────────────────────────────────────────────────────────────────
