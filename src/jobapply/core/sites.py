@@ -30,6 +30,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
+from src.jobapply.core.ledger import load_ledger
+
 _TOOLS = "src.jobapply.tools."
 
 
@@ -94,6 +96,13 @@ def ledger_path(job_type: str) -> str:
     """Where the site's ledger is right now ("" when it keeps none)."""
     s = site(job_type)
     return os.getenv(s.ledger_env, s.ledger_default) if s.ledger_default else ""
+
+
+def other_ledgers(job_type: str) -> list[dict]:
+    """The ledgers of the other sites applications go to. "Have you applied to
+    us before?" is asked about all of them: ats_apply read only its own and told
+    Point72 "No" after two greenhouse_apply submissions (live 2027-01-02)."""
+    return [load_ledger(path) for jt, path in ledgers() if jt not in (job_type, "freelancer_bids")]
 
 
 def ledgers() -> list[tuple[str, str]]:

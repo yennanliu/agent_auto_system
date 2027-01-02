@@ -49,6 +49,8 @@ from collections.abc import Callable
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
+from src.jobapply.core.ledger import applied_companies
+from src.jobapply.core.sites import other_ledgers
 from src.jobapply.tools.ats_common import (
     build_profile,
     captcha_challenge,
@@ -598,6 +600,7 @@ def run_greenhouse_apply(
         # One résumé file, or a folder of role variants: one picked per job.
         for_job = bind_resumes(resume_tailor, resume_path, profile, log, warnings)
         ledger = load_ledger(ledger_path)
+        profile["applied_companies"] = applied_companies(ledger, *other_ledgers("greenhouse_apply"))
 
         applied: list[dict] = []
         skipped: list[dict] = []
