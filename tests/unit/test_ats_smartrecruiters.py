@@ -198,3 +198,20 @@ def test_currency_box_period_ignores_the_employers_note():
     q = {**_q(label, "CURRENCY"), "units": "GBP"}
     plan = sr.plan_question(q, {"extra_answers": [("current annual salary", "9,393 GBP per year")]})
     assert plan == {"value": "9393"}
+
+
+LEVELS = ["Beginner", "Intermediate", "Advanced", "Fluent", "Native"]
+
+
+@pytest.mark.parametrize("saved, rows", [
+    ("level of english: C1 - Advanced", [("English", "Advanced")]),
+    ("level of english: Advanced\nlevel of proficiency in chinese: Native or bilingual",
+     [("English", "Advanced"), ("Chinese", "Native")]),
+    ("level of english: intermediate to advanced", []),   # names two: not guessed
+    ("level of english: C1", []),                          # names none of the options
+    ("", []),
+])
+def test_language_rows_use_only_a_saved_level(saved, rows):
+    p = {**build_profile(first_name="A", last_name="B", email="c@d.e", extra_answers=saved),
+         "languages": "English, Chinese"}
+    assert sr.plan_languages(p, LEVELS) == rows

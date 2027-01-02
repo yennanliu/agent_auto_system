@@ -24,7 +24,7 @@ from src.jobapply.core.options import (
     years_option,
 )
 from src.jobapply.core.rules import (
-    _PROGRAMMING_Q,
+    _asks_programming,
     _home_countries,
     _language_options,
     _programming_options,
@@ -37,7 +37,7 @@ from src.jobapply.core.rules import (
 
 def to_options(answer, options: list[str], label: str = "") -> list[str]:
     """Every option a list answer (spoken / programming languages) maps onto."""
-    if _PROGRAMMING_Q.search(label or ""):
+    if _asks_programming(label or ""):
         return _programming_options(answer, options)
     return _language_options(answer, options)
 

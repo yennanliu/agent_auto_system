@@ -1283,3 +1283,16 @@ def test_a_relatives_employer_is_not_the_candidates():
     profile = ac.build_profile(first_name="A", last_name="B", email="c@d.e", extra_answers="past employers: Binance")
     label = "Has a family member ever been employed by Binance?"
     assert ac.rule_answer(label, {**profile, "job_company": "Binance"}) != "Yes"
+
+
+@pytest.mark.parametrize("label, want", [
+    ("Which of these languages are you most proficient in: Go, Ruby or Python?", ["Python"]),
+    ("Which language do you prefer, Kotlin or Rust?", None),
+    ("Which programming languages are you proficient in?", ["Python", "Java"]),
+    ("How many years have you used the Java language?", None),
+    ("Which languages do you speak?", ["English", "Chinese"]),
+])
+def test_a_language_question_naming_programming_languages_is_not_about_speech(label, want):
+    profile = ac.build_profile(first_name="A", last_name="B", email="c@d.e", languages="English, Chinese",
+                               programming_languages="Python, Java")
+    assert ac.rule_answer(label, profile) == want
