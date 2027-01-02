@@ -541,7 +541,7 @@ def _answer_asked(label: str, profile: dict):
     home = _home_countries(profile)
     if own == "Yes" and "sponsor" in lbl and _RESIDENCE_Q.search(lbl) and not countries_in(lbl) \
             and home and home <= (profile.get("citizen_countries") or set()) \
-            and not any(k.lower() in lbl and _RESIDENCE_Q.search(k.lower()) for k, _ in profile["extra_answers"]):
+            and not saved_answer(label, [(k, a) for k, a in profile["extra_answers"] if _RESIDENCE_Q.search(k.lower())]):
         # A saved "require sponsorship: Yes" is about the job's country. In your
         # own, as a citizen, you never need it ("…a visa to remain in your
         # current location?": SplitMetrics, found before submitting 2027-01-02).
