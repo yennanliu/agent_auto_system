@@ -955,3 +955,12 @@ def test_save_is_clicked_again_only_while_nothing_was_sent(lost, sends, clicks, 
     wiz.step = lambda: "2" if sends and page.n > lost else "1"
     wiz.wait_for_step = lambda *_: True
     assert (wiz.save_and_continue(), page.n, page.listeners) == (ok, clicks, [])
+
+
+def test_the_degrees_own_name_wins_over_other_degrees_at_its_level():
+    """Marsh lists 214 degrees (live 2027-01-02)."""
+    from src.jobapply.core.options import degree_option
+    opts = ["Master of Technology", "Master of Science in Data Science", "Master of Science", "Bachelor of Science"]
+    assert degree_option(opts, "Master of Science") == "Master of Science"
+    assert degree_option(opts, "Master's Degree") is None     # which master's? never a guess
+    assert degree_option(opts, "") is None

@@ -170,7 +170,11 @@ def degree_option(options: list[str], degree: str) -> str | None:
     """The one option at the profile degree's level ("Master's Degree" →
     "Masters (±18 years of education)"). None when no option, or several
     ("Master of Science" / "Master of Arts"), are at that level: never a guess.
-    A list that also has the plain level ("Master Degree", PwC) gives that one."""
+    A list that also has the plain level ("Master Degree", PwC) gives that one,
+    and the degree's own name ("Master of Science" among Marsh's 214) comes first."""
+    own = next((o for o in options if o.strip().lower() == degree.strip().lower()), None)
+    if own:
+        return own
     level = degree_level(degree)
     hits = [o for o in options if level and degree_level(o) == level]
     if len(hits) > 1:
