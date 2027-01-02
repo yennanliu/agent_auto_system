@@ -257,6 +257,10 @@ Platform specifics:
   true statement, or the question stays unanswered.
 - **Written-answer prompts** ("Tell us about…", "In 2–3 lines…") never get a one-word rule answer.
   They go to a saved answer, then the LLM answerer, or stay unanswered.
+- **Questions Ashby shows only after an answer** ("Please briefly describe your current situation"
+  after Yes to visa sponsorship) are not in its form API. After filling, the page is read again and
+  each new required question is answered by the same rules; one with no answer skips the job, in a
+  dry run too.
 - **Ledger:** `ATS_LEDGER` (default `data/ats_applied.json`), keyed
   `<platform>:<token>/<job id>`. Greenhouse jobs also check and write the
   `greenhouse_apply` ledger, so switching between the two job types never re-applies.

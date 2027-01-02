@@ -123,6 +123,11 @@ SHIM = r"""
         e.preventDefault();
         b.parentElement.querySelectorAll('button[data-option]').forEach((x) => x.setAttribute('aria-pressed', 'false'));
         b.setAttribute('aria-pressed', 'true');
+        // A question shown only after an answer; the form API never lists it.
+        const r = window.__reveal;
+        const box = b.closest('[data-field-path]');
+        if (r && box.getAttribute('data-field-path') === r.after && b.getAttribute('data-option') === r.option
+            && !document.getElementById('revealed')) box.insertAdjacentHTML('afterend', r.html);
       }
       if (e.target.closest('button') && /Submit Application/i.test(e.target.closest('button').innerText)) submit(e);
     }, true);
@@ -399,6 +404,46 @@ def test_ashby_location_picker_listing_countries_only(site, page, resume, label,
     assert entry["status"] == status, entry.get("reason")
     if status == "submitted":
         assert _last(site, "ashby")["_systemfield_location"] == "United States"
+
+
+def _revealed(control: str, required: bool = True) -> str:
+    """Ashby's markup for a conditional question (Mapbox, live 2027-01-02)."""
+    return ('<div id="revealed" class="_fieldEntry_1jxsh_28 ashby-application-form-field-entry" data-field-path="extra">'
+            f'<label class="_heading_f7cvd_52 {"_required_f7cvd_91" if required else ""} '
+            'ashby-application-form-question-title" for="extra">Please briefly describe your current situation.</label>'
+            f'<div class="ashby-application-form-question-description"><p>Example: an H-1B</p></div>{control}</div>')
+
+
+_TEXTAREA = '<textarea required name="extra" id="extra"></textarea>'
+_COMBO = '<input role="combobox" id="extra">'
+_SAVED_ANSWER = ("please briefly describe your current situation", "I need sponsorship.")
+
+
+@pytest.mark.parametrize("html, saved, dry_run, status", [
+    (_revealed(_TEXTAREA), True, False, "submitted"),
+    (_revealed(_TEXTAREA), True, True, "prepared"),
+    (_revealed(_TEXTAREA), False, False, "skipped"),
+    (_revealed(_TEXTAREA), False, True, "skipped"),               # a dry run says so too
+    (_revealed(_COMBO), True, False, "skipped"),                # a control we can't read
+    (_revealed(_TEXTAREA, required=False), False, False, "submitted"),
+], ids=["sent", "dry-run", "no-answer", "no-answer-dry-run", "unreadable", "optional"])
+def test_ashby_answers_a_question_revealed_by_an_answer(site, page, resume, html, saved, dry_run, status):
+    adapter, job, answers = _ashby_job(site, resume)
+    known, profile, _ = adapter._planned[job["job_id"]]
+    extra = [*profile["extra_answers"], *([_SAVED_ANSWER] if saved else [])]
+    adapter._planned[job["job_id"]] = (known, {**profile, "extra_answers": extra}, None)
+    reveal = {"after": "bda78810-f000-4f1c-99c5-f783e161f2f7", "option": "no", "html": html}
+    page.add_init_script(f"window.__reveal = {json.dumps(reveal)};")
+    before = len(site.submissions)
+    entry = adapter.apply(page, job, answers, dry_run=dry_run, log=print)
+    assert entry["status"] == status, entry.get("reason")
+    assert len(site.submissions) - before == (1 if status == "submitted" else 0)
+    label = "Please briefly describe your current situation."
+    if status == "skipped":
+        assert entry["unanswered"] == [label] and label in entry["reason"]
+    elif saved:
+        assert {"label": label, "value": "I need sponsorship."} in entry["answers"]
+        assert status == "prepared" or "I need sponsorship." in _last(site, "ashby").values()
 
 
 def test_workable_fills_real_form_and_confirms(site, page, resume):
