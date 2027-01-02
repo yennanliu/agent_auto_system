@@ -15,6 +15,7 @@ PKG = SRC / "jobapply"
 # Platform modules job-application code may depend on.
 ALLOWED_OUTBOUND = {
     "src.automation.progress",          # run log + cancellation checkpoint
+    "src.automation.human_code",        # the e-mailed code a person sends to a waiting run
     "src.automation.flows.base",        # BaseFlow / _run_crew
     "src.automation.flows.utils",       # LLM-output parsing helpers
     "src.automation.browser_session",   # storage-state / profile paths

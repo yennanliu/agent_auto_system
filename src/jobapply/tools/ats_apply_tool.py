@@ -352,7 +352,7 @@ def submit_and_confirm(page, job: dict, entry: dict, *, dry_run: bool, label: st
                 again.click(timeout=8000)
                 clicks += 1
         code_asked = not confirmed() and asked_for_code()
-        if confirmed() or (code_asked and wait_for_code(page, confirmed, jid, log)):
+        if confirmed() or (code_asked and wait_for_code(page, confirmed, jid, log, submit_selectors)):
             entry.update(status="submitted", submitted=True,
                          confirmation=f"{label} confirmation shown")
             log(f"✓ {jid}: submitted AND confirmed")

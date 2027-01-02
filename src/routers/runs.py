@@ -7,12 +7,14 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy import delete, func, text
 from sqlmodel import Session, select
 
 from src.auth import assert_can_run, request_token, require_user
 from src.auth import assert_job_visible as _assert_job_visible
 from src.auth import assert_run_visible as _assert_run_visible
+from src.automation import human_code
 from src.automation.concurrency import ACTIVE_STATUSES
 from src.automation.launcher import launch_run
 from src.automation.registry import cancel as cancel_task
@@ -94,6 +96,31 @@ async def cancel_run(
         session.commit()
 
     return {"cancelled": was_cancelled, "run_id": run_id}
+
+
+class SecurityCode(BaseModel):
+    code: str
+
+
+@router.post("/runs/{run_id}/security-code", status_code=202)
+async def send_security_code(
+    run_id: int,
+    body: SecurityCode,
+    session: Session = Depends(get_session),
+    user: User = Depends(require_user),
+):
+    """Give a run the one-time code its job board e-mailed. Kept in memory until
+    the run types it; 409 when the run isn't waiting for one."""
+    run = session.get(Run, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    _assert_run_visible(run, user)
+    code = human_code.clean(body.code)
+    if not code:
+        raise HTTPException(status_code=422, detail="Not a security code (4 to 12 letters and digits)")
+    if not human_code.submit(run_id, code):
+        raise HTTPException(status_code=409, detail="This run is not waiting for a security code")
+    return {"accepted": True, "run_id": run_id}
 
 
 def _parse_day(value: str | None) -> datetime | None:
