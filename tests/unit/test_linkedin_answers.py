@@ -63,9 +63,19 @@ def test_without_languages_or_nationality_those_questions_stay_open():
 
 
 def test_money_is_only_given_in_the_currency_asked_for():
-    p = {**_profile(), "extra_answers": [("expected salary", "50,000€")]}
+    euros = [("expected salary", "50,000€")]
+    p = {**_profile(), "extra_answers": euros}
     assert _value(_f("Expected salary (JPY)", numeric=True), p) is None
+    assert _value(_f("Expected salary"), p) is None  # a job in Japan
     assert _value(_f("Expected salary in EUR", numeric=True), p) == "50000"
+    p = {**_profile(), "extra_answers": [*euros, ("expected annual salary in jpy", "10,000,000 JPY per year")]}
+    assert _value(_f("Expected salary", numeric=True), p) == "10000000"
+    assert _value(_f("What is your desired annual compensation?"), p) == "10,000,000 JPY per year"
+    assert _value(_f("希望年収（万円）", numeric=True), p) == "1000"
+    assert _value(_f("Expected monthly salary (JPY)", numeric=True), p) is None
+    bands = ("Under ¥8,000,000", "¥8,000,000 - ¥12,000,000", "Over ¥12,000,000")
+    assert _value(_f("Expected salary", "select", bands), p) == bands[1]
+    assert _value(_f("Current annual salary", numeric=True), p) is None
 
 
 def test_what_linkedin_filled_in_stays_but_not_a_language_claim():

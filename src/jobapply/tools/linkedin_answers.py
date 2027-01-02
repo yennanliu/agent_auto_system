@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 from src.jobapply.core.asked import asked_text, saved_answer
 from src.jobapply.core.geo import countries_in
-from src.jobapply.core.options import _currency, match_option, yes_no
+from src.jobapply.core.options import _currency, _period, match_option, pay_option, yes_no
 from src.jobapply.core.planning import Question, answer_question, to_option
 from src.jobapply.core.profile import (
     build_profile,
@@ -212,6 +212,10 @@ _LANGUAGE_Q = re.compile(r"language|speak|fluen|proficien|conversational|native|
 _RIGHTS_Q = re.compile(r"sponsor|\bvisa\b|work permit|right to work|authori[sz]ed to work|"
                        r"(legally|eligible).{0,30}\bwork\b|work authori[sz]ation|ビザ|在留資格|簽證", re.I)
 _PAY_Q = re.compile(r"salary|compensation|\bpay\b|\bctc\b|remuneration|年収|給与|薪", re.I)
+_PAST_PAY_Q = re.compile(r"current|last|previous|present|most recent|現在|現年収", re.I)
+_LOCAL_CURRENCY = {"japan": "jpy", "singapore": "sgd", "taiwan": "twd", "united states": "usd",
+                   "united kingdom": "gbp", "switzerland": "chf",
+                   **dict.fromkeys(("ireland", "germany", "netherlands", "france", "spain"), "eur")}
 _NUMBER_ERROR = re.compile(r"number|numeric|decimal|digit|数字|數字", re.I)
 _CONTACT = (("phone", r"^(mobile |cell )?(phone|telephone)( number)?$|^mobile( number)?$"),
             ("email", r"^e-?mail( address)?$"),
@@ -260,9 +264,33 @@ def _as_number(value: str, label: str) -> str | None:
     years = re.fullmatch(r"(\d+)\s*\+?\s*(years?|yrs?)?", value, re.I)
     if years and not _PAY_Q.search(label):
         return years.group(1)
-    if _PAY_Q.search(label):
-        money = _currency(value)
-        return parse_amount(value) if money and money <= _currency(label) else None
+    return None
+
+
+def _expected_pay(f: dict, asked: str, profile: dict):
+    """The saved pay expectation in the currency asked for, else the job's own: 50,000€
+    is no answer in Japan. None when none was saved in it, or for another period."""
+    want = _currency(asked) or _currency(" ".join(f["options"])) or {
+        _LOCAL_CURRENCY[c] for c in profile.get("job_countries") or () if c in _LOCAL_CURRENCY}
+    period = _period(asked) or _period(" ".join(f["options"]))
+    for keyword, value in profile.get("extra_answers") or ():
+        if not _PAY_Q.search(keyword) or _PAST_PAY_Q.search(keyword) or len(want) != 1 \
+                or _currency(value) != want:
+            continue
+        said = _period(value) or _period(keyword)
+        if said and said != (period or "year"):
+            continue
+        if f["kind"] == "select":
+            pick = pay_option(value, f["options"], asked)
+            if pick:
+                return pick
+            continue
+        amount = parse_amount(value)
+        if f.get("numeric") or _NUMBER_ERROR.search(f.get("error") or ""):
+            if amount and re.search(r"万|萬", asked):
+                return str(int(float(amount)) // 10000)
+            return amount
+        return value
     return None
 
 
@@ -283,6 +311,10 @@ def _answer(f: dict, profile: dict):
             return "0" if numeric else "No" if re.match(r"\s*(do|are|can|is|have)\b", asked, re.I) else "None"
         if own is None:
             return None
+
+    if _PAY_Q.search(asked) and not _PAST_PAY_Q.search(asked) and kind in ("text", "select") \
+            and not re.match(r"\s*(are|is|do|does|can|would|will)\b", asked, re.I):
+        return _expected_pay(f, asked, profile)
 
     if _RIGHTS_Q.search(asked):
         # Saved answers say "needs sponsorship", which is true abroad only.

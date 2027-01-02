@@ -103,7 +103,8 @@ def years_option(options: list[str], years: int) -> str | None:
 
 
 _CURRENCIES = {"eur": r"€|\beur\b|euros?", "usd": r"us\$|\busd\b|(?<![a-z])\$", "gbp": r"£|\bgbp\b",
-               "twd": r"\btwd\b|nt\$|\bntd\b", "chf": r"\bchf\b", "sgd": r"\bsgd\b|s\$"}
+               "twd": r"\btwd\b|nt\$|\bntd\b", "chf": r"\bchf\b", "sgd": r"\bsgd\b|s\$",
+               "jpy": r"¥|\bjpy\b|\byen\b|円"}
 
 
 _MONTH_RE = re.compile(r"month|monthly|/\s*mo\b|\bpm\b", re.I)
@@ -113,7 +114,7 @@ _YEAR_RE = re.compile(r"year|annual|annum|yearly|/\s*yr\b|\bpa\b|\bp\.a\.", re.I
 
 
 # What may surround the amount in a pay answer: currencies, "gross", periods.
-_PAY_FILLER_RE = re.compile(r"(€|\$|£|\b(eur|euros?|usd|gbp|twd|ntd|nt|chf|sgd|us|s|gross|net|"
+_PAY_FILLER_RE = re.compile(r"(€|\$|£|¥|円|\b(eur|euros?|usd|gbp|jpy|yen|twd|ntd|nt|chf|sgd|us|s|gross|net|"
                             r"base|salary|per|a|an|year|annual|annually|annum|yearly|yr|month|monthly|"
                             r"mo|pa|p\.a)\b|[/()\-.,\s])+", re.I)
 
