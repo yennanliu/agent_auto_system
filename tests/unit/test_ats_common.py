@@ -1296,3 +1296,19 @@ def test_a_language_question_naming_programming_languages_is_not_about_speech(la
     profile = ac.build_profile(first_name="A", last_name="B", email="c@d.e", languages="English, Chinese",
                                programming_languages="Python, Java")
     assert ac.rule_answer(label, profile) == want
+
+
+@pytest.mark.parametrize("location, want", [
+    ("Bucharest, Bucharest, Romania", {"romania"}), ("Belgrade, Central Serbia, Serbia", {"serbia"}),
+    ("Lisbon, Portugal", {"portugal"}), ("Bulgaria; Poland; Romania", {"bulgaria", "poland", "romania"}),
+    ("Atlanta, Georgia", {"united states"}), ("Sydney, Australia", {"australia"}),
+])
+def test_job_countries_across_europe(location, want):
+    assert ac.job_countries(location) == want
+
+
+@pytest.mark.parametrize("location, want", [("Bucharest, Romania", "No"), ("Taipei, Taiwan", "Yes")])
+def test_living_in_the_country_of_the_role(location, want):
+    profile = ac.build_profile(first_name="A", last_name="B", email="c@d.e", current_location="Taipei, Taiwan")
+    label = "Do you currently reside in the country where this role is based?"
+    assert ac.rule_answer(label, ac.with_job_location(profile, location)) == want
