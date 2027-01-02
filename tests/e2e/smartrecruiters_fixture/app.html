@@ -220,6 +220,9 @@ spl-radio, spl-checkbox, spl-select-option { display: block; cursor: pointer; }<
       (qs.get('currency') ? '<sr-question-field-currency><spl-number-field id="question_pay" units="GBP" ' +
         (qs.get('currency') === 'capped' ? 'max="1000"' : 'required') + '>' +
         '<span>What is your current annual salary?</span></spl-number-field></sr-question-field-currency>' : '') +
+      (qs.get('languages') ? '<sr-question-field-languages><span>Languages</span><div id="langs"></div>' +
+        '<button data-test="question-language-add" style="display:none">Add</button>' +
+        '<button data-test="question-language-add" id="addlang">Add</button></sr-question-field-languages>' : '') +
       '<spl-checkbox required>You declare that you have read and agree to the privacy notice of Acme.</spl-checkbox>' +
       '<spl-checkbox>Send me job alerts</spl-checkbox>' +
       '<p id="errors"></p><spl-button text="Back"></spl-button><spl-button text="Submit" id="submit"></spl-button>';
@@ -231,6 +234,18 @@ spl-radio, spl-checkbox, spl-select-option { display: block; cursor: pointer; }<
       y.connectedCallback(); n.connectedCallback();   // re-render with the label property set
       y.shadowRoot.querySelector('span').textContent = 'Yes'; n.shadowRoot.querySelector('span').textContent = 'No';
     });
+    // LANGUAGES (SIXT, live 2027-01-02): rows of a text box + a level picker; two "Add"
+    // buttons, one per layout, of which only one shows.
+    if (qs.get('languages')) {
+      const addRow = () => {
+        const i = document.querySelectorAll('#langs > div').length, row = document.createElement('div');
+        row.innerHTML = '<spl-input id="question_l-' + i + '-lang" required></spl-input>' +
+                        '<spl-autocomplete id="question_l-' + i + '-level" required></spl-autocomplete>';
+        document.getElementById('langs').appendChild(row);
+        row.querySelector('spl-autocomplete').options = ['Beginner', 'Intermediate', 'Advanced', 'Fluent', 'Native'];
+      };
+      document.getElementById('addlang').onclick = addRow; addRow();
+    }
     wireSubmit(true);
   }
 
@@ -251,6 +266,8 @@ spl-radio, spl-checkbox, spl-select-option { display: block; cursor: pointer; }<
                            race: document.getElementById('question_race').picked, salary: radio(1) });
       }
       if (document.getElementById('question_pay')) a.pay = v('question_pay');
+      const rows = document.querySelectorAll('#langs > div');
+      if (rows.length) a.languages = Array.from(rows).map(r => [r.children[0].value, r.children[1].value]);
       a.privacy = document.querySelector('spl-checkbox[required]').getAttribute('aria-checked') === 'true';
       a.alerts = document.querySelectorAll('spl-checkbox')[1] ? document.querySelectorAll('spl-checkbox')[1].getAttribute('aria-checked') === 'true' : false;
       const missing = withQuestions && (!a.notice || !a.eligible || !a.customer || !a.gender || !(a.race || []).length);

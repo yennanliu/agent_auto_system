@@ -174,6 +174,25 @@ def test_a_money_box_in_another_currency_skips_the_job(site, page, resume):
     assert len(submissions) == before
 
 
+def test_languages_get_a_row_each_with_the_saved_level(site, page, resume):
+    base, submissions = site
+    levels = "\nlevel of english: C1 - Advanced\nlevel of proficiency in chinese: Native or bilingual"
+    profile = {**_profile(resume, FACTS + levels), "languages": "English, Chinese, French"}
+    entry = _apply(page, f"{base}/Acme/1?oga=true&languages=1", profile, dry_run=False)
+    assert entry["status"] == "submitted", entry
+    # French has no saved level: left out, not given one.
+    assert submissions[-1]["answers"]["languages"] == [["English", "Advanced"], ["Chinese", "Native"]]
+
+
+def test_languages_without_a_saved_level_skip_the_job(site, page, resume):
+    base, submissions = site
+    before = len(submissions)
+    profile = {**_profile(resume, FACTS), "languages": "English"}
+    entry = _apply(page, f"{base}/Acme/1?oga=true&languages=1", profile, dry_run=False)
+    assert entry["unanswered"] == ["Languages"]
+    assert len(submissions) == before
+
+
 def test_a_job_without_screening_questions(site, page, resume):
     base, submissions = site
     entry = _apply(page, f"{base}/Acme/1?oga=true&noscreening=1", _profile(resume), dry_run=False)

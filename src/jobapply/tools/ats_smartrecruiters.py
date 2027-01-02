@@ -43,6 +43,8 @@ from src.jobapply.tools.ats_common import (
     location_parts,
     noop,
     parse_amount,
+    saved_answer,
+    split_list,
     standard_value,
     url_path_has,
     visible_text,
@@ -236,7 +238,7 @@ def plan_question(q: dict, profile: dict, answer_fn=None) -> dict | None:
     label, kind, required = q["label"], q["type"], q["required"]
     options = [o for o in q.get("options") or [] if o.strip()]
     if kind in ("INFO", "LANGUAGES"):
-        return None  # LANGUAGES is a free-form pair list; left to the user
+        return None  # LANGUAGES: language + level rows, see plan_languages
     if kind in ("SELECT", "RADIO") and DEMOGRAPHIC_RE.search(label):
         pick = decline_option(options)
         return {"value": [pick] if q.get("multiple") else pick} if pick else None
@@ -255,6 +257,27 @@ def plan_question(q: dict, profile: dict, answer_fn=None) -> dict | None:
         ans = answer_question(Question(label, label, qkind, required, options), profile, answer_fn)
         return {"value": ans["value"]} if ans else None
     return None
+
+
+def _named_level(levels: list[str], saved: str) -> str | None:
+    """The one level the saved answer names: "C1 - Advanced" → "Advanced". None when it
+    names none or several ("intermediate to advanced")."""
+    hits = [o for o in levels if re.search(rf"(?<!\w){re.escape(o)}(?!\w)", saved, re.I)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def plan_languages(profile: dict, levels: list[str]) -> list[tuple[str, str]]:
+    """(language, level option) rows for a LANGUAGES question. A level is only ever a
+    saved one ("level of english: Advanced"); a language without one is left out."""
+    rows = []
+    for lang in split_list(profile.get("languages", "")):
+        for asked in (f"level of {lang}", f"level of proficiency in {lang}"):
+            saved = saved_answer(asked, profile.get("extra_answers"))
+            level = _named_level(levels, saved or "")
+            if level:
+                rows.append((lang, level))
+                break
+    return rows
 
 
 # ── the one-click form (browser) ─────────────────────────────────────────────
@@ -445,6 +468,29 @@ class OneClick:
         self._wait(lambda: any(option_labels(opts)), 6)
         return option_labels(opts), opts
 
+    def fill_languages(self, first_id: str, profile: dict) -> str:
+        """One row (language text box + level picker) per spoken language. Returns what
+        was entered, "" when no language has a saved level (nothing is filled then)."""
+        p = self.page
+        stem = first_id.removesuffix("-0-lang")
+        levels, _ = self._select_options(f"{stem}-0-level")
+        p.keyboard.press("Escape")
+        rows = plan_languages(profile, [t for t in levels if t])
+        for i, (lang, level) in enumerate(rows):
+            if i:
+                # Two "Add" buttons exist, one per layout (narrow / wide): only one shows.
+                p.locator("[data-test=question-language-add]:visible").first.click()
+            box = p.locator(f"input[id='{stem}-{i}-lang']").first
+            box.fill(lang)
+            box.press("Tab")
+            labels, opts = self._select_options(f"{stem}-{i}-level")
+            opts.nth(labels.index(level)).click()
+            p.wait_for_timeout(500)
+            shown = p.locator(f"input[id='{stem}-{i}-level']").first.input_value()
+            if shown.strip() != level:
+                raise RuntimeError(f"language level did not take: {lang} {level} (shows {shown!r})")
+        return ", ".join(f"{lang}: {level}" for lang, level in rows)
+
     def answer_screening(self, profile: dict, answer_fn=None) -> tuple[list[dict], list[str]]:
         p = self.page
         answers: list[dict] = []
@@ -452,7 +498,10 @@ class OneClick:
         for q in self.questions():
             if q["type"] == "INFO" or q["value"]:
                 continue
-            if q["type"] == "SELECT" and q["id"]:
+            if q["type"] == "LANGUAGES" and q["id"] and q["required"]:
+                value = self.fill_languages(q["id"], profile)
+                plan = {"value": value} if value else None
+            elif q["type"] == "SELECT" and q["id"]:
                 labels, opts = self._select_options(q["id"])
                 q = {**q, "options": [t for t in labels if t]}
                 plan = plan_question(q, profile, answer_fn)

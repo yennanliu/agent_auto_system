@@ -100,6 +100,27 @@ _LEVEL_RE = re.compile(r"\b(beginner|basic|elementary|intermediate|advanced|expe
 _PROGRAMMING_Q = re.compile(r"programming language|coding language|languages? (are you|you are|you're) "
                             r"(familiar|proficient|comfortable)|(which|what) languages do you (code|program|write)", re.I)
 
+# "Which of these languages are you most proficient in: Go, Ruby or Python?" says only
+# "languages", but names programming ones. "Go" counts next to another, or as a list item:
+# on its own it is an English word.
+_PROGRAMMING_NAMED = re.compile(r"(?<![\w+#])(python|java|javascript|typescript|ruby|golang|kotlin|scala|rust|php|"
+                                r"perl|c\+\+|c#|elixir|clojure|haskell|sql)(?![\w+#])", re.I)
+
+
+def _asks_programming(label: str) -> bool:
+    """Is a "language" question about programming languages?"""
+    return bool(_PROGRAMMING_Q.search(label)
+                or (re.search(r"languages?\b", label, re.I) and _PROGRAMMING_NAMED.search(label)))
+
+
+def _named_programming(wanted: list[str], label: str) -> list[str]:
+    """``wanted`` narrowed to the languages the question names, when it names any:
+    asked "Go, Ruby or Python?", "Java" is no answer."""
+    if not _PROGRAMMING_NAMED.search(label):
+        return wanted
+    return [w for w in wanted
+            if re.search(rf"(?<![\w+#]){re.escape(w.partition(':')[0].strip())}(?![\w+#])", label, re.I)]
+
 
 def _spoken_key(word: str) -> str | None:
     """Canonical key of a spoken-language name ("Mandarin" → "chinese")."""
@@ -238,7 +259,7 @@ def _profile_answer(label: str, profile: dict):
 
     # Spoken languages — a question naming one asks Yes/No; otherwise it wants the list.
     langs = split_list(profile.get("languages", ""))
-    if not _PROGRAMMING_Q.search(lbl) and not re.search(r"language models?|\bllms?\b", lbl) \
+    if not _asks_programming(lbl) and not re.search(r"language models?|\bllms?\b", lbl) \
             and re.search(r"language|speak|fluen", lbl):
         named = {k for k in _SPOKEN if any(re.search(rf"\b{re.escape(a)}\b", lbl) for a in _SPOKEN[k])}
         if named and langs:
@@ -251,8 +272,10 @@ def _profile_answer(label: str, profile: dict):
         if not named and langs and re.search(r"language", lbl):
             return langs
 
-    if _PROGRAMMING_Q.search(lbl):
-        progs = split_list(profile.get("programming_languages", ""))
+    if _asks_programming(lbl):
+        if re.match(r"\s*(can|do|are|is|have|how|describe|rate)\b", lbl) and not _PROGRAMMING_Q.search(lbl):
+            return None  # "How many years of Java…": not a request for the list
+        progs = _named_programming(split_list(profile.get("programming_languages", "")), lbl)
         return progs or None
 
     if re.search(r"notice period|how soon can you (start|join)|when can you (start|join)|"
