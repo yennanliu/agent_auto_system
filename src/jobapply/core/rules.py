@@ -353,6 +353,11 @@ def _prior_employment(lbl: str, profile: dict):
         parts = re.findall(r"[a-z0-9]+", name.lower())
         if len(parts) > 1 and words and words[0] == "".join(w[0] for w in parts):
             return "No"
+        # "…worked for Lloyds Banking Group?" where the job only says "lbg" (its
+        # Workday tenant, live). Three letters at least: two match by accident.
+        short = _norm(name)
+        if len(short) >= 3 and short == "".join(w[:1] for w in words[:len(short)]):
+            return "No"
         # The target lost its "the" above, and people drop "Company"/"Inc": "…employed
         # by Clorox Company?" at The Clorox Company, "…at The Trade Desk?" (both live).
         bare = re.sub(r"^the\s+", "", name, flags=re.I)
