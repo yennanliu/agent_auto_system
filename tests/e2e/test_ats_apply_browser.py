@@ -131,7 +131,7 @@ SHIM = r"""
       if (e.target.type === 'file' && e.target.files.length) fetch('/api/non-user-graphql?op=ApiSetFormValueToFile', { method: 'POST', body: '{}' }).catch(() => {});
     }, true);
     const loc = document.querySelector("[data-field-path='_systemfield_location'] input");
-    loc.addEventListener('input', () => setTimeout(() => menu(loc, CITIES, (t) => { loc.value = t; }), 100));
+    loc.addEventListener('input', () => setTimeout(() => menu(loc, (window.__places || CITIES).filter((c) => !window.__places || c.toLowerCase().startsWith(loc.value.toLowerCase())), (t) => { loc.value = t; }), 100));
   }
 
   if (P === 'workable') {
@@ -384,6 +384,19 @@ def test_ashby_fills_real_form_and_confirms(site, page, resume):
     assert len(date) == 10                                              # MM/DD/YYYY from the notice period
     acks = [k for k, v in sent.items() if v == ["on"]]
     assert any(k.startswith("I acknowledge") for k in acks) and "I confirm I have read the above." in acks
+
+
+@pytest.mark.parametrize("label, status", [
+    ("Please select your current country of residence", "submitted"), ("Location", "failed")])
+def test_ashby_location_picker_listing_countries_only(site, page, resume, label, status):
+    """SplitMetrics, live 2027-01-02: typing the city found nothing."""
+    adapter, job, answers = _ashby_job(site, resume)
+    next(a for a in answers if a["kind"] == "location")["label"] = label
+    page.add_init_script("window.__places = ['United Kingdom', 'United States'];")
+    entry = adapter.apply(page, job, answers, dry_run=False, log=print)
+    assert entry["status"] == status, entry.get("reason")
+    if status == "submitted":
+        assert _last(site, "ashby")["_systemfield_location"] == "United States"
 
 
 def test_workable_fills_real_form_and_confirms(site, page, resume):

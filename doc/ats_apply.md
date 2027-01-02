@@ -246,6 +246,12 @@ Platform specifics:
 - **Contact fields** on Ashby and Workable are recognised by label
   (`ats_common.standard_for_label`). A sentence that only mentions GitHub or LinkedIn
   ("Share 2–3 contributions (GitHub PRs…)") is treated as a question, not the URL field.
+- **Ashby fields that differ per company:** a digits-only field gets the bare number of a saved
+  answer (`50,000€` → `50000`), or nothing when that would be a guess (a range, another currency
+  or period than the question's). A name field relabelled "First name" gets the first name. A
+  country question whose list has no cities gets the country.
+- **"Living in X, or willing to relocate?"** with only Yes / No is "Yes" when either half is true.
+  Willingness comes from a saved `relocate: …` answer; without one the question stays unanswered.
 - **Ledger:** `ATS_LEDGER` (default `data/ats_applied.json`), keyed
   `<platform>:<token>/<job id>`. Greenhouse jobs also check and write the
   `greenhouse_apply` ledger, so switching between the two job types never re-applies.

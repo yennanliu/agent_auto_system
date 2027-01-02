@@ -1032,6 +1032,61 @@ def test_located_or_willing_to_relocate_never_claims_to_live_there():
     assert _sel(tw, ["Yes, I live in Taiwan.", "No, but I am willing to relocate."], US_JOB) == "Yes, I live in Taiwan."
 
 
+@pytest.mark.parametrize("q", [
+    "Are you currently living in France, Spain or Belgium, or willing to relocate ?",
+    "Are you based in Germany or open to relocating?",
+    "Are you located in, or are you willing to relocate to, Ireland?",
+    "Are you located in or willing to relocate to the country for which you are applying?",
+])
+def test_plain_yes_no_to_living_there_or_relocating(q):
+    # Alan, live: "No" for a candidate who is willing to relocate.
+    def says(*saved, **over):
+        return _sel(q, ["Yes", "No"], {**US_JOB, "extra_answers": list(saved), **over})
+
+    assert says(("relocate", "Yes")) == "Yes"
+    assert says(("relocate to the country", "No, but I am willing to relocate.")) == "Yes"
+    assert says(("relocate to the country", "No, and I am not willing to relocate.")) is None
+    assert says() is None  # unknown willingness: skip, don't guess
+
+
+def test_plain_yes_no_to_relocating_when_not_willing():
+    q = "Are you currently living in France, Spain or Belgium, or willing to relocate?"
+    no = {**US_JOB, "extra_answers": [("relocate", "No")]}
+    assert _sel(q, ["Yes", "No"], no) == "No"
+    assert _sel(q, ["Yes", "No"], {**no, "location": "Madrid, Spain"}) == "Yes"  # lives in one of them
+
+
+@pytest.mark.parametrize("answer, label, number", [
+    ("50,000€", "What are your salary expectations?", "50000"),
+    ("50.000 EUR", "Salary", "50000"),
+    ("50 000 EUR gross / year", "Annual salary", "50000"),
+    ("50k EUR", "Salary", "50000"),
+    ("€50,000.00", "Salary", "50000"),
+    ("50000", "Salary", "50000"),
+    ("7", "Years of experience", "7"),
+    ("2 weeks", "Notice period in weeks", "2"),
+    ("1.5", "Years with Go", "1.5"),
+    ("50,000 - 60,000 EUR", "Salary", None),
+    ("50-60k", "Salary", None),
+    ("2 weeks", "Notice period in months", None),
+    ("50,000 EUR per year", "Monthly salary", None),
+    ("50,000 EUR", "Salary in USD", None),
+    ("at least 50,000", "Salary", None),
+    ("Negotiable", "Salary", None),
+    ("", "Salary", None),
+])
+def test_bare_number_for_digits_only_fields(answer, label, number):
+    assert ac.bare_number(answer, label) == number
+
+
+@pytest.mark.parametrize("location, country", [
+    ("Taipei, Taiwan", "Taiwan"), ("San Francisco, CA", "United States"),
+    ("San Francisco, CA, United States", "United States"), ("Taipei", ""), ("", ""),
+])
+def test_home_country(location, country):
+    assert ac.home_country(location) == country
+
+
 def test_relocate_question_naming_no_country_takes_an_exact_saved_option():
     # Tailscale: "…the country for which you are applying" names no country, so
     # the rule can't decide; the candidate's saved option, word for word, can.

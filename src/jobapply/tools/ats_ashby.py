@@ -26,8 +26,10 @@ from src.jobapply.tools.ats_apply_tool import (
 from src.jobapply.tools.ats_common import (
     Question,
     answer_question,
+    bare_number,
     call_answer_fn,
     date_answer,
+    home_country,
     location_parts,
     match_option,
     rule_answer,
@@ -137,6 +139,10 @@ class AshbyAdapter(Adapter):
                    "_systemfield_phone": "phone"}.get(path) \
                 or {"Email": "email", "Phone": "phone"}.get(typ) \
                 or (standard_for_label(label) if typ in _TEXT_TYPES else None)
+            if path == "_systemfield_name" and standard_for_label(label) in ("first_name", "last_name"):
+                # Relabelled "First name", with a question of its own for the
+                # last name (Alan, live 2027-01-02).
+                std = standard_for_label(label)
             if path == "_systemfield_resume" or (typ == "File" and re.search(r"resume|\bcv\b", label, re.I)):
                 val = standard_value("resume", profile)
                 ans = {"field": path, "kind": "file", "value": val, "label": label} if val else None
@@ -164,6 +170,8 @@ class AshbyAdapter(Adapter):
                 ans = answer_question(Question(path, label, "multiselect", req, opts), profile, answer_fn)
             elif typ in _TEXT_TYPES:
                 ans = answer_question(Question(path, label, "text", req, []), profile, answer_fn)
+            if typ == "Number" and ans:  # the field refuses "50,000€" (Venn, live 2027-01-02)
+                ans["value"] = bare_number(ans["value"], label)
             if ans is not None and ans.get("value") not in (None, "", []):
                 answers.append(ans)
             elif req:
@@ -364,7 +372,12 @@ def fill(page, answers: list[dict], log, net: SubmitWatch | None = None) -> list
                 city = (location_parts(value) or [value])[0]
                 if not pick_autocomplete(page, box.locator("input").first, city, "[role='option']",
                                          want=value, also=(city,)):
-                    failed.append(label)
+                    # "Please select your current country of residence" may list
+                    # countries only (SplitMetrics, live 2027-01-02).
+                    country = home_country(value) if re.search(r"\bcountry\b", label, re.I) else ""
+                    if not country or not pick_autocomplete(page, box.locator("input").first, country,
+                                                            "[role='option']", want=country):
+                        failed.append(label)
             elif kind == "date":
                 el = box.locator("input").first
                 el.click(timeout=5000)

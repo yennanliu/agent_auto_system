@@ -304,6 +304,29 @@ def test_date_answer_counts_from_the_notice_period():
     assert date_answer("Earliest availability", {**prof, "extra_answers": [("availab", "1 month")]}) == month
 
 
+def _ashby_field(path, label, typ):
+    return {"path": path, "label": label, "type": typ, "required": True, "options": []}
+
+
+def test_ashby_name_field_relabelled_first_name():
+    # Alan: the built-in name field asks for the first name only.
+    form = [_ashby_field("_systemfield_name", "First name", "String"), _ashby_field("q", "Last name", "String")]
+    assert _by_label(AshbyAdapter().plan(form, {}, PROFILE, None)[0]) == {
+        "First name": "Ada", "Last name": "Lovelace"}
+    for label in ("Name", "Full Name", "What should we call you?"):
+        form = [_ashby_field("_systemfield_name", label, "String")]
+        assert AshbyAdapter().plan(form, {}, PROFILE, None)[0][0]["value"] == "Ada Lovelace"
+
+
+def test_ashby_number_field_gets_digits_or_nothing():
+    # Venn: "50,000€" can't be typed into <input type=number>.
+    form = [_ashby_field("q", "What are your salary expectations?", "Number")]
+    answers, unanswered = AshbyAdapter().plan(form, {}, {**PROFILE, "salary": "50,000€"}, None)
+    assert (answers[0]["value"], unanswered) == ("50000", [])
+    assert AshbyAdapter().plan(form, {}, {**PROFILE, "salary": "50,000 to 60,000€"}, None) == (
+        [], ["What are your salary expectations?"])
+
+
 def test_ashby_unknown_required_type_is_unanswered():
     form = [{"path": "s1", "label": "Rate yourself", "type": "Score", "required": True, "options": []}]
     assert AshbyAdapter().plan(form, {}, PROFILE, None) == ([], ["Rate yourself"])

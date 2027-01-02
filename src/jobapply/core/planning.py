@@ -133,7 +133,9 @@ class Question:
 
 
 _LOCATED_OR_RELOCATE_Q = re.compile(
-    r"\b(located|based|living|live|reside|residing) in,? (and/)?or (be )?(willing|open|able) to relocate")
+    # Places may stand between: "living in France, Spain or Belgium, or willing to relocate?"
+    r"\b(located|based|living|live|reside|residing) in\b[^?]{0,80}?,? (and/)?or (be |are you )?"
+    r"(willing|open|able) to relocat(e|ing)\b")
 
 
 _AUTH_BASIS_Q = re.compile(r"basis of (your )?(right|eligibility|authori[sz]ation) to work|"
@@ -151,17 +153,38 @@ _NEEDS_SPONSOR_OPT = re.compile(r"\b(will|would|do|shall|currently)\s+(require|n
 _NO_SPONSOR_OPT = re.compile(r"\bnot (require|need)|\bwithout\b|\bno sponsor", re.I)
 
 
+_WILLING = re.compile(r"(?<!not )\b(willing|open) to relocat", re.I)
+
+
+def _willing_to_relocate(profile: dict) -> str | None:
+    """"Yes" / "No" from the candidate's own saved answers, else None. A saved
+    statement counts too: "No, but I am willing to relocate." """
+    ans = rule_answer("Are you willing to relocate?", profile)
+    if ans in ("Yes", "No"):
+        return ans
+    said = [a for k, a in profile.get("extra_answers") or () if "relocat" in k.lower()]
+    return "Yes" if any(_WILLING.search(a) for a in said) else None
+
+
 def _located_or_relocate_option(label: str, profile: dict, options: list[str]) -> str | None:
     """The option for "located in or willing to relocate to <country>?": live
     there → the "yes, I live there" one; else the "willing / not willing to
-    relocate" one, by the profile's own relocation answer. None if unsure."""
+    relocate" one, by the profile's own relocation answer. None if unsure.
+
+    With only Yes / No to choose from, either half makes it "Yes" (Alan, live
+    2027-01-02: "No" for a candidate willing to relocate)."""
     named, here = countries_in(asked_text(label).lower()), _home_countries(profile)
+    if options and all(_PLAIN_YES_NO.match(o) for o in options):
+        ans = "Yes" if named & here else _willing_to_relocate(profile)
+        if ans == "No" and not (named and here):
+            return None  # may live there already
+        return match_option(options, ans) if ans else None
     if not named or not here:
         return None
     if named <= here:
         return next((o for o in options if re.match(r"\s*yes\b", o, re.I)
                      and not re.search(r"relocat", o, re.I)), None)
-    willing = rule_answer("Are you willing to relocate?", profile)
+    willing = _willing_to_relocate(profile)
     if willing == "Yes":
         return next((o for o in options if re.search(r"willing to relocate|open to relocat", o, re.I)
                      and not re.search(r"\bnot (willing|open)", o, re.I)), None)
