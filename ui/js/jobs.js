@@ -157,6 +157,8 @@ runForm.addEventListener('submit', async (e) => {
     const phone = document.getElementById('li-phone').value.trim();
     const taskFilter = document.getElementById('li-filter').value.trim();
     const liJobTypes = document.getElementById('li-job-types').value.trim();
+    const liLanguages = document.getElementById('li-languages').value.trim();
+    const liCurrent = document.getElementById('li-current-location').value.trim();
     const liYears = parseInt(document.getElementById('li-years').value, 10);
     payload = {
       keywords,
@@ -169,6 +171,8 @@ runForm.addEventListener('submit', async (e) => {
       external_only: document.getElementById('li-external-only').checked,
       dry_run: document.getElementById('li-dry-run').checked,
       ...tailorFields('li'),
+      ...(liLanguages ? { languages: liLanguages } : {}),
+      ...(liCurrent ? { current_location: liCurrent } : {}),
       ...(location ? { location } : {}),
       ...(nationality ? { nationality } : {}),
       ...(phone ? { phone } : {}),
@@ -347,7 +351,7 @@ const RERUN_FIELD_MAP = {
     phone: 'li-phone', years_experience: 'li-years', max_applications: 'li-max',
     max_pages: 'li-max-pages', remote: 'li-remote', dry_run: 'li-dry-run', task_filter: 'li-filter',
     expand_keywords: 'li-expand', job_types: 'li-job-types', include_external: 'li-include-external',
-    external_only: 'li-external-only',
+    external_only: 'li-external-only', languages: 'li-languages', current_location: 'li-current-location',
     tailor_resume: 'li-tailor', resume_path: 'li-resume-path',
   },
   email_collect: {

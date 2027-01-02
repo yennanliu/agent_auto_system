@@ -4,6 +4,8 @@ discard, and recognise the daily limit.
 import os
 from collections.abc import Callable
 
+from src.jobapply.core.profile import with_job_location
+from src.jobapply.tools import linkedin_answers as forms
 from src.jobapply.tools.ats_common import first_visible as _first_visible
 from src.jobapply.tools.linkedin_postings import fetch_description
 from src.jobapply.tools.linkedin_session import _open, _stop_if_refused
@@ -146,11 +148,8 @@ def _wait_for_modal_step(page) -> tuple[object | None, object | None]:
     return None, None
 
 
-# JS that fills the current Easy Apply modal page with sensible defaults. Empty
-# required fields are the ones LinkedIn blocks progress on; we answer them so the
-# common flows (contact info, years-of-experience, yes/no eligibility) sail
-# through. Values come from the user's `profile`; unknown text fields fall back to
-# safe placeholders. React needs native-setter value + input/change events.
+# Picks the saved résumé on the résumé step. Every other field is a question, read and
+# answered by linkedin_answers.
 _FILL_JS = r"""
 (profile) => {
   // Scope to the Easy Apply dialog (native <dialog> today, legacy fallbacks
@@ -158,21 +157,6 @@ _FILL_JS = r"""
   const modal = document.querySelector("dialog[aria-labelledby='dialog-header']")
     || document.querySelector("div.jobs-easy-apply-modal, [role='dialog']")
     || document.body;
-  const setVal = (el, val) => {
-    const proto = el.tagName === 'TEXTAREA'
-      ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-    setter.call(el, val);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  };
-  const labelFor = (el) => {
-    let txt = '';
-    if (el.id) { const l = document.querySelector('label[for="' + el.id + '"]'); if (l) txt = l.innerText; }
-    if (!txt) { const g = el.closest("[data-test-form-element], .fb-dash-form-element, .jobs-easy-apply-form-element"); if (g) txt = g.innerText; }
-    if (!txt && el.getAttribute('aria-label')) txt = el.getAttribute('aria-label');
-    return (txt || '').toLowerCase();
-  };
   let filled = 0;
 
   // ── Resume selection ──────────────────────────────────────────────────
@@ -245,107 +229,6 @@ _FILL_JS = r"""
     choose(pick);
   })();
 
-  const yrs = String(profile.years != null ? profile.years : 3);
-  modal.querySelectorAll("input[type='text'], input[type='email'], input[type='tel'], input:not([type])").forEach(el => {
-    // Refill blanks, our own 'N/A' placeholder, and anything the form flagged
-    // invalid — but never clobber a value LinkedIn pre-filled or that's already
-    // valid. (A leftover 'N/A' in a numeric field reads as "Invalid input" and
-    // used to be skipped on re-fill because it was non-empty, stalling the run.)
-    const cur = (el.value || '').trim();
-    const invalid = el.getAttribute('aria-invalid') === 'true';
-    if (cur && cur !== 'N/A' && !invalid) return;
-    const lbl = labelFor(el);
-    let v = '';
-    if (/phone|mobile|tel/.test(lbl)) v = profile.phone || '';
-    else if (/email/.test(lbl)) v = profile.email || '';
-    else if (/nationalit|citizen/.test(lbl)) v = profile.nationality || '';
-    else if (/salary|compensation|expected pay|desired pay|ctc/.test(lbl)) v = profile.salary || '0';
-    else if (/city|location|address|country|region/.test(lbl)) v = profile.location || '';
-    // Numeric free-text screening ("How many years of experience with X?",
-    // "rate your proficiency", "notice period") — a number, never 'N/A'.
-    else if (/how many|how long|years|year|experience|\bexp\b|proficien|rate your|scale of|number of|notice period/.test(lbl)) v = yrs;
-    // Any other required free-text: a number is the safest filler — most
-    // remaining screening questions are numeric, and it passes length limits.
-    else if (el.required) v = yrs;
-    if (v) { setVal(el, v); filled++; }
-  });
-
-  modal.querySelectorAll("input[type='number']").forEach(el => {
-    if (el.value && el.value.trim() && el.getAttribute('aria-invalid') !== 'true') return;
-    const lbl = labelFor(el);
-    let v;
-    if (/year|experience|exp/.test(lbl)) v = String(profile.years != null ? profile.years : 3);
-    else if (/salary|rate|compensation|expected/.test(lbl)) v = profile.salary || '0';
-    else v = '1';
-    setVal(el, v); filled++;
-  });
-
-  modal.querySelectorAll('select').forEach(el => {
-    const curText = (el.options[el.selectedIndex] || {}).text || '';
-    if (el.value && !/select an option|^\s*$/i.test(curText)) return;
-    const opts = Array.from(el.options).filter(o => o.value && !/select an option/i.test(o.text));
-    if (!opts.length) return;
-    const lbl = labelFor(el);
-    let choice;
-    // Country-like fields never take the Yes/No→opts[0] fallback: guessing an
-    // arbitrary country as someone's nationality is worse than leaving it (a
-    // required unmatched field just stalls → the job is skipped, not mis-answered).
-    let isCountryLike = false;
-    if (/nationalit|citizen/.test(lbl) && profile.nationality) {
-      isCountryLike = true;
-      const want = profile.nationality.toLowerCase();
-      // "Taiwanese" nationality maps to a "Taiwan" country option and vice versa.
-      choice = opts.find(o => { const t = o.text.toLowerCase();
-        return t.includes(want) || (/taiwan/.test(want) && /taiwan/.test(t)); });
-    } else if (/country|location|region/.test(lbl) && profile.location) {
-      isCountryLike = true;
-      const want = profile.location.toLowerCase();
-      choice = opts.find(o => o.text.toLowerCase().includes(want));
-    }
-    if (!choice && !isCountryLike) {
-      const wantNo = /sponsor|require sponsorship/.test(lbl);
-      choice = opts.find(o => new RegExp(wantNo ? '^\\s*no' : '^\\s*yes', 'i').test(o.text)) || opts[0];
-    }
-    if (!choice) return;  // no confident match for a country-like field — leave default
-    el.value = choice.value;
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    filled++;
-  });
-
-  const optText = (r) => {
-    let t = '';
-    if (r.id) { const l = document.querySelector('label[for="' + r.id + '"]'); if (l) t = l.innerText; }
-    return (t || r.value || '').trim().toLowerCase();
-  };
-  const seen = new Set();
-  modal.querySelectorAll("input[type='radio']").forEach(el => {
-    const name = el.name || '';
-    if (seen.has(name)) return;
-    seen.add(name);
-    // Filter by name in JS — a CSS [name='..'] selector throws if the name has
-    // special characters (LinkedIn uses urn:-style dynamic names).
-    const group = Array.from(modal.querySelectorAll("input[type='radio']")).filter(r => r.name === name);
-    if (group.some(r => r.checked)) return;
-    // Mirror the <select> heuristic: default to "No" for sponsorship questions,
-    // "Yes" otherwise. The question text comes from the field container, not the
-    // option's own Yes/No label.
-    const container = el.closest("[data-test-form-element], .fb-dash-form-element, .jobs-easy-apply-form-element, fieldset");
-    const q = (container ? container.innerText : '').toLowerCase();
-    const wantNo = /sponsor|require sponsorship/.test(q);
-    const pick = group.find(r => new RegExp(wantNo ? '^no' : '^yes').test(optText(r))) || group[0];
-    if (pick) { pick.click(); filled++; }
-  });
-
-  modal.querySelectorAll("textarea").forEach(el => {
-    if ((el.value && el.value.trim()) || !el.required) return;
-    setVal(el, 'Please see my LinkedIn profile and resume for details.');
-    filled++;
-  });
-
-  modal.querySelectorAll("input[type='checkbox']").forEach(el => {
-    if (el.required && !el.checked) { el.click(); filled++; }
-  });
-
   return filled;
 }
 """
@@ -375,19 +258,6 @@ def _limit_entry(page, entry: dict) -> dict:
     entry.update(status=_LIMIT_STATUS, submitted=False,
                  reason="LinkedIn daily Easy Apply limit reached")
     return entry
-
-
-def _has_form_error(page) -> bool:
-    for sel in (".artdeco-inline-feedback--error",
-                "[data-test-form-element-error-messages]",
-                ".fb-dash-form-element__error-field"):
-        try:
-            loc = page.locator(sel).first
-            if loc.count() > 0 and loc.is_visible():
-                return True
-        except Exception:  # noqa: BLE001
-            continue
-    return False
 
 
 def _dismiss_and_discard(page, log: Callable) -> None:
@@ -500,6 +370,28 @@ def _tailor_step(page, box, job: dict, jd: str, resumes, dry_run: bool,
     return {"resume_tailored": True, "resume_file": path}
 
 
+def _blocked(entry: dict, form: dict, unanswered: list[dict], log: Callable) -> dict:
+    """The form can't be completed: say which question stopped it, and remember it."""
+    jid, where = entry["job_id"], form["heading"] or "form"
+    flagged = unanswered or [f for f in form["fields"] if f["error"] or f["invalid"]
+                             or (f["required"] and not f["value"])]
+    labels = [f["label"] or "(unlabelled question)" for f in flagged]
+    errors = list(dict.fromkeys(f["error"] for f in flagged if f["error"]))
+    if labels:
+        reason = f"required question(s) we couldn't answer: {' | '.join(labels)[:300]}"
+        entry.update(status="skipped", submitted=False, reason=reason, unanswered=labels)
+    else:
+        reason = f"the form did not move on from '{where}' and showed no error we can read"
+        entry.update(status="failed", submitted=False, reason=reason,
+                     form_fields=[f["label"] for f in form["fields"]])
+    if errors:
+        entry["form_errors"] = errors
+    # Questions we did answer but the page refused would look answerable next time.
+    forms.remember_blocked(jid, reason, flagged, stuck=not unanswered)
+    log(f"↷ {jid}: {reason}" + (f" ({'; '.join(errors)[:200]})" if errors else ""))
+    return entry
+
+
 def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
                   log: Callable, warnings: list, resumes=None) -> dict:
     """Drive the Easy Apply funnel for a single job. Returns a result entry. The
@@ -509,7 +401,8 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
              "title": job["title"], "company": job["company"]}
     # Give the form-fill the job title so it can pick the most role-relevant
     # saved resume (e.g. a backend resume for a backend role).
-    fill_profile = {**profile, "job_title": job.get("title", "")}
+    fill_profile = {"job_title": job.get("title", "")}
+    answer_profile = with_job_location(profile, None, job.get("company"))
 
     _open(page, job["url"], log)
 
@@ -560,7 +453,8 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
         return entry
 
     try:
-        error_retries = 0
+        tried = ""      # the page we already clicked Next on without moving
+        given: dict[str, dict] = {}
         for _step in range(_MAX_MODAL_STEPS):
             # Wait for this page's footer button to hydrate (see _wait_for_modal_
             # step). A missing button here means the modal never loaded, not that
@@ -580,13 +474,19 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
                 if entry["resume_tailored"] and not dry_run:
                     fill_profile["resume_file"] = os.path.basename(entry["resume_file"])
 
-            # Fill this page's fields with defaults now that it has rendered, then
-            # give React a beat to settle before reading/clicking the button.
             try:
                 page.evaluate(_FILL_JS, fill_profile)
             except Exception as exc:  # noqa: BLE001
-                warnings.append(f"{job['job_id']}: form-fill error ({exc})")
-            page.wait_for_timeout(800)
+                warnings.append(f"{job['job_id']}: could not choose the résumé ({exc})")
+            form = forms.read_form(page)
+            answers, unanswered = forms.plan_form(form["fields"], answer_profile)
+            refused = forms.fill_form(page, form["fields"], answers)
+            unanswered += [f for f in form["fields"] if f["label"] in refused]
+            given.update({a["label"]: a for a in forms.reported(answers)})
+            entry["answers"] = list(given.values())
+            if unanswered:
+                return _blocked(entry, form, unanswered, log)
+            page.wait_for_timeout(800)  # let React settle before reading the button
 
             # Re-resolve after filling: it can enable a previously-disabled button
             # or reveal a Submit on the final page.
@@ -632,20 +532,16 @@ def _apply_to_job(page, job: dict, profile: dict, dry_run: bool,
                              reason="no Next/Review/Submit button (unexpected modal layout)")
                 return entry
             nxt.click(timeout=8000)
-            page.wait_for_timeout(1500)  # let the next page begin its XHR load
-            if _has_form_error(page):
-                # The page didn't advance — a field failed validation (e.g. a
-                # numeric screening question). Don't skip outright: loop back so
-                # the next iteration re-fills (our fill overwrites invalid values
-                # with a number) and retries Next. Only give up after a few tries.
-                error_retries += 1
-                if error_retries > 3:
-                    entry.update(status="skipped", submitted=False,
-                                 reason="required screening question we couldn't answer")
-                    log(f"↷ {job['job_id']}: unanswerable required question — skipping")
-                    return entry
-                log(f"⚠ {job['job_id']}: validation error — re-answering "
-                    f"(attempt {error_retries})")
+            if forms.wait_for_next(page, form["signature"]):
+                tried = ""
+                continue
+            # Still on the same page: it wants something. Its error messages may say
+            # what ("enter a whole number"), so answer once more, then stop — clicking
+            # Next again and again never helped (265 jobs in three runs, 2026-12-30 on).
+            if tried == form["signature"]:
+                return _blocked(entry, forms.read_form(page), [], log)
+            tried = form["signature"]
+            log(f"  · {job['job_id']}: the form did not move on — answering once more")
 
         entry.update(status="failed", submitted=False,
                      reason=f"did not reach Submit within {_MAX_MODAL_STEPS} steps")

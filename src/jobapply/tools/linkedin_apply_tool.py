@@ -62,6 +62,7 @@ from src.jobapply.core.funnel import Tally, clamp
 from src.jobapply.tools import linkedin_pacing as pacing
 from src.jobapply.tools.ats_common import launch_browser
 from src.jobapply.tools.ats_common import noop as _noop
+from src.jobapply.tools.linkedin_answers import candidate_profile, still_blocked
 from src.jobapply.tools.linkedin_listing import (  # noqa: E402, F401, I001 — moved out; re-exported
     _ANYWHERE_WORDS,
     _CARD_SELECTOR,
@@ -123,7 +124,6 @@ from src.jobapply.tools.linkedin_funnel import (  # noqa: E402, F401, I001 — m
     _apply_to_job,
     _dismiss_and_discard,
     _dismiss_post_submit,
-    _has_form_error,
     _hit_daily_limit,
     _limit_entry,
     _modal_first_visible,
@@ -159,6 +159,9 @@ def run_linkedin_apply(
     phone: str = "",
     nationality: str = "Taiwanese",
     years_experience: int = 3,
+    languages: str = "",
+    current_location: str = "",
+    authorized_countries: str = "",
     max_applications: int = 5,
     max_pages: int = 10,
     dry_run: bool = True,
@@ -191,6 +194,12 @@ def run_linkedin_apply(
     supports: feed ``ats_boards`` to an ``ats_apply`` step to apply to them.
     ``posting_fn(page, job_id) -> dict`` overrides the posting lookup (tests).
 
+    Form questions are answered from these inputs, the shared rules and the saved
+    default answers; a job with a required question none of them cover is skipped
+    and reported (``unanswered``), and not opened again until there is an answer.
+    ``languages`` are the ones the candidate speaks: blank means a language
+    question is never answered. ``authorized_countries`` adds to the home country.
+
     ``resumes`` (``job_resumes.JobResumes``) uploads a résumé rewritten for each job
     at the form's résumé step; None keeps the résumés saved on LinkedIn."""
     from playwright.sync_api import sync_playwright
@@ -201,18 +210,10 @@ def run_linkedin_apply(
     state_path = state_path or session_state_path("linkedin")
     max_applications = clamp(max_applications, 1000)
     max_pages = clamp(max_pages, 500)
-    try:
-        years = int(years_experience)  # preserve an explicit 0 (entry-level)
-    except (TypeError, ValueError):
-        years = 3
-    profile = {
-        "phone": (phone or "").strip(),
-        "email": "",
-        "location": (location or "").strip(),
-        "nationality": (nationality or "").strip(),
-        "years": years,
-        "salary": "0",
-    }
+    profile = candidate_profile(
+        phone=phone, nationality=nationality, years_experience=years_experience,
+        languages=languages, current_location=current_location,
+        authorized_countries=authorized_countries, job_location=location or "")
 
     terms = split_keywords(keywords)
     keywords_label = ", ".join(terms)
@@ -379,6 +380,15 @@ def run_linkedin_apply(
                         try:
                             if job["applied"]:
                                 tally.skip(job, jid, "already applied")
+                                continue
+
+                            # Its form stopped us before and still would: don't
+                            # spend a request (or a judge call) to find out again.
+                            known = None if external_only else still_blocked(jid, profile)
+                            if known:
+                                tally.skip(job, jid, f"not opened again: {known['reason']}",
+                                           **({"unanswered": known["unanswered"]}
+                                              if known["unanswered"] else {}))
                                 continue
 
                             # Judged on the card's title first: that costs no

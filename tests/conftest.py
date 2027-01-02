@@ -31,6 +31,7 @@ from src.models import Job  # ensure both tables are in metadata
 @pytest.fixture(autouse=True)
 def _linkedin_pacing_state(tmp_path_factory, monkeypatch):
     """Never read or spend the real LinkedIn request budget (data/) in tests."""
+    monkeypatch.setenv("LINKEDIN_BLOCKED_FORMS", str(tmp_path_factory.mktemp("li") / "blocked.json"))
     monkeypatch.setenv("LINKEDIN_PACING_STATE",
                        str(tmp_path_factory.mktemp("li") / "pacing.json"))
 

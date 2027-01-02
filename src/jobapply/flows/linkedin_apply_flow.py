@@ -64,6 +64,9 @@ class LinkedInApplyState(BaseModel):
     phone: str = ""                # phone for the Easy Apply contact question
     nationality: str = "Taiwanese"  # default answer to nationality/citizenship questions
     years_experience: int = 3      # default answer to "years of experience" questions
+    languages: str = ""            # spoken languages, e.g. "English, Chinese"; blank = such questions stay unanswered
+    current_location: str = ""     # where the candidate lives, e.g. "Taipei, Taiwan"; blank = the home country
+    authorized_countries: str = ""  # countries the candidate may work in besides the home country
     task_filter: str = ""          # optional 2nd gate: LLM relevance filter (nat-lang)
     tailor_resume: bool | None = None  # upload a résumé rewritten for each job; None = the admin switch
     resume_path: str = ""          # résumé file / folder to tailor from (default ATS_RESUME_PATH)
@@ -161,6 +164,9 @@ class LinkedInApplyFlow(FlowMixin, Flow[LinkedInApplyState]):
             phone=self.state.phone,
             nationality=self.state.nationality,
             years_experience=self.state.years_experience,
+            languages=self.state.languages,
+            current_location=self.state.current_location,
+            authorized_countries=self.state.authorized_countries,
             max_applications=self.state.max_applications,
             max_pages=self.state.max_pages,
             dry_run=self.state.dry_run,

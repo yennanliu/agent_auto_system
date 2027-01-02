@@ -221,6 +221,14 @@ describe('submit builds the payload per job type', () => {
     assert.equal(toast(), 'Job keywords are required (e.g. Software Engineer)');
   });
 
+  test('linkedin_apply sends the spoken languages and where the candidate lives', async () => {
+    const body = await submitAs('linkedin_apply', () => {
+      val('li-keywords', 'x'); val('li-languages', ' English, Chinese '); val('li-current-location', 'Taipei, Taiwan');
+    });
+    assert.equal(body.payload.languages, 'English, Chinese');
+    assert.equal(body.payload.current_location, 'Taipei, Taiwan');
+  });
+
   test('linkedin_apply: blank years falls back to 3', async () => {
     const body = await submitAs('linkedin_apply', () => { val('li-keywords', 'x'); val('li-years', ''); });
     assert.equal(body.payload.years_experience, 3);
