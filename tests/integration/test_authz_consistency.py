@@ -12,6 +12,8 @@ import pytest
 from sqlmodel import Session
 
 from src.auth import hash_password
+from src.automation import human_code
+from src.logging_setup import log_context
 from src.models import Job, Run, User
 
 # (method, path template) — every route keyed by a job or run id.
@@ -24,6 +26,7 @@ ID_ROUTES = [
     ("GET", "/api/runs/{run_id}"),
     ("DELETE", "/api/runs/{run_id}"),
     ("POST", "/api/runs/{run_id}/cancel"),
+    ("POST", "/api/runs/{run_id}/security-code"),
     ("GET", "/api/runs/{run_id}/steps"),
     ("GET", "/api/runs/{run_id}/summary"),
     ("GET", "/api/runs/{run_id}/stream"),
@@ -87,6 +90,12 @@ def _run(engine, job_id, user_id, status="success"):
         return r.id
 
 
+def _body(method, template):
+    if template.endswith("/security-code"):
+        return {"json": {"code": "aB3dE6gH"}}
+    return {"json": {"name": "hijacked"}} if method == "PATCH" else {}
+
+
 async def _login(client, name):
     resp = await client.post("/api/auth/login", json={"username": name, "password": "password123"})
     assert resp.status_code == 200, resp.text
@@ -131,7 +140,7 @@ def test_every_id_route_is_covered():
 @pytest.mark.parametrize("method,template", ID_ROUTES)
 async def test_id_route_hidden_from_other_user(anon_client, test_engine, bobs, method, template):
     await _login(anon_client, "alice")
-    kwargs = {"json": {"name": "hijacked"}} if method == "PATCH" else {}
+    kwargs = _body(method, template)
     resp = await anon_client.request(method, template.format(**bobs), **kwargs)
     assert resp.status_code == 404, f"{method} {template} → {resp.status_code}"
 
@@ -277,7 +286,7 @@ async def test_id_route_hidden_from_other_users_token(
     with Session(test_engine) as s:
         alice = s.exec(User.__table__.select().where(User.username == "alice")).first()
         _, plain = api_tokens.create(s, s.get(User, alice.id), "t", "read,run")
-    kwargs = {"json": {"name": "hijacked"}} if method == "PATCH" else {}
+    kwargs = _body(method, template)
     resp = await anon_client.request(
         method, template.format(**bobs),
         headers={"Authorization": f"Bearer {plain}"}, **kwargs,
@@ -286,3 +295,14 @@ async def test_id_route_hidden_from_other_users_token(
     with Session(test_engine) as s:
         assert s.get(Job, bobs["job_id"]).name == "j"
         assert len(s.exec(Run.__table__.select()).all()) == 1
+
+
+async def test_security_code_reaches_only_a_waiting_run(anon_client, bobs):
+    await _login(anon_client, "bob")
+    url = f"/api/runs/{bobs['run_id']}/security-code"
+    assert (await anon_client.post(url, json={"code": "aB3dE6gH"})).status_code == 409
+    with log_context(run_id=bobs["run_id"]), human_code.waiting() as take:
+        assert (await anon_client.post(url, json={"code": "no!"})).status_code == 422
+        resp = await anon_client.post(url, json={"code": "aB3d E6gH"})
+        assert resp.status_code == 202 and "aB3d" not in resp.text
+        assert take() == "aB3dE6gH"

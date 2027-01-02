@@ -8,7 +8,8 @@ A token never has more rights than its user (same allowlist / visibility checks)
 ``scopes`` narrow it further:
 
 * ``read`` — the GET endpoints the user can already see.
-* ``run``  — create / update / delete jobs, trigger and cancel runs
+* ``run``  — create / update / delete jobs, trigger and cancel runs,
+  send a waiting run its security code
   (``TOKEN_WRITE_ROUTES``). Every other write route refuses tokens.
 
 * ``run:external`` — real submits of side-effecting automations (an apply run
@@ -42,6 +43,7 @@ TOKEN_WRITE_ROUTES = frozenset({
     ("DELETE", "/api/jobs/{job_id}"),
     ("POST", "/api/jobs/{job_id}/run"),
     ("POST", "/api/runs/{run_id}/cancel"),
+    ("POST", "/api/runs/{run_id}/security-code"),
     ("DELETE", "/api/runs/{run_id}"),
 })
 

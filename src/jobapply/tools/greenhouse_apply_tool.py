@@ -445,7 +445,7 @@ def _apply_to_job(page, job: dict, answers: list[dict], dry_run: bool,
             if captcha:  # a person may solve it in the headed window
                 wait_for_human(page, lambda: confirmed() or asked_for_code(), captcha, jid, log)
         code_asked = not confirmed() and asked_for_code()
-        if confirmed() or (code_asked and wait_for_code(page, confirmed, jid, log)):
+        if confirmed() or (code_asked and wait_for_code(page, confirmed, jid, log, _SUBMIT_SELECTORS)):
             entry.update(status="submitted", submitted=True,
                          confirmation="Greenhouse confirmation page shown")
             log(f"✓ {job['token']}/{job['job_id']}: submitted AND confirmed")

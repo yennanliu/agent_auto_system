@@ -79,7 +79,14 @@
 
   <button type="submit">Submit application</button>
 </form>
-<div id="verify" style="display:none">We sent a security code to your email. Enter the verification code.</div>
+<!-- Greenhouse's own markup: a box per character, Submit disabled until all are filled. -->
+<div id="verify" style="display:none"><fieldset id="email-verification">
+  <legend>We sent a security code to your email. Enter the verification code.</legend>
+  <input id="security-input-0" maxlength="1"><input id="security-input-1" maxlength="1">
+  <input id="security-input-2" maxlength="1"><input id="security-input-3" maxlength="1">
+  <input id="security-input-4" maxlength="1"><input id="security-input-5" maxlength="1">
+  <input id="security-input-6" maxlength="1"><input id="security-input-7" maxlength="1">
+</fieldset><p id="email-verification-error" style="display:none">Incorrect code</p></div>
 
 <script>
   // Minimal react-select stand-in: click (and type, for async ones) to open a
@@ -135,7 +142,20 @@
     await fetch("/submit", { method: "POST", headers: { "Content-Type": "application/json" },
                              body: JSON.stringify(payload) });
     if (payload.job_id === "2") {
-      document.getElementById("verify").style.display = "block";
+      const verify = document.getElementById("verify");
+      const boxes = Array.from(verify.querySelectorAll("input"));
+      const button = document.querySelector("button[type='submit'], input[type='submit']");
+      if (verify.style.display === "none") {
+        verify.style.display = "block";
+        button.disabled = true;
+        boxes.forEach((b) => b.addEventListener("input", () => {
+          button.disabled = !boxes.every((x) => x.value);
+        }));
+      } else if (boxes.map((b) => b.value).join("") === "aB3dE6gH") {
+        location.href = "/confirmation";
+      } else {
+        document.getElementById("email-verification-error").style.display = "block";
+      }
     } else {
       location.href = "/confirmation";
     }

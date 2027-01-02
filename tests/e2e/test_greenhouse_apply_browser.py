@@ -24,7 +24,9 @@ from pathlib import Path
 
 import pytest
 
+from src.automation import human_code
 from src.jobapply.tools import greenhouse_apply_tool as gh
+from src.logging_setup import log_context
 
 pytestmark = pytest.mark.e2e
 
@@ -261,6 +263,32 @@ def test_full_funnel_submits_confirms_and_records(site, resume, tmp_path):
     # but never sent again automatically.
     ledger = gh.load_ledger(str(tmp_path / "ledger.json"))
     assert {k: v["status"] for k, v in ledger.items()} == {"acme/1": "applied", "acme/2": "pending"}
+
+
+@pytest.mark.parametrize("codes, status", [
+    (["aB3dE6gH"], "submitted"),
+    (["short", "wrongone", "aB3dE6gH"], "submitted"),       # a bad code doesn't end the wait
+    (["wrongone"], "needs_verification")])
+def test_code_sent_to_the_run_is_typed(site, resume, tmp_path, monkeypatch, codes, status):
+    """The person sends the code to the run instead of finding its window."""
+    monkeypatch.setattr("src.jobapply.core.browser.code_wait_s", lambda: 8)
+    monkeypatch.setenv("ATS_EVIDENCE_DIR", str(tmp_path / "shots"))
+    todo, logs = list(codes), []
+
+    def log(msg):
+        logs.append(msg)
+        asked = msg.startswith("⏸") or "send it again" in msg or "send the newest" in msg
+        if asked and todo:
+            assert human_code.submit(7, todo.pop(0))
+
+    with log_context(run_id=7):
+        out = gh.run_greenhouse_apply(
+            boards="acme", **_PROFILE, keywords="Backend Engineer II", resume_path=resume, client=_Api(), dry_run=False,
+            ledger_path=str(tmp_path / "ledger.json"), answer_fn=_Recorder().answer, log=log)
+    entry = next(e for e in out["applied"] + out["skipped"] if e["job_id"] == "2")
+    assert entry["status"] == status, logs
+    assert not todo and not any(c in m for c in codes for m in logs)    # never logged
+    assert not human_code.submit(7, "aB3dE6gH")                         # no longer waiting
 
 
 def test_rerun_skips_ledgered_job_without_resubmitting(site, resume, tmp_path):

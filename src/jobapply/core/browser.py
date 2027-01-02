@@ -10,6 +10,8 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from src.automation import human_code
+
 
 def noop(_msg: str) -> None:
     pass
@@ -165,26 +167,72 @@ def wait_for_human(page, done, kind: str, jid: str, log=lambda _m: None) -> bool
     return bool(done())
 
 
-def wait_for_code(page, confirmed, jid: str, log=lambda _m: None) -> bool:
-    """The board e-mailed a security code after Submit: keep its page open so
-    the person at the screen can type the code there, and poll ``confirmed()``
-    until it is true or the wait runs out. The run never reads the mailbox or
-    types a code itself. Off / headless → returns False at once.
+# Greenhouse draws one box per character (``security-input-0`` … ``-7``) and keeps
+# Submit disabled until all are filled (its form bundle, read 2027-01-02).
+_CODE_BOXES = "input[id^='security-input-']"
+_CODE_ERROR = "#email-verification-error"
+
+
+def enter_code(page, code: str, submit_selectors, confirmed, jid: str, log=lambda _m: None) -> bool:
+    """Type the code the person sent us and submit. True once confirmed. The code
+    is never logged, and neither is an error's text, which can quote it."""
+    try:
+        boxes = page.locator(_CODE_BOXES)
+        n = boxes.count()
+        if not n:
+            log(f"⚠ {jid}: found no boxes for the code — type it in the browser window")
+            return False
+        if n != len(code):
+            log(f"⚠ {jid}: the code should have {n} characters, got {len(code)} — send it again")
+            return False
+        for i, char in enumerate(code):
+            boxes.nth(i).fill(char, timeout=5000)
+        button = first_visible(page, list(submit_selectors))
+        if button is None:
+            log(f"⚠ {jid}: code typed, but no Submit button — press it in the browser window")
+            return False
+        button.click(timeout=8000)
+        log(f"{jid}: security code typed, waiting for the confirmation")
+        for second in range(1, 21):
+            page.wait_for_timeout(1000)
+            if confirmed():
+                return True
+            # Not at once: an earlier code's error may still be on the page.
+            if second >= 5 and first_visible(page, [_CODE_ERROR]) is not None:
+                log(f"⚠ {jid}: the board did not accept the code — send the newest one")
+                return False
+        log(f"⚠ {jid}: no confirmation after the code")
+    except Exception as exc:  # noqa: BLE001
+        log(f"⚠ {jid}: could not enter the code ({type(exc).__name__})")
+    return False
+
+
+def wait_for_code(page, confirmed, jid: str, log=lambda _m: None, submit_selectors=()) -> bool:
+    """The board e-mailed a security code after Submit: keep its page open until
+    the person types it there, or sends it to the run (``human_code``) and we type
+    it for them. Polls ``confirmed()`` until it is true or the wait runs out. The
+    run never reads the mailbox. Off / headless → returns False at once.
 
     Never raises (a closed window is a "no"): Submit was already clicked, so the
     caller must get to record the job as pending."""
     wait = code_wait_s()
     if not wait:
         return False
-    log(f"⏸ {jid}: security code e-mailed — type it in the browser window and submit "
-        f"(waiting up to {wait} s)")
     try:
-        for _ in range(wait):
-            page.wait_for_timeout(1000)
-            if confirmed():
-                return True
+        with human_code.waiting() as take:
+            log(f"⏸ {jid}: security code e-mailed — type it in the browser window and submit, or "
+                f"send it to this run (waiting up to {wait} s)")
+            for _ in range(wait):
+                page.wait_for_timeout(1000)
+                if confirmed():
+                    return True
+                code = take()
+                if code and enter_code(page, code, submit_selectors, confirmed, jid, log):
+                    return True
     except Exception:  # noqa: BLE001 — window closed while waiting
-        pass
+        return False
+    evidence = save_evidence(page, jid)
+    log(f"⚠ {jid}: no confirmation before the wait ran out" + (f" (screenshot: {evidence})" if evidence else ""))
     return False
 
 

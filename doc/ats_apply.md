@@ -672,7 +672,17 @@ Some boards e-mail a one-time code after Submit and wait for it on the same page
 headed run the log says `⏸ … security code e-mailed — type it in the browser window and
 submit (waiting up to 180 s)`: the page stays open, you type the code from your mailbox, and
 the job counts as applied once the board's confirmation shows. The run never reads the
-mailbox or types a code itself.
+mailbox.
+
+You can also send the code to the run, which types it and submits (Greenhouse's code boxes):
+
+```bash
+curl -X POST localhost:8000/api/runs/<run id>/security-code \\
+  -H "Authorization: Bearer $AAS_API_TOKEN" -H "Content-Type: application/json" -d '{"code": "…"}'
+```
+
+The code stays in memory and is never logged. `409` means the run isn't waiting for one. If the
+board refuses the code, the run says so and keeps waiting for another.
 
 If no confirmation comes before `ATS_CODE_WAIT_S` runs out (default 180; `0` = don't wait),
 the job ends `needs_verification`, as in a headless run, which doesn't wait. The run does
