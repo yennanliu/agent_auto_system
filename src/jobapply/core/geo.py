@@ -18,6 +18,15 @@ _COUNTRIES = {
     # Seek / JobStreet markets.
     "new zealand": r"new zealand|aotearoa", "malaysia": r"malaysia",
     "philippines": r"philippines", "indonesia": r"indonesia",
+    # A country missing here leaves "do you live in the country of this role?" unanswered
+    # (Endava in Romania and Serbia). Georgia is left out: it is also a US state.
+    "austria": r"austria(?!n)", "belgium": r"belgium", "bulgaria": r"bulgaria(?!n)", "croatia": r"croatia(?!n)",
+    "czech republic": r"czech republic|czechia", "denmark": r"denmark", "estonia": r"estonia(?!n)",
+    "finland": r"finland", "greece": r"greece", "hungary": r"hungary", "italy": r"\bitaly\b",
+    "latvia": r"latvia(?!n)", "lithuania": r"lithuania(?!n)", "luxembourg": r"luxembourg",
+    "moldova": r"moldova(?!n)", "north macedonia": r"macedonia(?!n)", "norway": r"norway",
+    "portugal": r"portugal", "romania": r"romania(?!n)", "serbia": r"serbia(?!n)", "slovakia": r"slovakia(?!n)",
+    "ukraine": r"ukraine", "united arab emirates": r"united arab emirates|\buae\b|dubai|abu dhabi",
 }
 
 
