@@ -69,6 +69,8 @@ class AshbyAdapter(Adapter):
 
     def __init__(self):
         self._descriptions: dict[str, str] = {}     # job_id → description, from the listing
+        # job_id → (form paths, profile, answer_fn), for questions the page adds later
+        self._planned: dict[str, tuple[set[str], dict, object]] = {}
 
     def description(self, client, job: dict) -> str:
         return self._descriptions.get(job["job_id"], "")
@@ -129,6 +131,37 @@ class AshbyAdapter(Adapter):
         return fields
 
     def plan(self, form: list[dict], job: dict, profile: dict, answer_fn):
+        self._planned[job.get("job_id", "")] = ({f["path"] for f in form}, profile, answer_fn)
+        return self._answers(form, job, profile, answer_fn)
+
+    def _answer_revealed(self, page, job: dict, entry: dict, log, net) -> tuple[list[str], list[str]]:
+        """Answer the required questions that appeared because of an earlier answer.
+
+        Ashby's form API doesn't list them: Mapbox asks "Please briefly describe
+        your current situation" only after Yes to visa sponsorship, and refused
+        the application without it (live 2027-01-02). An answer can reveal
+        another question, hence the rounds. Returns ``(unanswered, failed)``."""
+        known, profile, answer_fn = self._planned.get(job.get("job_id", ""), (None, {}, None))
+        if known is None:
+            return [], []
+        known = set(known)
+        for _ in range(REVEAL_ROUNDS):
+            page.wait_for_timeout(500)
+            new = [f for f in page.evaluate(_REQUIRED_ON_PAGE) if f["path"] not in known]
+            if not new:
+                return [], []
+            log(f"{len(new)} more required question(s) appeared: " + "; ".join(f["label"][:60] for f in new))
+            answers, unanswered = self._answers(new, job, profile, answer_fn)
+            if unanswered:
+                return unanswered, []
+            failed = fill(page, answers, log, net)
+            if failed:
+                return [], failed
+            entry["answers"] += entry_for(job, answers)["answers"]
+            known |= {f["path"] for f in new}
+        return [], []
+
+    def _answers(self, form: list[dict], job: dict, profile: dict, answer_fn):
         profile = with_job_location(profile, job.get("location"), job.get("company"))
         answers: list[dict] = []
         unanswered: list[str] = []
@@ -187,6 +220,14 @@ class AshbyAdapter(Adapter):
         net = SubmitWatch(page)
         try:
             failed = fill(page, answers, log, net)
+            unanswered: list[str] = []
+            if not failed:
+                unanswered, failed = self._answer_revealed(page, job, entry, log, net)
+            if unanswered:
+                entry.update(status="skipped", submitted=False, unanswered=unanswered,
+                             reason="unanswered required question(s): "
+                             + "; ".join(u[:70] for u in unanswered[:3]))
+                return entry
             if failed:
                 entry.update(status="failed", submitted=False,
                              reason="could not fill: " + "; ".join(f[:60] for f in failed[:3]))
@@ -200,6 +241,32 @@ class AshbyAdapter(Adapter):
         finally:
             net.close()
 
+
+REVEAL_ROUNDS = 4
+# The required questions on the page, in ``load_form``'s shape. Every question's
+# title label names its path in ``for``. A control this can't tell gets a type
+# the planner doesn't know, so the job is skipped instead of guessed.
+_REQUIRED_ON_PAGE = """() => [...document.querySelectorAll('label.ashby-application-form-question-title[for]')]
+  .filter((l) => /(^|\\s)_required_/.test(l.className) && l.getClientRects().length)
+  .map((l) => {
+    const box = l.closest('.ashby-application-form-field-entry, fieldset');
+    if (!box) return { path: l.htmlFor, label: l.innerText.trim(), type: '?', required: true, options: [] };
+    const has = (q) => !!box.querySelector(q);
+    const type = has("input[type='file']") ? 'File'
+      : has('button[data-option]') ? 'Boolean'
+      : has("input[type='radio']") ? 'ValueSelect'
+      : has("input[type='checkbox']") ? 'MultiValueSelect'
+      : has('.ashby-application-form-input-date') ? 'Date'
+      : has("[role='combobox']") ? '?'
+      : has('textarea') ? 'LongText'
+      : has("input[type='email']") ? 'Email'
+      : has("input[type='tel']") ? 'Phone'
+      : has("input[type='number']") ? 'Number'
+      : has("input[type='text'], input[type='url']") ? 'String' : '?';
+    const options = /Select$/.test(type)
+      ? [...box.querySelectorAll('label')].filter((o) => o !== l).map((o) => o.innerText.trim()).filter(Boolean) : [];
+    return { path: l.htmlFor, label: l.innerText.trim(), type, required: true, options };
+  })"""
 
 _GRAPHQL_PATH = "/api/non-user-graphql"
 # ApiSubmitSingleApplicationFormAction, or ApiSubmitMultipleFormsAction when the
