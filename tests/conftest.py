@@ -11,6 +11,9 @@ os.environ["REFLECT_REPO"] = ""  # also when exported in the shell
 os.environ["APP_SECRET"] = "test-secret"
 # Never read the candidate's real saved answers (data/default_answers.txt) in tests.
 os.environ["ATS_DEFAULT_ANSWERS_FILE"] = os.devnull
+# Nor the real "already applied" ledgers: every apply run reads all of them.
+os.environ.update({env: os.path.join(os.environ.get("TMPDIR", "/tmp"), "aas-test-no-ledger", env)
+                   for env in ("ATS_LEDGER", "GREENHOUSE_LEDGER", "TW104_LEDGER", "SEEK_LEDGER")})
 # No live employer look-ups (or writes to data/ats_resolver.json) unless a test asks.
 os.environ["ATS_RESOLVER_ENABLED"] = "0"
 # Unconfirmed-submit screenshots never land in the real data/ folder.

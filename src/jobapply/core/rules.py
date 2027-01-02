@@ -382,11 +382,35 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
+_WITHIN = re.compile(r"\b(?:within|in|during|over) the (?:past|last)\b|\b(?:past|last) \S+ (?:months?|years?)\b")
+
+
+def _worked_there(lbl: str, profile: dict) -> bool | None:
+    """Is the employer the question means one the candidate has worked for
+    (``past_employers``)? Binance's own form got "No" from a former employee (live
+    2026-12-22). None: yes, but the question is about a period we can't judge."""
+    past = {_norm(clean_company_name(p)) for p in profile.get("past_employers") or ()} - {""}
+    if not past or re.search(r"\b(relatives?|family|spouse|partner|friends?)\b", lbl):
+        return False
+    m = _PRIOR_AT.search(lbl) or _FORMER_X.search(lbl)
+    target = m.group(1).strip() if m else ""
+    if m and not _US_TARGET.match(target):
+        target = re.sub(r"^(?:any|a|an|the|one of)\s+(?:of\s+)?", "", target, flags=re.I)
+        words = [_norm(re.sub(r"['’]s$", "", w)) for w in target.split()]
+        there = any("".join(words[:n]) in past for n in (1, 2, 3))
+    else:
+        there = any(_norm(clean_company_name(n)) in past for n in company_names(profile))
+    return (None if _WITHIN.search(lbl) else True) if there else False
+
+
 def _prior_employment(lbl: str, profile: dict):
     """ "Have you worked for <X> before?" is "No" when X is the hiring company,
     which is the question's usual meaning. When the job's company is known
     (``job_company``) and X is someone else ("…employed by Epic Systems",
     "…by a State government") it is a fact about the person: never guessed."""
+    worked = _worked_there(lbl, profile)
+    if worked is not False:
+        return "Yes" if worked else None
     names = company_names(profile)
     m = _PRIOR_AT.search(lbl)
     if m is None:

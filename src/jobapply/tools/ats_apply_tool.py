@@ -31,6 +31,8 @@ from collections.abc import Callable
 from crewai.tools import BaseTool
 from pydantic import BaseModel
 
+from src.jobapply.core.ledger import applied_companies
+from src.jobapply.core.sites import other_ledgers
 from src.jobapply.tools.ats_common import (
     EMPLOYMENT_TYPES,
     ListingFilter,
@@ -810,9 +812,7 @@ def run_ats_apply(
         for_job = bind_resumes(resume_tailor, resume_path, profile, log, warnings)
         ledger = load_ledger(ledger_path)
         # "Have you applied to <Company> before?" is a fact the ledger knows.
-        profile["applied_companies"] = {
-            (e.get("company") or "").lower() for e in ledger.values()
-            if isinstance(e, dict) and e.get("status") in ("applied", "pending") and e.get("company")}
+        profile["applied_companies"] = applied_companies(ledger, *other_ledgers("ats_apply"))
 
         applied: list[dict] = []
         skipped: list[dict] = []

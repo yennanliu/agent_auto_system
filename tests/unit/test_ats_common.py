@@ -1261,3 +1261,25 @@ def test_prior_employment_when_the_job_gives_only_the_companys_initials():
     assert ac.rule_answer(q.format("Lloyds Banking Group"), lbg) == "No"
     assert ac.rule_answer(q.format("Large British Bank"), lbg) is None
     assert ac.rule_answer(q.format("West Dorset"), {**PROFILE, "job_company": "wd"}) is None
+
+
+@pytest.mark.parametrize("company, label, want", [
+    ("Binance", "Have you ever been employed at Binance before?", "Yes"),
+    ("Binance", "Have you previously worked for us?", "Yes"),
+    ("Binance Ltd", "Are you a former Binance employee?", "Yes"),
+    ("Fastly", "Have you ever been employed at Fastly before?", "No"),
+    ("Fastly", "Have you ever worked for us before?", "No"),
+    ("Fastly", "Have you ever been employed by Binance?", "Yes"),
+    # Left in 2022: whether that is inside the period is not ours to say.
+    ("Binance", "Have you ever been employed by Binance in the last 12 months?", None),
+])
+def test_prior_employment_at_a_past_employer(company, label, want):
+    profile = ac.build_profile(first_name="A", last_name="B", email="c@d.e",
+                               extra_answers="past employers: Binance, Rakuten")
+    assert ac.rule_answer(label, {**profile, "job_company": company}) == want
+
+
+def test_a_relatives_employer_is_not_the_candidates():
+    profile = ac.build_profile(first_name="A", last_name="B", email="c@d.e", extra_answers="past employers: Binance")
+    label = "Has a family member ever been employed by Binance?"
+    assert ac.rule_answer(label, {**profile, "job_company": "Binance"}) != "Yes"

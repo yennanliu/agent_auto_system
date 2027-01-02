@@ -27,6 +27,15 @@ def load_ledger(path: str) -> dict:
         return {}
 
 
+def applied_companies(*ledgers: dict) -> set[str]:
+    """Lower-cased names of the companies these ledgers show an application to.
+    An entry from before ledgers had a ``status`` is an application; a bare
+    claim (a run that is still filling the form) is not."""
+    return {e["company"].lower() for ledger in ledgers for e in ledger.values()
+            if isinstance(e, dict) and e.get("company")
+            and e.get("status", "applied") in ("applied", "pending")}
+
+
 # Several runs may apply at once — runs of one automation (per-type queue > 1 in
 # src/config/concurrency.yaml), other automations sharing a ledger, or other
 # processes (scripts, extra workers). Every read-modify-write happens under

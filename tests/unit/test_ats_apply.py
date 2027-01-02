@@ -648,6 +648,31 @@ def test_runner_routes_boards_filters_and_lists_manual(runner):
     assert "listed for manual apply" in out["summary"]
 
 
+def test_applied_before_counts_applications_sent_by_other_job_types(runner, tmp_path, monkeypatch):
+    """Point72 was told "No" after two greenhouse_apply submissions (live 2027-01-02)."""
+    from src.jobapply.core.profile import with_job_location
+    from src.jobapply.core.rules import rule_answer
+    gh_ledger = tmp_path / "gh.json"
+    gh_ledger.write_text(json.dumps({
+        "acme/1": {"title": "Eng", "company": "Acme", "status": "applied"},
+        "old/1": {"title": "Eng", "company": "Old"},                          # before statuses
+        "busy/1": {"title": "Eng", "company": "Busy", "status": "claimed"}}))
+    monkeypatch.setenv("GREENHOUSE_LEDGER", str(gh_ledger))
+    seen = {}
+
+    class _Asks(_FakeAdapter):
+        def plan(self, form, job, profile, answer_fn):
+            seen[job["token"]] = rule_answer(
+                f"Have you previously applied to work at {job['company']}?",
+                with_job_location(profile, None, job["company"]))
+            return super().plan(form, job, profile, answer_fn)
+
+    lever = _Asks("lever", [("1", "Backend Engineer", "Taipei")])
+    runner({"lever": lever}, boards="lever:acme, lever:old, lever:busy, lever:new",
+           extra_answers="previously applied to work at: No")
+    assert seen == {"acme": "Yes", "old": "Yes", "busy": "No", "new": "No"}
+
+
 def test_runner_opens_a_new_browser_after_the_window_was_closed(runner):
     """A headed run's window can be closed by the person at the screen. Seen
     live: every later job then failed with TargetClosedError, 0 of 73 applied."""
