@@ -157,6 +157,64 @@ def location_parts(location: str) -> list[str]:
     return [p.strip() for p in (location or "").split(",") if p.strip()]
 
 
+def home_country(location: str) -> str:
+    """The country in "Taipei, Taiwan" / "San Francisco, CA" (a US state code,
+    not a country); "" when the location names only one place."""
+    parts = location_parts(location)
+    if len(parts) < 2:
+        return ""
+    if len(parts) == 2 and _US_STATE.search(", " + parts[1]):
+        return "United States"
+    return parts[-1]
+
+
+_MONEY_WORDS = {"eur", "euro", "euros", "usd", "gbp", "sgd", "twd", "ntd", "nt", "jpy", "pln", "chf", "cad", "aud",
+                "hkd", "dollars", "per", "a", "an", "gross", "annual", "annually", "yearly", "year", "yr", "pa",
+                "month", "monthly", "mo", "about", "around", "approx", "approximately"}
+_CURRENCIES = {"EUR": r"€|\beuros?\b|\beur\b", "USD": r"\busd\b|\bus ?\$", "GBP": r"£|\bgbp\b",
+               "SGD": r"\bsgd\b|\bs\$", "TWD": r"\btwd\b|\bntd?\b", "JPY": r"¥|\bjpy\b", "PLN": r"\bpln\b|zł",
+               "CHF": r"\bchf\b", "CAD": r"\bcad\b", "AUD": r"\baud\b", "HKD": r"\bhkd\b"}
+_PERIODS = {"year": r"\b(years?|yr|yearly|annual(ly)?|annum|pa)\b", "month": r"\b(months?|mo|monthly)\b",
+            "hour": r"\b(hours?|hourly|hr)\b", "day": r"\b(days?|daily)\b"}
+
+
+def bare_number(answer, label: str = "") -> str | None:
+    """``answer`` for a field that takes digits only: "50,000€" → "50000",
+    "50k EUR / year" → "50000". None when that would be a guess: a range, words
+    that change the meaning ("2 weeks" for a question in months), or a currency
+    or period other than the one ``label`` asks for."""
+    text, asked = str(answer or "").strip().lower(), label.lower()
+    found = re.findall(r"\d+(?:[.,']\d+|[ \u00a0\u202f]\d{3}(?!\d))*", text)
+    if len(found) != 1:
+        return None
+    for names in (_CURRENCIES, _PERIODS):
+        told, wanted = ({k for k, pat in names.items() if re.search(pat, t)} for t in (text, asked))
+        if told and wanted and not told & wanted:
+            return None
+    before, after = text.split(found[0], 1)
+    if re.search(r"[-–]\s*$", before):  # a negative number, or half a range
+        return None
+    thousands = re.match(r"k\b", after)
+    rest = before + " " + (after[1:] if thousands else after)
+    asked_words = set(re.findall(r"[^\W\d_]+", asked))
+    if any(w not in _MONEY_WORDS and w not in asked_words for w in re.findall(r"[^\W\d_]+", rest)
+           if w != "zł"):
+        return None
+    num = re.sub(r"[' \u00a0\u202f]", "", found[0])
+    if re.fullmatch(r"\d{1,3}([.,]\d{3})+", num) and not num.startswith("0"):  # "50,000", "50.000"
+        num = re.sub(r"[.,]", "", num)
+    elif re.fullmatch(r"\d{1,3}(,\d{3})+\.\d{1,2}", num):  # "50,000.00"
+        num = num.replace(",", "")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+,\d{1,2}", num):  # "50.000,00"
+        num = num.replace(".", "").replace(",", ".")
+    elif re.fullmatch(r"\d+,\d{1,2}", num):  # "1,5"
+        num = num.replace(",", ".")
+    if not re.fullmatch(r"\d+(\.\d+)?", num):
+        return None
+    value = float(num) * (1000 if thousands else 1)
+    return str(int(value)) if value == int(value) else str(value)
+
+
 def _profile_answer(label: str, profile: dict):
     """Answers from the configurable defaults (notice period, languages,
     reason for leaving, …) and from the profile's location / authorization.
@@ -176,7 +234,7 @@ def _profile_answer(label: str, profile: dict):
         # "Taipei, Taiwan" has no state: the city is the first-level division.
         return loc_parts[0]
     if loc_parts and plain in ("country", "current country", "country of residence"):
-        return "United States" if us_state else loc_parts[-1]
+        return home_country(profile["location"]) or loc_parts[-1]
 
     # Spoken languages — a question naming one asks Yes/No; otherwise it wants the list.
     langs = split_list(profile.get("languages", ""))
