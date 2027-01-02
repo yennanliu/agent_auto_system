@@ -124,6 +124,7 @@ def build_profile(*, first_name: str, last_name: str, email: str, phone: str = "
         years = int(years_experience)  # preserve an explicit 0 (entry-level)
     except (TypeError, ValueError):
         years = 3
+    answers = parse_extra_answers(extra_answers) + default_answers()
     return {
         "first_name": first_name.strip(), "last_name": last_name.strip(),
         "email": email.strip(), "phone": (phone or "").strip(),
@@ -143,7 +144,10 @@ def build_profile(*, first_name: str, last_name: str, email: str, phone: str = "
         "cover_letter_text": (cover_letter_text or "").strip(),
         # The run's own answers first (the first matching keyword wins), then
         # the candidate's saved defaults.
-        "extra_answers": parse_extra_answers(extra_answers) + default_answers(),
+        "extra_answers": answers,
+        # "past employers: Acme, Globex" among those lines: who "have you worked
+        # for us before?" is "Yes" for.
+        "past_employers": split_list(next((a for k, a in answers if k.lower() == "past employers"), "")),
         "current_salary": (current_salary or "").strip(),
         "notice_period": (notice_period or "").strip(),
         "languages": languages or "",
