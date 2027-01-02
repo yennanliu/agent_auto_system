@@ -758,7 +758,7 @@ def tailor_with_checks(ask: Callable[[KeywordPlan, str], str], resume_text: str,
         log(f"Tailored résumé rejected for {label} ({why[:120]}); uploading the file instead.")
         return ""
     covered, missing = keyword_coverage(text, plan)
-    log(f"Résumé tailored to {label} ({len(text)} chars, pasted) — ATS keywords "
+    log(f"Résumé tailored to {label} ({len(text)} chars) — ATS keywords "
         f"{len(covered)}/{len(plan.supported)}"
         + (f" (missing: {', '.join(missing[:5])})" if missing else "")
         + f"; bullets with a number {metric_share(resume_text):.0%} → {metric_share(text):.0%}"
@@ -841,7 +841,7 @@ def _usable(text: str, resume_path: str, log: Callable[[str], None],
         msg = (f"tailor_resume: '{name}' is {len(text)} chars of text, over the "
                f"{MAX_RESUME_CHARS}-char limit — uploading the file as is")
     else:
-        log(f"tailor_resume on: Greenhouse (pasted) and Workday (PDF) get a JD-tailored version "
+        log(f"tailor_resume on: each job gets a JD-tailored version "
             f"({len(text)} chars of résumé text)")
         return True
     warnings.append(msg)
